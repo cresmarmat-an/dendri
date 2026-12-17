@@ -1,4 +1,4 @@
-// Version, screen-capture protection status and where Axon keeps its files.
+// Version, screen-capture protection status and where Dendri keeps its files.
 use egui::{RichText, Ui};
 
 use crate::look::color;
@@ -18,21 +18,21 @@ pub fn register() -> Page {
 fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, concat!("Axon ", env!("CARGO_PKG_VERSION")));
+        widgets::heading(ui, look, concat!("Dendri ", env!("CARGO_PKG_VERSION")));
         widgets::caption(ui, look, "Talk to your computer. Ion does the clicking.");
         ui.add_space(look.theme.spacing.normal);
         let palette = &look.theme.palette;
-        if axon_desktop::capture_exclusion_supported() {
+        if dendri_desktop::capture_exclusion_supported() {
             widgets::status_dot(
                 ui,
                 color(palette.success),
-                "Axon's windows are left out of every screenshot.",
+                "Dendri's windows are left out of every screenshot.",
             );
         } else {
             widgets::status_dot(
                 ui,
                 color(palette.warning),
-                "This system cannot hide windows from capture, so Axon hides its windows for a moment while it takes a screenshot.",
+                "This system cannot hide windows from capture, so Dendri hides its windows for a moment while it takes a screenshot.",
             );
         }
     });
@@ -70,6 +70,6 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     widgets::caption(
         ui,
         look,
-        "Apache-2.0. Ion and the Axon name are part of this project, not any other product.",
+        "Apache-2.0. Ion and the Dendri name are part of this project, not any other product.",
     );
 }

@@ -7,7 +7,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use axon_mascot::{centroid, Paint, Point, Shape as MascotShape, DESIGN_SIZE};
+use dendri_mascot::{centroid, Paint, Point, Shape as MascotShape, DESIGN_SIZE};
 use egui::epaint::{Mesh, Shadow, Shape};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
@@ -397,7 +397,7 @@ fn to_u8(value: f32) -> u8 {
 }
 
 /// Converts the mascot's straight-alpha float color.
-fn mascot_color(value: axon_mascot::Color) -> Color32 {
+fn mascot_color(value: dendri_mascot::Color) -> Color32 {
     let channel = |unit: f32| (unit.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgba_unmultiplied(
         channel(value.r),

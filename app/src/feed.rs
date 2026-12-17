@@ -1,10 +1,10 @@
 /*!
-    The activity feed under the prompt bar: separate bubbles for what Axon
+    The activity feed under the prompt bar: separate bubbles for what Dendri
     says and does, what it sees, voice and driving notices, and the question
     it asks before an action, with yes and no under it.
 */
 
-use axon_agent::ControlMode;
+use dendri_agent::ControlMode;
 use egui::{
     Align, Color32, FontId, Id, Layout, Pos2, Rect, RichText, ScrollArea, Sense, TextureHandle,
     TextureOptions, Ui, Vec2,
@@ -81,7 +81,7 @@ impl FeedMemory {
         }
     }
 
-    /// The last thing Axon looked at, so the user sees what it sees.
+    /// The last thing Dendri looked at, so the user sees what it sees.
     fn live_view(&mut self, ui: &mut Ui, feed: &mut Feed<'_, '_>) {
         let conversation = feed.view.conversation;
         let Some(glimpse) = &conversation.glimpse else {
@@ -97,7 +97,7 @@ impl FeedMemory {
             let image = egui::ColorImage::from_rgba_unmultiplied(size, &glimpse.rgba);
             let texture = ui
                 .ctx()
-                .load_texture("axon-glimpse", image, TextureOptions::LINEAR);
+                .load_texture("dendri-glimpse", image, TextureOptions::LINEAR);
             self.glimpse = Some((version, texture));
         }
         let Some((_, texture)) = &self.glimpse else {
@@ -109,7 +109,7 @@ impl FeedMemory {
         let appear = feed.appear(ui, ("look", 0));
         let width = feed.width;
         let bubble = widgets::bubble(ui, look, BubbleTint::Plain, appear, width, |ui| {
-            icon_line(ui, look, "eye", look.accent(), 1.0, "What Axon sees");
+            icon_line(ui, look, "eye", look.accent(), 1.0, "What Dendri sees");
             ui.add_space(look.theme.spacing.tight);
             ui.add(
                 egui::Image::from_texture((texture.id(), size))
@@ -131,7 +131,7 @@ struct Feed<'v, 'h> {
 impl Feed<'_, '_> {
     /// How far a bubble has arrived; each run's bubbles animate in fresh.
     fn appear(&self, ui: &Ui, key: impl std::hash::Hash + std::fmt::Debug) -> f32 {
-        let id = Id::unique(("axon-feed", self.view.conversation.run, key));
+        let id = Id::unique(("dendri-feed", self.view.conversation.run, key));
         let look = self.view.look;
         look.arrival(ui.ctx(), id, look.theme.motion.normal)
     }
@@ -161,7 +161,7 @@ impl Feed<'_, '_> {
         }
     }
 
-    /// What Axon said, selectable, scrolling inside the bubble when long.
+    /// What Dendri said, selectable, scrolling inside the bubble when long.
     fn said(&mut self, ui: &mut Ui, text: &str, appear: f32) -> Rect {
         let look = self.view.look;
         let text = text.trim();
@@ -182,7 +182,7 @@ impl Feed<'_, '_> {
                 ui.add(label);
             } else {
                 ScrollArea::vertical()
-                    .id_salt("axon-said")
+                    .id_salt("dendri-said")
                     .max_height(SAID_HEIGHT)
                     .stick_to_bottom(true)
                     .show(ui, |ui| ui.add(label));
@@ -192,7 +192,7 @@ impl Feed<'_, '_> {
         .rect
     }
 
-    /// One action: its state icon and Axon's words for it.
+    /// One action: its state icon and Dendri's words for it.
     fn step(&mut self, ui: &mut Ui, step: &Step, appear: f32) -> Rect {
         let look = self.view.look;
         let palette = &look.theme.palette;
@@ -214,7 +214,7 @@ impl Feed<'_, '_> {
         bubble.response.rect
     }
 
-    /// Three soft dots while Axon thinks between actions.
+    /// Three soft dots while Dendri thinks between actions.
     fn thinking(&mut self, ui: &mut Ui) {
         let look = self.view.look;
         let appear = self.appear(ui, ("thinking", self.view.conversation.feed.len()));
@@ -239,12 +239,12 @@ impl Feed<'_, '_> {
         self.hits.push(bubble.response.rect);
     }
 
-    /// A notice while Axon moves the mouse and keyboard without asking.
+    /// A notice while Dendri moves the mouse and keyboard without asking.
     fn driving(&mut self, ui: &mut Ui) {
         let look = self.view.look;
         let appear = self.appear(ui, "driving");
         let text = format!(
-            "Axon is driving. Move your mouse or press {} to take over.",
+            "Dendri is driving. Move your mouse or press {} to take over.",
             self.view.stop_hotkey
         );
         let tint = color(look.theme.palette.driving);
@@ -325,7 +325,7 @@ impl Feed<'_, '_> {
         let appear = self.appear(ui, ("ask", summary));
         let question = format!("{}?", summary.trim_end_matches(['.', '?']));
         let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
-            widgets::caption(ui, look, "Axon wants to");
+            widgets::caption(ui, look, "Dendri wants to");
             ui.add(
                 egui::Label::new(RichText::new(question).color(look.ink()).strong())
                     .wrap()

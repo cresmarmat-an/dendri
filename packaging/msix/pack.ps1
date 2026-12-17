@@ -3,11 +3,11 @@
 
     The Microsoft Store signs the package when it is published, so Store uploads
     stay unsigned. To install a local build for testing, sign it with your own
-    test certificate first (signtool sign /fd SHA256 /f cert.pfx Axon.msix).
+    test certificate first (signtool sign /fd SHA256 /f cert.pfx Dendri.msix).
 
     Identity values come from Partner Center (Product identity page) through
     these environment variables. Without them a local test identity is used:
-      AXON_MSIX_IDENTITY_NAME, AXON_MSIX_PUBLISHER, AXON_MSIX_PUBLISHER_DISPLAY_NAME
+      DENDRI_MSIX_IDENTITY_NAME, DENDRI_MSIX_PUBLISHER, DENDRI_MSIX_PUBLISHER_DISPLAY_NAME
 #>
 param(
     [string]$Target = "x86_64-pc-windows-msvc",
@@ -57,9 +57,9 @@ function Find-MakeAppx {
 $Version = Get-WorkspaceVersion
 $Arch = Get-PackageArch $Target
 $Values = @{
-    "IDENTITY_NAME"          = Get-EnvOrDefault "AXON_MSIX_IDENTITY_NAME" "Axon.LocalTest"
-    "PUBLISHER"              = Get-EnvOrDefault "AXON_MSIX_PUBLISHER" "CN=AxonLocalTest"
-    "PUBLISHER_DISPLAY_NAME" = Get-EnvOrDefault "AXON_MSIX_PUBLISHER_DISPLAY_NAME" "Axon local test"
+    "IDENTITY_NAME"          = Get-EnvOrDefault "DENDRI_MSIX_IDENTITY_NAME" "Dendri.LocalTest"
+    "PUBLISHER"              = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER" "CN=DendriLocalTest"
+    "PUBLISHER_DISPLAY_NAME" = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER_DISPLAY_NAME" "Dendri local test"
     "VERSION"                = $Version
     "ARCH"                   = $Arch
 }
@@ -69,10 +69,10 @@ $Stage = Join-Path $Root "target\msix-stage\$Arch"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
-foreach ($exe in @("axon.exe", "axon-bridge.exe")) {
+foreach ($exe in @("dendri.exe", "dendri-bridge.exe")) {
     $source = Join-Path $BuildDir $exe
     if (-not (Test-Path $source)) {
-        throw "$exe is missing. Run: cargo build --release --locked --target $Target -p axon -p axon-agent"
+        throw "$exe is missing. Run: cargo build --release --locked --target $Target -p dendri -p dendri-agent"
     }
     Copy-Item $source $Stage
 }
@@ -88,7 +88,7 @@ if ($manifest -match '\$\([A-Z_]+\)') {
 Set-Content -Path (Join-Path $Stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Root $OutDir) | Out-Null
-$Package = Join-Path $Root "$OutDir\Axon_$($Version)_$Arch.msix"
+$Package = Join-Path $Root "$OutDir\Dendri_$($Version)_$Arch.msix"
 & (Find-MakeAppx) pack /d $Stage /p $Package /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
 Write-Host "Built $Package"

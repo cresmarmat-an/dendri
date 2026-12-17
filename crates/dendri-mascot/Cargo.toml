@@ -1,0 +1,14 @@
+[package]
+name = "dendri-mascot"
+description = "Procedural geometry for Ion, Dendri's mascot, independent of any renderer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dendri-core.workspace = true
+
+[lints]
+workspace = true

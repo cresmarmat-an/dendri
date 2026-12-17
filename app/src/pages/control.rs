@@ -1,6 +1,6 @@
-// Whether Axon asks before acting, and how it sees and drives the screen.
-use axon_agent::{ControlMode, ControlSettings};
-use axon_desktop::ImageFormat;
+// Whether Dendri asks before acting, and how it sees and drives the screen.
+use dendri_agent::{ControlMode, ControlSettings};
+use dendri_desktop::ImageFormat;
 use egui::{RichText, Slider, Ui};
 
 use crate::look::color;
@@ -54,7 +54,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui.add_space(look.theme.spacing.normal);
             let warning = color(look.theme.palette.driving);
             ui.label(
-                RichText::new("Axon will click, type and drag on its own.")
+                RichText::new("Dendri will click, type and drag on its own.")
                     .strong()
                     .color(warning),
             );
@@ -84,7 +84,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::status_dot(
                 ui,
                 color(look.theme.palette.driving),
-                "Axon acts without asking.",
+                "Dendri acts without asking.",
             );
         }
     });
@@ -123,7 +123,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Look after every action",
-            "Axon checks a fresh screenshot after each click or key press, like a person would.",
+            "Dendri checks a fresh screenshot after each click or key press, like a person would.",
             |ui| widgets::toggle(ui, look, &mut control.look_after_action),
         );
         if control.look_after_action {
@@ -146,14 +146,14 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Take-over distance",
-            "How far you move the mouse before Axon stops.",
+            "How far you move the mouse before Dendri stops.",
             |ui| ui.add(Slider::new(&mut control.take_back_distance, 4..=120).suffix(" px")),
         );
         widgets::setting_row(
             ui,
             look,
             "Steps per task",
-            "Axon stops after this many actions.",
+            "Dendri stops after this many actions.",
             |ui| ui.add(Slider::new(&mut control.max_steps, 5..=300)),
         );
     });

@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /*!
-    Axon: a desktop AI companion. Ion, the mascot, waits at the screen edge;
+    Dendri: a desktop AI companion. Ion, the mascot, waits at the screen edge;
     click it or press the summon shortcut, say what you want, and the chosen
-    model works on your computer through Axon's tools.
+    model works on your computer through Dendri's tools.
 */
 
 mod app;
@@ -28,14 +28,14 @@ use std::fs::File;
 use std::sync::Mutex;
 
 use anyhow::Context as _;
-use axon_core::{AppPaths, SettingsStore, Theme};
+use dendri_core::{AppPaths, SettingsStore, Theme};
 use tracing_subscriber::EnvFilter;
 
-use crate::app::{AxonApp, Startup};
+use crate::app::{DendriApp, Startup};
 use crate::dock::Dock;
 use crate::ui_settings::{RendererChoice, UiSettings};
 
-const LOG_FILE: &str = "axon.log";
+const LOG_FILE: &str = "dendri.log";
 const DEFAULT_LOG_FILTER: &str = "info,wgpu=warn,naga=warn,eframe=warn";
 
 fn main() -> anyhow::Result<()> {
@@ -60,10 +60,10 @@ fn main() -> anyhow::Result<()> {
     };
 
     eframe::run_native(
-        "Axon",
+        "Dendri",
         options,
         Box::new(move |creation| {
-            let app = AxonApp::new(&creation.egui_ctx, startup)?;
+            let app = DendriApp::new(&creation.egui_ctx, startup)?;
             Ok(Box::new(app))
         }),
     )
@@ -74,7 +74,7 @@ fn main() -> anyhow::Result<()> {
 fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
     let size = ui_settings.dock_window();
     let viewport = egui::ViewportBuilder::default()
-        .with_title("Axon")
+        .with_title("Dendri")
         .with_icon(settings_window::window_icon())
         .with_decorations(false)
         .with_transparent(true)
@@ -96,10 +96,10 @@ fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
     }
 }
 
-/// Logs go to a file because release builds have no console. `AXON_LOG` overrides the filter.
+/// Logs go to a file because release builds have no console. `DENDRI_LOG` overrides the filter.
 fn start_logging(paths: &AppPaths) {
-    let filter =
-        EnvFilter::try_from_env("AXON_LOG").unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
+    let filter = EnvFilter::try_from_env("DENDRI_LOG")
+        .unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER));
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_ansi(false);
@@ -109,11 +109,11 @@ fn start_logging(paths: &AppPaths) {
     let result = match opened {
         Ok(file) => builder.with_writer(Mutex::new(file)).try_init(),
         Err(error) => {
-            eprintln!("Axon could not open its log file: {error}");
+            eprintln!("Dendri could not open its log file: {error}");
             builder.try_init()
         }
     };
     if let Err(error) = result {
-        eprintln!("Axon could not start logging: {error}");
+        eprintln!("Dendri could not start logging: {error}");
     }
 }

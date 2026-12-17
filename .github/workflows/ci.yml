@@ -69,7 +69,7 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build release
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p axon -p axon-agent
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
       - name: Package MSIX
         shell: pwsh
@@ -77,9 +77,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: axon-windows-x64
+          name: dendri-windows-x64
           path: |
-            target/x86_64-pc-windows-msvc/release/axon.exe
-            target/x86_64-pc-windows-msvc/release/axon-bridge.exe
+            target/x86_64-pc-windows-msvc/release/dendri.exe
+            target/x86_64-pc-windows-msvc/release/dendri-bridge.exe
             dist/*.msix
           if-no-files-found: error

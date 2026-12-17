@@ -1,8 +1,8 @@
 /*!
-    Renders Axon's icon, the Windows .ico and the MSIX store logos from the same
+    Renders Dendri's icon, the Windows .ico and the MSIX store logos from the same
     vector mascot the app draws at runtime.
 
-    Run from the repository root: `cargo run -p axon-brand`. Every output is listed
+    Run from the repository root: `cargo run -p dendri-brand`. Every output is listed
     in `outputs.rs`; add a line there to produce a new size.
 */
 
@@ -13,7 +13,7 @@ mod raster;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use axon_core::Theme;
+use dendri_core::Theme;
 
 fn main() -> Result<()> {
     let root = std::env::args_os()

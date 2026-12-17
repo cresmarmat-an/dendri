@@ -1,10 +1,10 @@
 /*!
-    Axon's controls. Every control is raised off the page and reacts to the
+    Dendri's controls. Every control is raised off the page and reacts to the
     pointer: it lifts on hover, sinks when pressed and eases between states,
     with timings and colors from the theme.
 */
 
-use axon_core::Rgba;
+use dendri_core::Rgba;
 use egui::{
     Color32, CursorIcon, FontId, InnerResponse, Margin, Pos2, Rect, Response, ScrollArea, Sense,
     Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText,
@@ -91,13 +91,13 @@ fn keep_alive(ui: &Ui, look: &Look, live: bool) {
 /// How a feed bubble is tinted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BubbleTint {
-    /// Plain white, for what Axon says and does.
+    /// Plain white, for what Dendri says and does.
     Plain,
     /// A soft accent edge, for a question waiting on the user.
     Ask,
     /// A soft warning edge, for problems.
     Problem,
-    /// A soft orange edge, while Axon drives without asking.
+    /// A soft orange edge, while Dendri drives without asking.
     Driving,
 }
 
@@ -222,7 +222,7 @@ pub fn field_pill(ui: &mut Ui, look: &Look, height: f32, edit: egui::TextEdit<'_
 }
 
 /** Expanding rings around a round control while it is live, such as the voice
-button while Axon listens. */
+button while Dendri listens. */
 pub fn ripples(ui: &Ui, look: &Look, center: Pos2, radius_at_rest: f32, live: f32) {
     if live <= 0.01 {
         return;

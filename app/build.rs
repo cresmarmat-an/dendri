@@ -1,4 +1,4 @@
-use axon_build::{generate, Catalog};
+use dendri_build::{generate, Catalog};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let catalogs = [
@@ -28,11 +28,11 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     if !(targets_windows && cfg!(windows)) {
         return Ok(());
     }
-    println!("cargo:rerun-if-changed=../assets/brand/axon.ico");
+    println!("cargo:rerun-if-changed=../assets/brand/dendri.ico");
     let mut resource = winresource::WindowsResource::new();
-    resource.set_icon("../assets/brand/axon.ico");
-    resource.set("ProductName", "Axon");
-    resource.set("FileDescription", "Axon");
+    resource.set_icon("../assets/brand/dendri.ico");
+    resource.set("ProductName", "Dendri");
+    resource.set("FileDescription", "Dendri");
     resource.compile()?;
     Ok(())
 }

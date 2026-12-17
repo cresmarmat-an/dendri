@@ -469,98 +469,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axon"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axon-agent",
- "axon-build",
- "axon-core",
- "axon-desktop",
- "axon-mascot",
- "eframe",
- "egui",
- "global-hotkey",
- "reqwest",
- "serde",
- "tokio",
- "tokio-util",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "winresource",
-]
-
-[[package]]
-name = "axon-agent"
-version = "0.2.0"
-dependencies = [
- "async-trait",
- "axon-build",
- "axon-core",
- "axon-desktop",
- "base64",
- "getrandom 0.3.4",
- "image",
- "keyring",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
- "which",
-]
-
-[[package]]
-name = "axon-brand"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "axon-core",
- "axon-mascot",
- "tiny-skia",
-]
-
-[[package]]
-name = "axon-build"
-version = "0.2.0"
-
-[[package]]
-name = "axon-core"
-version = "0.2.0"
-dependencies = [
- "directories",
- "serde",
- "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
-name = "axon-desktop"
-version = "0.2.0"
-dependencies = [
- "enigo",
- "image",
- "serde",
- "thiserror 2.0.21",
- "tracing",
- "windows 0.61.3",
- "xcap",
-]
-
-[[package]]
-name = "axon-mascot"
-version = "0.2.0"
-dependencies = [
- "axon-core",
-]
-
-[[package]]
 name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1022,6 +930,98 @@ name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
+
+[[package]]
+name = "dendri"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "dendri-agent",
+ "dendri-build",
+ "dendri-core",
+ "dendri-desktop",
+ "dendri-mascot",
+ "eframe",
+ "egui",
+ "global-hotkey",
+ "reqwest",
+ "serde",
+ "tokio",
+ "tokio-util",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "winresource",
+]
+
+[[package]]
+name = "dendri-agent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64",
+ "dendri-build",
+ "dendri-core",
+ "dendri-desktop",
+ "getrandom 0.3.4",
+ "image",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "which",
+]
+
+[[package]]
+name = "dendri-brand"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dendri-core",
+ "dendri-mascot",
+ "tiny-skia",
+]
+
+[[package]]
+name = "dendri-build"
+version = "0.1.0"
+
+[[package]]
+name = "dendri-core"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "serde",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "dendri-desktop"
+version = "0.1.0"
+dependencies = [
+ "enigo",
+ "image",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows 0.61.3",
+ "xcap",
+]
+
+[[package]]
+name = "dendri-mascot"
+version = "0.1.0"
+dependencies = [
+ "dendri-core",
+]
 
 [[package]]
 name = "digest"

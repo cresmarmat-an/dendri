@@ -1,5 +1,5 @@
 // Shortcuts, where the mascot sits, and extra instructions for the model.
-use axon_agent::AgentSettings;
+use dendri_agent::AgentSettings;
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
@@ -19,11 +19,11 @@ const SHORTCUTS: [ShortcutField; 3] = [
         detail: "",
     },
     ShortcutField {
-        title: "Stop Axon",
-        detail: "Ends the current task, even while Axon is clicking.",
+        title: "Stop Dendri",
+        detail: "Ends the current task, even while Dendri is clicking.",
     },
     ShortcutField {
-        title: "Talk to Axon",
+        title: "Talk to Dendri",
         detail: "Hold it down and speak; let go to finish.",
     },
 ];
@@ -186,7 +186,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
 
     ui.add_space(look.theme.spacing.loose);
     ui.horizontal(|ui| {
-        if widgets::pill_button(ui, look, "Quit Axon", Some("close"), Tone::Raised).clicked() {
+        if widgets::pill_button(ui, look, "Quit Dendri", Some("close"), Tone::Raised).clicked() {
             page.command(Command::Quit);
         }
     });

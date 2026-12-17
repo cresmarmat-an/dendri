@@ -1,4 +1,4 @@
-// An eye that blinks now and then and follows the clock while Axon is looking.
+// An eye that blinks now and then and follows the clock while Dendri is looking.
 use crate::icon::{soft_fill, Icon, IconFrame};
 use egui::{Painter, Shape};
 

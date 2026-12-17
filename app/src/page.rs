@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use axon_core::{AppPaths, SettingsSection, SettingsStore};
+use dendri_core::{AppPaths, SettingsSection, SettingsStore};
 use egui::Ui;
 
 use crate::look::Look;
@@ -41,7 +41,7 @@ pub struct PageContext<'a> {
     pub paths: &'a AppPaths,
     /// Problems with the global shortcuts, shown on the page that edits them.
     pub hotkey_problems: &'a [String],
-    /// Why CLI agents cannot reach Axon's tools, if the bridge failed.
+    /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.
     pub bridge_error: Option<&'a str>,
     pub commands: &'a mut Vec<Command>,
     /// A message for the user, shown at the bottom of the settings window.

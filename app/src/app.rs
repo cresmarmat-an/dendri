@@ -7,8 +7,8 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use axon_agent::{AgentSettings, ControlSettings};
-use axon_core::{AppPaths, SettingsStore, Theme};
+use dendri_agent::{AgentSettings, ControlSettings};
+use dendri_core::{AppPaths, SettingsStore, Theme};
 use egui::{ViewportCommand, ViewportId};
 
 use crate::dock::{Dock, DockAction, DockView, Moved};
@@ -29,7 +29,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How often new windows are re-checked for capture exclusion.
 const SHIELD_INTERVAL: Duration = Duration::from_secs(1);
 
-pub struct AxonApp {
+pub struct DendriApp {
     paths: AppPaths,
     settings: SettingsStore,
     ui_settings: UiSettings,
@@ -57,7 +57,7 @@ pub struct Startup {
     pub theme: Theme,
 }
 
-impl AxonApp {
+impl DendriApp {
     pub fn new(ctx: &egui::Context, startup: Startup) -> anyhow::Result<Self> {
         let Startup {
             paths,
@@ -252,7 +252,7 @@ impl AxonApp {
         }
     }
 
-    fn update_settings<S: axon_core::SettingsSection>(&mut self, change: impl FnOnce(&mut S)) {
+    fn update_settings<S: dendri_core::SettingsSection>(&mut self, change: impl FnOnce(&mut S)) {
         if let Err(error) = self.settings.update(change) {
             tracing::error!(%error, "could not store a setting");
         }
@@ -288,15 +288,15 @@ impl AxonApp {
         }
     }
 
-    /** Marks every Axon window as hidden from screen capture and strips the system
+    /** Marks every Dendri window as hidden from screen capture and strips the system
     frame from the frameless ones, including windows opened since the last pass. */
     fn shield(&mut self, force: bool) {
         let due = self
             .last_shield
             .is_none_or(|last| last.elapsed() >= SHIELD_INTERVAL);
         if force || due {
-            axon_desktop::exclude_own_windows_from_capture();
-            axon_desktop::flatten_frameless_windows();
+            dendri_desktop::exclude_own_windows_from_capture();
+            dendri_desktop::flatten_frameless_windows();
             self.last_shield = Some(Instant::now());
         }
     }
@@ -324,7 +324,7 @@ impl AxonApp {
                 }
                 PromptAction::FixVoice(page) => {
                     self.conversation.voice = VoiceState::Off;
-                    if let Err(error) = axon_desktop::launch::open(page) {
+                    if let Err(error) = dendri_desktop::launch::open(page) {
                         self.conversation.error =
                             Some(format!("Windows settings did not open: {error}"));
                     }
@@ -335,7 +335,7 @@ impl AxonApp {
     }
 }
 
-impl eframe::App for AxonApp {
+impl eframe::App for DendriApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(event) = self.events.try_recv() {
             self.handle_event(ctx, event);
@@ -419,7 +419,7 @@ impl eframe::App for AxonApp {
     }
 }
 
-impl Drop for AxonApp {
+impl Drop for DendriApp {
     fn drop(&mut self) {
         self.voice.finish();
         self.conversation.stop();

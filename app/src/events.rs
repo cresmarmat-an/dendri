@@ -1,8 +1,8 @@
 use std::sync::mpsc;
 
 use async_trait::async_trait;
-use axon_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
-use axon_desktop::speech::Heard;
+use dendri_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
+use dendri_desktop::speech::Heard;
 use tokio::sync::oneshot;
 
 /// Everything background work reports to the UI thread.

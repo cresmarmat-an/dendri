@@ -17,7 +17,7 @@
       ProcessorArchitecture="$(ARCH)" />
 
   <Properties>
-    <DisplayName>Axon</DisplayName>
+    <DisplayName>Dendri</DisplayName>
     <PublisherDisplayName>$(PUBLISHER_DISPLAY_NAME)</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>A desktop AI companion that sees your screen and acts for you.</Description>
@@ -33,9 +33,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="Axon" Executable="axon.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Dendri" Executable="dendri.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-          DisplayName="Axon"
+          DisplayName="Dendri"
           Description="A desktop AI companion that sees your screen and acts for you."
           BackgroundColor="transparent"
           Square150x150Logo="Assets\Square150x150Logo.png"
@@ -47,7 +47,7 @@
   </Applications>
 
   <Capabilities>
-    <!-- Axon is a regular desktop program: it reads the screen and drives the mouse and keyboard. -->
+    <!-- Dendri is a regular desktop program: it reads the screen and drives the mouse and keyboard. -->
     <rescap:Capability Name="runFullTrust" />
     <!-- Push-to-talk listens through the microphone with Windows' own speech recognizer. -->
     <DeviceCapability Name="microphone" />

@@ -1,5 +1,5 @@
 // Your own API keys. Keys go to the system credential store, never the settings file.
-use axon_agent::{keys, AgentSettings, ByokProfile, ProviderStatus};
+use dendri_agent::{keys, AgentSettings, ByokProfile, ProviderStatus};
 use egui::{ComboBox, TextEdit, Ui};
 
 use crate::look::color;
@@ -28,7 +28,7 @@ struct Draft {
 fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     let agent: AgentSettings = page.get();
-    let formats = axon_agent::api_formats();
+    let formats = dendri_agent::api_formats();
 
     widgets::card(ui, look, |ui| {
         widgets::heading(ui, look, "Your keys");

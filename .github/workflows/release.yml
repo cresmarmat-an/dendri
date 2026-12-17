@@ -21,24 +21,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Build release
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p axon -p axon-agent
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
       # The identity values come from Partner Center. Set them as repository variables.
       - name: Package MSIX
         shell: pwsh
         env:
-          AXON_MSIX_IDENTITY_NAME: ${{ vars.AXON_MSIX_IDENTITY_NAME }}
-          AXON_MSIX_PUBLISHER: ${{ vars.AXON_MSIX_PUBLISHER }}
-          AXON_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.AXON_MSIX_PUBLISHER_DISPLAY_NAME }}
+          DENDRI_MSIX_IDENTITY_NAME: ${{ vars.DENDRI_MSIX_IDENTITY_NAME }}
+          DENDRI_MSIX_PUBLISHER: ${{ vars.DENDRI_MSIX_PUBLISHER }}
+          DENDRI_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.DENDRI_MSIX_PUBLISHER_DISPLAY_NAME }}
         run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
 
       - name: Collect files
         shell: pwsh
         run: |
-          Copy-Item target/x86_64-pc-windows-msvc/release/axon.exe dist/
-          Copy-Item target/x86_64-pc-windows-msvc/release/axon-bridge.exe dist/
-          Compress-Archive -Path dist/axon.exe, dist/axon-bridge.exe -DestinationPath dist/axon-windows-x64.zip
-          Remove-Item dist/axon.exe, dist/axon-bridge.exe
+          Copy-Item target/x86_64-pc-windows-msvc/release/dendri.exe dist/
+          Copy-Item target/x86_64-pc-windows-msvc/release/dendri-bridge.exe dist/
+          Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe -DestinationPath dist/dendri-windows-x64.zip
+          Remove-Item dist/dendri.exe, dist/dendri-bridge.exe
 
       - uses: actions/upload-artifact@v7
         with:
@@ -84,4 +84,4 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Axon $GITHUB_REF_NAME" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Dendri $GITHUB_REF_NAME" --notes-file notes.md

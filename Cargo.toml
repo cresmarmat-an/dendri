@@ -1,28 +1,28 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/axon-build",
-    "crates/axon-core",
-    "crates/axon-mascot",
-    "crates/axon-desktop",
-    "crates/axon-agent",
+    "crates/dendri-build",
+    "crates/dendri-core",
+    "crates/dendri-mascot",
+    "crates/dendri-desktop",
+    "crates/dendri-agent",
     "app",
     "tools/brand",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/cresmarmat-an/axon"
+repository = "https://github.com/cresmarmat-an/dendri"
 rust-version = "1.95"
 
 [workspace.dependencies]
-axon-build = { path = "crates/axon-build" }
-axon-core = { path = "crates/axon-core" }
-axon-mascot = { path = "crates/axon-mascot" }
-axon-desktop = { path = "crates/axon-desktop" }
-axon-agent = { path = "crates/axon-agent" }
+dendri-build = { path = "crates/dendri-build" }
+dendri-core = { path = "crates/dendri-core" }
+dendri-mascot = { path = "crates/dendri-mascot" }
+dendri-desktop = { path = "crates/dendri-desktop" }
+dendri-agent = { path = "crates/dendri-agent" }
 anyhow = "1.0.105"
 async-trait = "0.1"
 base64 = "0.23.1"

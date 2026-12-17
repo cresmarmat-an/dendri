@@ -1,4 +1,4 @@
-use axon_core::{Rgba, Theme};
+use dendri_core::{Rgba, Theme};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Id, Stroke, TextStyle, Vec2};
 
 /// Longest frame a spring steps over at once, so a stall does not make it jump.

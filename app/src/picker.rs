@@ -1,4 +1,4 @@
-use axon_agent::{AgentSettings, ModelInfo, ProviderStatus};
+use dendri_agent::{AgentSettings, ModelInfo, ProviderStatus};
 use egui::{CursorIcon, Pos2, Rect, RichText, Sense, Ui, Vec2};
 
 use crate::icon::{self, IconFrame};
@@ -80,8 +80,8 @@ pub fn model_list(
 
 /** One-click fixes for a provider that is missing or could not list its
 models: open its install page, or start its sign-in in a console window. The
-user does those steps; Axon only opens the right place. Returns true when the
-user asks Axon to look again. */
+user does those steps; Dendri only opens the right place. Returns true when the
+user asks Dendri to look again. */
 fn setup_buttons(ui: &mut Ui, look: &Look, entry: &ProviderEntry) -> bool {
     let missing = matches!(entry.status, Some(ProviderStatus::Missing { .. }));
     let failed = matches!(entry.models, Models::Failed(_));
@@ -97,12 +97,12 @@ fn setup_buttons(ui: &mut Ui, look: &Look, entry: &ProviderEntry) -> bool {
         let mut result = None;
         if let Some(page) = install {
             if widgets::pill_button(ui, look, "Install", Some("plus"), Tone::Accent).clicked() {
-                result = Some(axon_desktop::launch::open(page));
+                result = Some(dendri_desktop::launch::open(page));
             }
         }
         if let Some(sign_in) = sign_in {
             if widgets::pill_button(ui, look, "Sign in", Some("key"), Tone::Accent).clicked() {
-                result = Some(axon_desktop::launch::console(
+                result = Some(dendri_desktop::launch::console(
                     &sign_in.program,
                     &sign_in.args,
                 ));

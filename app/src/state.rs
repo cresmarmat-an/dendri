@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use axon_agent::{ApprovalRequest, Glimpse, ModelInfo, ProviderHelp, ProviderStatus, RunEvent};
-use axon_desktop::speech::VoiceProblem;
+use dendri_agent::{ApprovalRequest, Glimpse, ModelInfo, ProviderHelp, ProviderStatus, RunEvent};
+use dendri_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -122,7 +122,7 @@ pub struct Step {
 }
 
 impl Step {
-    /// What the feed shows: Axon's own words when it gave them, else what the tool does.
+    /// What the feed shows: Dendri's own words when it gave them, else what the tool does.
     pub fn label(&self) -> &str {
         self.intent.as_deref().unwrap_or(&self.summary)
     }
@@ -131,7 +131,7 @@ impl Step {
 /// One bubble in the activity feed, in the order it happened.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FeedItem {
-    /// Something Axon said.
+    /// Something Dendri said.
     Said(String),
     Step(Step),
 }
@@ -173,14 +173,14 @@ pub enum VoiceState {
 pub struct Conversation {
     pub draft: String,
     pub cancel: Option<CancellationToken>,
-    /// Everything Axon said this run, for runs whose provider only returns the end.
+    /// Everything Dendri said this run, for runs whose provider only returns the end.
     pub reply: String,
     pub notes: Vec<String>,
     pub feed: Vec<FeedItem>,
     pub error: Option<String>,
     pub approval: Option<PendingApproval>,
     pub outcome: Option<(Outcome, Instant)>,
-    /// The last thing Axon saw, and a count that changes with every new look.
+    /// The last thing Dendri saw, and a count that changes with every new look.
     pub glimpse: Option<Glimpse>,
     pub glimpse_version: u64,
     /// Counts runs, so a new run's feed animates in fresh.

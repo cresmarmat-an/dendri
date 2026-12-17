@@ -7,7 +7,7 @@ pub struct Output {
     pub fill: f32,
 }
 
-pub const ICO_PATH: &str = "assets/brand/axon.ico";
+pub const ICO_PATH: &str = "assets/brand/dendri.ico";
 pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 /// Fill for square icons, where Ion should be as large as the image allows.
 pub const ICON_FILL: f32 = 0.96;

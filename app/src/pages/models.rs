@@ -1,5 +1,5 @@
 // Which providers are installed, their live model lists, and CLI locations.
-use axon_agent::AgentSettings;
+use dendri_agent::AgentSettings;
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};

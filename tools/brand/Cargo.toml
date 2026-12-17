@@ -1,6 +1,6 @@
 [package]
-name = "axon-brand"
-description = "Renders Axon's icons and store logos from the mascot geometry."
+name = "dendri-brand"
+description = "Renders Dendri's icons and store logos from the mascot geometry."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,8 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-axon-core.workspace = true
-axon-mascot.workspace = true
+dendri-core.workspace = true
+dendri-mascot.workspace = true
 tiny-skia.workspace = true
 
 [lints]

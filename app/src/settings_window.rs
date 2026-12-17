@@ -5,8 +5,8 @@
     one file under src/pages.
 */
 
-use axon_core::{AppPaths, SettingsStore};
-use axon_mascot::{Mood, Point, Pose};
+use dendri_core::{AppPaths, SettingsStore};
+use dendri_mascot::{Mood, Point, Pose};
 use egui::{
     Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
     ViewportCommand, ViewportId,
@@ -46,7 +46,7 @@ pub struct SettingsWindow {
 
 impl SettingsWindow {
     pub fn id() -> ViewportId {
-        ViewportId::from_hash_of("axon-settings")
+        ViewportId::from_hash_of("dendri-settings")
     }
 
     pub fn show_window(&mut self) {
@@ -60,7 +60,7 @@ impl SettingsWindow {
         }
         let position = ((view.screen - SIZE) / 2.0).max(Vec2::ZERO).to_pos2();
         let builder = ViewportBuilder::default()
-            .with_title("Axon settings")
+            .with_title("Dendri settings")
             .with_icon(window_icon())
             .with_decorations(false)
             .with_transparent(true)
@@ -143,11 +143,11 @@ impl SettingsWindow {
             tuck: 0.0,
             edge: 0.0,
         };
-        let palette = axon_mascot::theme::palette(&look.theme.mascot);
+        let palette = dendri_mascot::theme::palette(&look.theme.mascot);
         paint::mascot(
             ui.painter(),
             mascot_rect,
-            &axon_mascot::draw(&pose, &palette),
+            &dendri_mascot::draw(&pose, &palette),
         );
         ui.painter().text(
             Pos2::new(mascot_rect.right() + 10.0, rect.center().y),

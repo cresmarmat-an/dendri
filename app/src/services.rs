@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use axon_agent::bridge::BridgeServer;
-use axon_agent::{
+use dendri_agent::bridge::BridgeServer;
+use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Provider,
     ProviderContext, ProviderStatus, RunRequest,
 };
-use axon_core::AppPaths;
+use dendri_core::AppPaths;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -38,7 +38,7 @@ pub struct Services {
     providers: Vec<Arc<dyn Provider>>,
     notifier: Notifier,
     generation: u64,
-    /// Why CLI agents cannot reach Axon's tools, if the bridge failed to start.
+    /// Why CLI agents cannot reach Dendri's tools, if the bridge failed to start.
     pub bridge_error: Option<String>,
 }
 
@@ -51,12 +51,12 @@ impl Services {
     ) -> anyhow::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(WORKER_THREADS)
-            .thread_name("axon-worker")
+            .thread_name("dendri-worker")
             .enable_all()
             .build()
             .context("could not start the async runtime")?;
         let approval = Arc::new(UiApproval::new(notifier.clone()));
-        let executor = Executor::start(axon_agent::tools(), approval, control)
+        let executor = Executor::start(dendri_agent::tools(), approval, control)
             .context("could not get keyboard and mouse access")?;
         let (bridge, bridge_error) = match runtime
             .block_on(BridgeServer::start(executor.clone(), &paths.bridge_file()))
@@ -68,7 +68,7 @@ impl Services {
             }
         };
         let http = reqwest::Client::builder()
-            .user_agent(concat!("Axon/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Dendri/", env!("CARGO_PKG_VERSION")))
             .build()
             .context("could not set up HTTPS")?;
         let context = ProviderContext {
@@ -76,7 +76,7 @@ impl Services {
             paths,
             bridge_program: bridge_program()?,
             executor: executor.clone(),
-            formats: Arc::new(axon_agent::api_formats()),
+            formats: Arc::new(dendri_agent::api_formats()),
             http,
         };
         let providers = build_providers(&context);
@@ -181,9 +181,9 @@ impl Services {
     }
 }
 
-/// The `axon-bridge` program, installed next to the app.
+/// The `dendri-bridge` program, installed next to the app.
 fn bridge_program() -> anyhow::Result<PathBuf> {
-    let exe = std::env::current_exe().context("could not find where Axon is installed")?;
-    let folder = exe.parent().context("Axon's program has no folder")?;
-    Ok(folder.join(format!("axon-bridge{}", std::env::consts::EXE_SUFFIX)))
+    let exe = std::env::current_exe().context("could not find where Dendri is installed")?;
+    let folder = exe.parent().context("Dendri's program has no folder")?;
+    Ok(folder.join(format!("dendri-bridge{}", std::env::consts::EXE_SUFFIX)))
 }

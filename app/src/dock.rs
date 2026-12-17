@@ -6,8 +6,8 @@
 
 use std::time::{Duration, Instant};
 
-use axon_agent::ControlMode;
-use axon_mascot::{Mood, Point, Pose};
+use dendri_agent::ControlMode;
+use dendri_mascot::{Mood, Point, Pose};
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
 
 use crate::look::{color, Look};
@@ -291,8 +291,8 @@ impl Dock {
                 color(look.theme.palette.driving).gamma_multiply(0.55 * pulse),
             );
         }
-        let palette = axon_mascot::theme::palette(&look.theme.mascot);
-        let shapes = axon_mascot::draw(&pose, &palette);
+        let palette = dendri_mascot::theme::palette(&look.theme.mascot);
+        let shapes = dendri_mascot::draw(&pose, &palette);
         paint::mascot(painter, window, &shapes);
     }
 }

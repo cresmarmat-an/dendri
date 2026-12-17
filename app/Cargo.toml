@@ -1,6 +1,6 @@
 [package]
-name = "axon"
-description = "Axon, a desktop AI companion that sees your screen and acts for you."
+name = "dendri"
+description = "Dendri, a desktop AI companion that sees your screen and acts for you."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,16 +8,16 @@ repository.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "axon"
+name = "dendri"
 path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-axon-agent.workspace = true
-axon-core.workspace = true
-axon-desktop.workspace = true
-axon-mascot.workspace = true
+dendri-agent.workspace = true
+dendri-core.workspace = true
+dendri-desktop.workspace = true
+dendri-mascot.workspace = true
 eframe.workspace = true
 egui.workspace = true
 global-hotkey.workspace = true
@@ -41,5 +41,5 @@ toml.workspace = true
 workspace = true
 
 [build-dependencies]
-axon-build.workspace = true
+dendri-build.workspace = true
 winresource = "0.1"

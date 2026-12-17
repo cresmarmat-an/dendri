@@ -1,4 +1,4 @@
-use axon_core::SettingsSection;
+use dendri_core::SettingsSection;
 use serde::{Deserialize, Serialize};
 
 /// Which screen edge the mascot sits on.
@@ -35,9 +35,9 @@ pub struct UiSettings {
     pub peek_after_secs: f32,
     /// Shortcut that opens or closes the prompt bar, such as `Ctrl+Alt+Space`.
     pub summon_hotkey: String,
-    /// Shortcut that stops whatever Axon is doing.
+    /// Shortcut that stops whatever Dendri is doing.
     pub stop_hotkey: String,
-    /// Shortcut held down to talk to Axon; letting go ends listening.
+    /// Shortcut held down to talk to Dendri; letting go ends listening.
     pub voice_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
     pub voice_sends: bool,

@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use axon_desktop::speech::{Heard, HeardSink, Listener};
+use dendri_desktop::speech::{Heard, HeardSink, Listener};
 
 use crate::events::{Notifier, UiEvent};
 use crate::state::{Conversation, VoiceState};
@@ -165,7 +165,7 @@ mod tests {
             true,
         );
         assert_eq!(conversation.draft, "typed half");
-        let problem = axon_desktop::speech::VoiceProblem::MicrophoneBlocked;
+        let problem = dendri_desktop::speech::VoiceProblem::MicrophoneBlocked;
         voice.hear(
             session,
             Heard::Failed(problem.clone()),

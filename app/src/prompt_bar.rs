@@ -5,7 +5,7 @@
     on its empty parts fall through to whatever is underneath.
 */
 
-use axon_agent::{AgentSettings, ControlMode};
+use dendri_agent::{AgentSettings, ControlMode};
 use egui::{
     Align, Color32, Key, Layout, Pos2, Rect, TextEdit, Ui, UiBuilder, Vec2, ViewportBuilder,
     ViewportCommand, ViewportId, WindowLevel,
@@ -81,7 +81,7 @@ fn shadow_room(look: &Look) -> f32 {
 
 impl PromptBar {
     pub fn id() -> ViewportId {
-        ViewportId::from_hash_of("axon-prompt-bar")
+        ViewportId::from_hash_of("dendri-prompt-bar")
     }
 
     pub fn toggle(&mut self) {
@@ -114,7 +114,7 @@ impl PromptBar {
         let height = self.content_height.max(ROW_HEIGHT) + room * 2.0;
         let position = self.position(&view, width, height, room);
         let builder = ViewportBuilder::default()
-            .with_title("Axon")
+            .with_title("Dendri")
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
@@ -261,7 +261,7 @@ impl PromptBar {
             );
             let live = if listening { 1.0 } else { 0.0 };
             widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
-            let voice_hint = format!("Talk to Axon. Click, or hold {}", view.voice_hotkey);
+            let voice_hint = format!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
             if voice.on_hover_text(voice_hint).clicked() {
                 actions.push(PromptAction::ToggleVoice);
             }
@@ -287,10 +287,10 @@ impl PromptBar {
             let hint_text = if listening {
                 "Listening"
             } else {
-                "Ask Axon to do something"
+                "Ask Dendri to do something"
             };
             let edit = TextEdit::singleline(&mut view.conversation.draft)
-                .id_salt("axon-prompt")
+                .id_salt("dendri-prompt")
                 .hint_text(hint_text);
             let field = widgets::field_pill(ui, look, ROW_HEIGHT, edit);
             if focus {
@@ -377,7 +377,7 @@ fn voice_tone(listening: bool) -> Tone {
 
 /// Where the system cursor is inside this window, in points.
 fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
-    let (x, y) = axon_desktop::global_cursor()?;
+    let (x, y) = dendri_desktop::global_cursor()?;
     let (inner, scale) = ctx.input(|input| {
         let info = input.viewport();
         (info.inner_rect, info.native_pixels_per_point)

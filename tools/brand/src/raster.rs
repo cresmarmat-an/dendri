@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
-use axon_core::Theme;
-use axon_mascot::{bounds, draw, theme::palette, Color, GradientStop, Mood, Paint, Pose, Shape};
+use dendri_core::Theme;
+use dendri_mascot::{bounds, draw, theme::palette, Color, GradientStop, Mood, Paint, Pose, Shape};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, LinearGradient, PathBuilder, Pixmap, Point, RadialGradient,
     Shader, SpreadMode, Stroke, Transform,
@@ -78,7 +78,7 @@ fn shader(paint: &Paint) -> Option<Shader<'static>> {
     }
 }
 
-fn polyline(points: &[axon_mascot::Point], closed: bool) -> Option<tiny_skia::Path> {
+fn polyline(points: &[dendri_mascot::Point], closed: bool) -> Option<tiny_skia::Path> {
     let (first, rest) = points.split_first()?;
     let mut builder = PathBuilder::new();
     builder.move_to(first.x, first.y);

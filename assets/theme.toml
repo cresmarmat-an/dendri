@@ -1,4 +1,4 @@
-# Axon design tokens. Copy any part of this file to theme.toml in Axon's
+# Dendri design tokens. Copy any part of this file to theme.toml in Dendri's
 # config folder to override it; keys you leave out keep these values.
 
 [palette]
