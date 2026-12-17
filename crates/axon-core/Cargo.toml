@@ -1,0 +1,18 @@
+[package]
+name = "axon-core"
+description = "Settings, theme tokens and the registry plumbing shared by every Axon crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+directories.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

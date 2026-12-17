@@ -1,0 +1,119 @@
+use async_trait::async_trait;
+use serde_json::Value;
+
+use crate::provider::ModelInfo;
+use crate::AgentError;
+
+/// A tool as offered to an API.
+#[derive(Debug, Clone)]
+pub struct ToolDefinition {
+    pub name: String,
+    pub description: String,
+    pub schema: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolResult {
+    pub call_id: String,
+    pub text: String,
+    pub is_error: bool,
+    /// Encoded image and its MIME type.
+    pub image: Option<(Vec<u8>, &'static str)>,
+}
+
+/// A provider-neutral conversation, turned into each API's own shape by its format.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Turn {
+    User(String),
+    Assistant { text: String, calls: Vec<ToolCall> },
+    Results(Vec<ToolResult>),
+}
+
+/// Where and how to reach an API.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    pub base_url: String,
+    pub key: String,
+}
+
+/// One HTTP API dialect, such as OpenAI-compatible chat completions.
+#[async_trait]
+pub trait ApiFormat: Send + Sync {
+    async fn models(
+        &self,
+        http: &reqwest::Client,
+        endpoint: &Endpoint,
+    ) -> Result<Vec<ModelInfo>, AgentError>;
+
+    /// Sends the conversation and returns the model's next turn.
+    async fn complete(
+        &self,
+        http: &reqwest::Client,
+        endpoint: &Endpoint,
+        model: &str,
+        system: &str,
+        tools: &[ToolDefinition],
+        transcript: &[Turn],
+    ) -> Result<(String, Vec<ToolCall>), AgentError>;
+}
+
+/// One file under `api_formats/`.
+pub struct ApiFormatEntry {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub default_base_url: &'static str,
+    /// Where users get a key, shown next to the key field.
+    pub key_hint: &'static str,
+    pub format: Box<dyn ApiFormat>,
+}
+
+/// Turns a failed response into an error carrying the API's own message.
+pub async fn check(
+    service: &str,
+    response: reqwest::Response,
+) -> Result<reqwest::Response, AgentError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    let trimmed: String = body.chars().take(500).collect();
+    Err(AgentError::Api {
+        service: service.to_owned(),
+        status: status.as_u16(),
+        body: trimmed,
+    })
+}
+
+/// Joins a base URL and a path without doubling or dropping slashes.
+pub fn join(base: &str, path: &str) -> String {
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join;
+
+    #[test]
+    fn urls_join_cleanly() {
+        assert_eq!(
+            join("https://api.example.com/v1/", "/models"),
+            "https://api.example.com/v1/models"
+        );
+        assert_eq!(
+            join("https://api.example.com", "v1/models"),
+            "https://api.example.com/v1/models"
+        );
+    }
+}

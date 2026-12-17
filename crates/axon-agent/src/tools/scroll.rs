@@ -1,0 +1,40 @@
+use serde_json::{json, Value};
+
+use crate::tool::{integer_or, number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::AgentError;
+
+/// Most notches in one call, so one call cannot fling a page.
+const MAX_NOTCHES: i64 = 25;
+
+pub fn register() -> ToolSpec {
+    ToolSpec {
+        name: "scroll",
+        description: "Scroll at a point in the last screenshot. Positive `down` scrolls down, negative up; `right` works the same sideways. Units are wheel notches.",
+        kind: ToolKind::Act,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" }, "y": { "type": "number" },
+                    "down": { "type": "integer" }, "right": { "type": "integer" }
+                },
+                "required": ["x", "y"]
+            })
+        },
+        summarize: |args| {
+            let down = integer_or(args, "down", 0);
+            let direction = if down >= 0 { "down" } else { "up" };
+            format!("Scroll {direction} at ({}, {})", short(args.get("x")), short(args.get("y")))
+        },
+        run,
+    }
+}
+
+fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
+    let (x, y) = context.to_screen(number("scroll", args, "x")?, number("scroll", args, "y")?);
+    let down = integer_or(args, "down", 0).clamp(-MAX_NOTCHES, MAX_NOTCHES) as i32;
+    let right = integer_or(args, "right", 0).clamp(-MAX_NOTCHES, MAX_NOTCHES) as i32;
+    context.move_pointer(x, y)?;
+    context.desktop.scroll(down, right)?;
+    Ok(ToolOutput::text("Scrolled."))
+}

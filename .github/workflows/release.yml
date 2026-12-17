@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Build Windows package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p axon -p axon-agent
+
+      # The identity values come from Partner Center. Set them as repository variables.
+      - name: Package MSIX
+        shell: pwsh
+        env:
+          AXON_MSIX_IDENTITY_NAME: ${{ vars.AXON_MSIX_IDENTITY_NAME }}
+          AXON_MSIX_PUBLISHER: ${{ vars.AXON_MSIX_PUBLISHER }}
+          AXON_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.AXON_MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
+
+      - name: Collect files
+        shell: pwsh
+        run: |
+          Copy-Item target/x86_64-pc-windows-msvc/release/axon.exe dist/
+          Copy-Item target/x86_64-pc-windows-msvc/release/axon-bridge.exe dist/
+          Compress-Archive -Path dist/axon.exe, dist/axon-bridge.exe -DestinationPath dist/axon-windows-x64.zip
+          Remove-Item dist/axon.exe, dist/axon-bridge.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+
+      # The release notes are the CHANGELOG.md section named after the tag, without its "v".
+      - name: Release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v heading="## $version" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section named '## $version'." >&2
+            exit 1
+          fi
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Axon $GITHUB_REF_NAME" --notes-file notes.md

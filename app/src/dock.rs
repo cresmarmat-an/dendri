@@ -1,0 +1,345 @@
+/*!
+    The mascot window: Ion sits at a screen edge, separate from your cursor.
+    It tucks into the edge when unused, slides out on hover or while working,
+    opens the prompt bar on click and can be dragged to either side.
+*/
+
+use std::time::{Duration, Instant};
+
+use axon_agent::ControlMode;
+use axon_mascot::{Mood, Point, Pose};
+use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
+
+use crate::look::{color, Look};
+use crate::paint;
+use crate::state::{Conversation, Outcome, StepState};
+use crate::ui_settings::{DockSide, UiSettings};
+
+/// Share of the window still showing when Ion is tucked in.
+const PEEK_SHOWING: f32 = 0.42;
+/// Gap between Ion and the screen edge when fully out.
+const EDGE_GAP: f32 = 6.0;
+/// How long Ion celebrates a finished task or frowns at an error.
+const OUTCOME_SECONDS: f32 = 2.8;
+/// Frame pacing for the idle animation.
+const ANIMATION_FRAME: Duration = Duration::from_millis(33);
+const TUCKED_FRAME: Duration = Duration::from_millis(250);
+
+/// What a click on Ion asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockAction {
+    TogglePrompt,
+    OpenSettings,
+}
+
+/// A new resting place after the user dragged Ion.
+pub struct Moved {
+    pub side: DockSide,
+    pub y: f32,
+}
+
+/// What the dock reacts to this frame.
+pub struct DockView<'a> {
+    pub look: &'a Look,
+    pub settings: &'a UiSettings,
+    pub conversation: &'a Conversation,
+    pub prompt_open: bool,
+    pub mode: ControlMode,
+}
+
+pub struct Dock {
+    position: Option<Pos2>,
+    sent: Option<Pos2>,
+    screen: Vec2,
+    grab: Option<Vec2>,
+    last_used: Instant,
+    mood: Mood,
+    mood_since: Instant,
+}
+
+impl Dock {
+    pub fn new(settings: &UiSettings) -> Self {
+        Self {
+            position: None,
+            sent: None,
+            screen: Vec2::from(settings.last_screen),
+            grab: None,
+            last_used: Instant::now(),
+            mood: Mood::Idle,
+            mood_since: Instant::now(),
+        }
+    }
+
+    /// Keeps Ion out for a while, such as after a shortcut opened the prompt bar.
+    pub fn wake(&mut self) {
+        self.last_used = Instant::now();
+    }
+
+    /// Size of the screen Ion is on, in points.
+    pub fn screen(&self) -> Vec2 {
+        self.screen
+    }
+
+    /// Ion's window on screen, for placing the prompt bar beside it.
+    pub fn window_rect(&self, settings: &UiSettings) -> Rect {
+        let size = settings.dock_window();
+        let position = self
+            .position
+            .unwrap_or_else(|| rest_position(settings, self.screen, size));
+        Rect::from_min_size(position, Vec2::splat(size))
+    }
+
+    /// The window's starting spot, before the first frame reports the screen size.
+    pub fn initial_position(settings: &UiSettings) -> Pos2 {
+        let screen = Vec2::from(settings.last_screen);
+        rest_position(settings, screen, settings.dock_window())
+    }
+
+    /// Draws Ion and handles clicks and drags. Runs in the dock's own window.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        view: &DockView<'_>,
+    ) -> (Option<DockAction>, Option<Moved>) {
+        let ctx = ui.ctx().clone();
+        let look = view.look;
+        if let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) {
+            if monitor.x > 0.0 && monitor.y > 0.0 {
+                self.screen = monitor;
+            }
+        }
+        let size = view.settings.dock_window();
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::splat(size));
+        let response = ui
+            .interact(window, ui.scope_id().with("ion"), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::PointingHand);
+
+        let busy = view.conversation.is_running() || view.conversation.approval.is_some();
+        if response.hovered() || busy || view.prompt_open || self.grab.is_some() {
+            self.last_used = Instant::now();
+        }
+        let peek_after = view.settings.peek_after_secs;
+        let engaged = peek_after <= 0.0 || self.last_used.elapsed().as_secs_f32() < peek_after;
+        let reveal = look.ease(
+            &ctx,
+            ui.scope_id().with("reveal"),
+            engaged,
+            look.theme.motion.slow,
+        );
+
+        let mut action = None;
+        if response.clicked() {
+            action = Some(DockAction::TogglePrompt);
+        } else if response.secondary_clicked() {
+            action = Some(DockAction::OpenSettings);
+        }
+        let moved = self.drag(&ctx, &response, view.settings, size);
+        if self.grab.is_none() {
+            let rest = rest_position(view.settings, self.screen, size);
+            let tucked = tucked_position(view.settings.dock_side, rest, self.screen, size);
+            let position = tucked + (rest - tucked) * reveal;
+            self.position = Some(position);
+        }
+        self.send_position(&ctx);
+
+        self.paint(ui, view, window, &response);
+        let frame = if look.reduce_motion || reveal < 0.05 {
+            TUCKED_FRAME
+        } else {
+            ANIMATION_FRAME
+        };
+        ctx.request_repaint_after(frame);
+        (action, moved)
+    }
+
+    /// Moves the window with the pointer and reports where it was dropped.
+    fn drag(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        settings: &UiSettings,
+        size: f32,
+    ) -> Option<Moved> {
+        if response.drag_started() {
+            self.grab = response
+                .interact_pointer_pos()
+                .map(|pointer| pointer.to_vec2());
+        }
+        if let (Some(grab), Some(pointer)) = (self.grab, response.interact_pointer_pos()) {
+            if response.dragged() {
+                let current = self
+                    .position
+                    .unwrap_or_else(|| rest_position(settings, self.screen, size));
+                self.position = Some(current + (pointer.to_vec2() - grab));
+            }
+        }
+        if !response.drag_stopped() {
+            return None;
+        }
+        self.grab = None;
+        let position = self.position?;
+        let center = position + Vec2::splat(size / 2.0);
+        let side = if center.x < self.screen.x / 2.0 {
+            DockSide::Left
+        } else {
+            DockSide::Right
+        };
+        let y = (center.y / self.screen.y.max(1.0)).clamp(0.05, 0.95);
+        ctx.request_repaint();
+        Some(Moved { side, y })
+    }
+
+    fn send_position(&mut self, ctx: &egui::Context) {
+        let Some(position) = self.position else {
+            return;
+        };
+        let rounded = Pos2::new(position.x.round(), position.y.round());
+        if self.sent != Some(rounded) {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(rounded));
+            self.sent = Some(rounded);
+        }
+    }
+
+    fn paint(&mut self, ui: &Ui, view: &DockView<'_>, window: Rect, response: &egui::Response) {
+        let ctx = ui.ctx();
+        let look = view.look;
+        let mood = mood_for(view);
+        if mood != self.mood {
+            self.mood = mood;
+            self.mood_since = Instant::now();
+        }
+        let hover = look.ease(
+            ctx,
+            response.id.with("hover"),
+            response.hovered(),
+            look.theme.motion.fast,
+        );
+        let press = look.ease(
+            ctx,
+            response.id.with("press"),
+            response.is_pointer_button_down_on(),
+            look.theme.motion.fast * 0.5,
+        );
+        let gaze = match response.hover_pos() {
+            Some(pointer) => {
+                let offset = (pointer - window.center()) / (window.width() / 2.0);
+                Point::new(offset.x.clamp(-1.0, 1.0), offset.y.clamp(-1.0, 1.0))
+            }
+            None => match view.settings.dock_side {
+                DockSide::Left => Point::new(0.6, 0.1),
+                DockSide::Right => Point::new(-0.6, 0.1),
+            },
+        };
+        let pose = Pose {
+            mood,
+            time: look.clock(ctx),
+            mood_age: if look.reduce_motion {
+                10.0
+            } else {
+                self.mood_since.elapsed().as_secs_f32()
+            },
+            look: gaze,
+            hover,
+            press,
+        };
+        let painter = ui.painter();
+        let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();
+        if driving {
+            let pulse = 0.75 + 0.25 * (pose.time * 4.0).sin();
+            paint::glow(
+                painter,
+                window.center(),
+                window.width() * 0.5,
+                color(look.theme.palette.driving).gamma_multiply(0.55 * pulse),
+            );
+        }
+        let palette = axon_mascot::theme::palette(&look.theme.mascot);
+        let shapes = axon_mascot::draw(&pose, &palette);
+        paint::mascot(painter, window, &shapes);
+    }
+}
+
+/// Where Ion rests when fully out.
+fn rest_position(settings: &UiSettings, screen: Vec2, size: f32) -> Pos2 {
+    let x = match settings.dock_side {
+        DockSide::Left => EDGE_GAP,
+        DockSide::Right => screen.x - size - EDGE_GAP,
+    };
+    let y = (settings.dock_y * screen.y - size / 2.0)
+        .clamp(EDGE_GAP, (screen.y - size - EDGE_GAP).max(EDGE_GAP));
+    Pos2::new(x, y)
+}
+
+/// Where Ion waits when tucked into the edge.
+fn tucked_position(side: DockSide, rest: Pos2, screen: Vec2, size: f32) -> Pos2 {
+    let x = match side {
+        DockSide::Left => -size * (1.0 - PEEK_SHOWING),
+        DockSide::Right => screen.x - size * PEEK_SHOWING,
+    };
+    Pos2::new(x, rest.y)
+}
+
+/// Ion's mood follows the conversation.
+fn mood_for(view: &DockView<'_>) -> Mood {
+    let conversation = view.conversation;
+    if conversation.approval.is_some() {
+        return Mood::Paused;
+    }
+    if conversation.is_running() {
+        let acting = conversation
+            .steps
+            .last()
+            .is_some_and(|step| step.state == StepState::Running);
+        return if acting {
+            Mood::Working
+        } else {
+            Mood::Thinking
+        };
+    }
+    if let Some((outcome, at)) = conversation.outcome {
+        if at.elapsed().as_secs_f32() < OUTCOME_SECONDS {
+            return match outcome {
+                Outcome::Finished => Mood::Done,
+                Outcome::Failed => Mood::Error,
+                Outcome::Stopped => Mood::Paused,
+            };
+        }
+    }
+    if view.prompt_open {
+        return Mood::Listening;
+    }
+    Mood::Idle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tucked_position_leaves_part_showing() {
+        let settings = UiSettings::default();
+        let screen = Vec2::new(1920.0, 1080.0);
+        let size = settings.dock_window();
+        let rest = rest_position(&settings, screen, size);
+        let tucked = tucked_position(DockSide::Right, rest, screen, size);
+        let showing = screen.x - tucked.x;
+        assert!((showing - size * PEEK_SHOWING).abs() < 0.01);
+        assert!(rest.x + size <= screen.x);
+    }
+
+    #[test]
+    fn rest_position_stays_on_screen() {
+        let mut settings = UiSettings {
+            dock_y: 1.5,
+            ..UiSettings::default()
+        };
+        let screen = Vec2::new(800.0, 600.0);
+        let size = settings.dock_window();
+        let low = rest_position(&settings, screen, size);
+        assert!(low.y + size <= screen.y);
+        settings.dock_y = -1.0;
+        settings.dock_side = DockSide::Left;
+        let high = rest_position(&settings, screen, size);
+        assert!(high.y >= 0.0 && high.x >= 0.0);
+    }
+}

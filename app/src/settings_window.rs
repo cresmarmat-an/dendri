@@ -1,0 +1,304 @@
+/*!
+    The settings window: a frameless glass panel over the sky gradient, a
+    left column listing every page from the page catalog and the chosen page
+    on the right. Pages are found by the build step, so adding one is adding
+    one file under src/pages.
+*/
+
+use axon_core::{AppPaths, SettingsStore};
+use axon_mascot::{Mood, Point, Pose};
+use egui::{
+    Align, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
+    ViewportCommand, ViewportId,
+};
+
+use crate::icon::{self, IconFrame};
+use crate::look::{color, Look};
+use crate::page::{self, Command, PageContext};
+use crate::paint::{self, Raised};
+use crate::state::ModelCatalog;
+use crate::widgets::{self, Tone};
+
+const SIZE: Vec2 = Vec2::new(880.0, 600.0);
+const TITLE_HEIGHT: f32 = 52.0;
+const NAV_WIDTH: f32 = 212.0;
+const NAV_ROW: f32 = 40.0;
+
+/// Everything the settings window reads or changes this frame.
+pub struct SettingsView<'a> {
+    pub look: &'a Look,
+    pub settings: &'a mut SettingsStore,
+    pub catalog: &'a ModelCatalog,
+    pub paths: &'a AppPaths,
+    pub hotkey_problems: &'a [String],
+    pub bridge_error: Option<&'a str>,
+    pub commands: &'a mut Vec<Command>,
+    pub screen: Vec2,
+}
+
+#[derive(Default)]
+pub struct SettingsWindow {
+    pub open: bool,
+    current: usize,
+    notice: Option<String>,
+    focus_pending: bool,
+}
+
+impl SettingsWindow {
+    pub fn id() -> ViewportId {
+        ViewportId::from_hash_of("axon-settings")
+    }
+
+    pub fn show_window(&mut self) {
+        self.open = true;
+        self.focus_pending = true;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, mut view: SettingsView<'_>) {
+        if !self.open {
+            return;
+        }
+        let position = ((view.screen - SIZE) / 2.0).max(Vec2::ZERO).to_pos2();
+        let builder = ViewportBuilder::default()
+            .with_title("Axon settings")
+            .with_icon(window_icon())
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
+            .with_inner_size(SIZE)
+            .with_position(position.round());
+        let focus = std::mem::take(&mut self.focus_pending);
+        ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
+            if focus {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+            }
+            if ui.ctx().input(|input| input.viewport().close_requested()) {
+                self.open = false;
+                return;
+            }
+            self.frame(ui, &mut view);
+        });
+    }
+
+    fn frame(&mut self, ui: &mut Ui, view: &mut SettingsView<'_>) {
+        let look = view.look;
+        let full = ui.max_rect();
+        let corner = look.theme.radius.window;
+        let painter = ui.painter().clone();
+        let time = look.clock(ui.ctx());
+        painter.add(paint::gradient_shape(
+            full,
+            corner,
+            color(look.theme.palette.sky_top),
+            color(look.theme.palette.sky_bottom),
+            paint::pixel(&painter),
+        ));
+        paint::sky(
+            &painter.with_clip_rect(full.shrink(corner * 0.3)),
+            full,
+            look,
+            time,
+        );
+
+        let title = Rect::from_min_size(full.min, Vec2::new(full.width(), TITLE_HEIGHT));
+        self.title_bar(ui, look, title);
+
+        let body = Rect::from_min_max(Pos2::new(full.left(), title.bottom()), full.max)
+            .shrink(look.theme.spacing.window_padding);
+        let nav = Rect::from_min_size(body.min, Vec2::new(NAV_WIDTH, body.height()));
+        let content = Rect::from_min_max(
+            Pos2::new(nav.right() + look.theme.spacing.loose, body.top()),
+            body.max,
+        );
+        self.nav(ui, look, nav);
+        self.page(ui, view, content);
+        if !look.reduce_motion {
+            ui.ctx().request_repaint_after_secs(1.0 / 30.0);
+        }
+    }
+
+    fn title_bar(&mut self, ui: &mut Ui, look: &Look, rect: Rect) {
+        let drag = ui.interact(
+            rect,
+            ui.scope_id().with("title-drag"),
+            Sense::click_and_drag(),
+        );
+        if drag.drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        let padding = look.theme.spacing.window_padding;
+        let mascot_rect = Rect::from_center_size(
+            Pos2::new(rect.left() + padding + 16.0, rect.center().y),
+            Vec2::splat(34.0),
+        );
+        let pose = Pose {
+            mood: Mood::Idle,
+            time: look.clock(ui.ctx()),
+            mood_age: 10.0,
+            look: Point::new(0.4, 0.0),
+            hover: 0.0,
+            press: 0.0,
+        };
+        let palette = axon_mascot::theme::palette(&look.theme.mascot);
+        paint::mascot(
+            ui.painter(),
+            mascot_rect,
+            &axon_mascot::draw(&pose, &palette),
+        );
+        ui.painter().text(
+            Pos2::new(mascot_rect.right() + 10.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Settings",
+            egui::FontId::proportional(look.theme.type_scale.title),
+            look.ink(),
+        );
+        let close_area = Rect::from_center_size(
+            Pos2::new(rect.right() - padding - 14.0, rect.center().y),
+            Vec2::splat(32.0),
+        );
+        let close = ui
+            .scope_builder(UiBuilder::new().max_rect(close_area), |ui| {
+                widgets::icon_button(ui, look, "close", 30.0, Tone::Ghost, false)
+            })
+            .inner;
+        if close.on_hover_text("Close").clicked() {
+            self.open = false;
+        }
+    }
+
+    fn nav(&mut self, ui: &mut Ui, look: &Look, rect: Rect) {
+        let pages = page::all();
+        if self.current >= pages.len() {
+            self.current = 0;
+        }
+        let painter = ui.painter();
+        let first = rect.top() + look.theme.spacing.tight;
+        let target = first + self.current as f32 * (NAV_ROW + 4.0);
+        let slide = look.glide(
+            ui.ctx(),
+            ui.scope_id().with("nav-selection"),
+            target,
+            look.theme.motion.normal,
+        );
+        let selection = Rect::from_min_size(
+            Pos2::new(rect.left(), slide),
+            Vec2::new(rect.width(), NAV_ROW),
+        );
+        paint::raised(
+            painter,
+            look,
+            &Raised {
+                rect: selection,
+                corner: look.theme.radius.control,
+                top: color(look.theme.palette.surface_raised),
+                bottom: color(look.theme.palette.surface),
+                lift: 1.0,
+            },
+        );
+        let time = look.clock(ui.ctx());
+        for (index, entry) in pages.iter().enumerate() {
+            let row = Rect::from_min_size(
+                Pos2::new(rect.left(), first + index as f32 * (NAV_ROW + 4.0)),
+                Vec2::new(rect.width(), NAV_ROW),
+            );
+            let response = ui.interact(row, ui.scope_id().with(("nav", entry.id)), Sense::click());
+            let hover = look.ease(
+                ui.ctx(),
+                response.id,
+                response.hovered(),
+                look.theme.motion.fast,
+            );
+            let selected = index == self.current;
+            if response.clicked() {
+                self.current = index;
+            }
+            let shift = hover * look.theme.motion.hover_lift;
+            let icon_rect = Rect::from_center_size(
+                Pos2::new(row.left() + 22.0 + shift, row.center().y),
+                Vec2::splat(20.0),
+            );
+            let ink = if selected {
+                look.ink()
+            } else {
+                look.ink_soft()
+            };
+            let frame = IconFrame {
+                rect: icon_rect,
+                color: ink,
+                accent: look.accent(),
+                hover,
+                press: 0.0,
+                active: if selected { 1.0 } else { 0.0 },
+                time,
+            };
+            icon::paint(painter, entry.icon, &frame);
+            painter.text(
+                Pos2::new(icon_rect.right() + 12.0, row.center().y),
+                egui::Align2::LEFT_CENTER,
+                entry.title,
+                egui::FontId::proportional(look.theme.type_scale.body),
+                ink,
+            );
+            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    }
+
+    fn page(&mut self, ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) {
+        let look = view.look;
+        let Some(entry) = page::all().get(self.current) else {
+            return;
+        };
+        let notice_height = if self.notice.is_some() { 36.0 } else { 0.0 };
+        let page_rect = Rect::from_min_max(
+            rect.min,
+            Pos2::new(rect.right(), rect.bottom() - notice_height),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(page_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                widgets::heading(ui, look, entry.title);
+                ui.add_space(look.theme.spacing.normal);
+                ScrollArea::vertical()
+                    .id_salt(("page", entry.id))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - look.theme.spacing.normal);
+                        let mut context = PageContext {
+                            look,
+                            settings: view.settings,
+                            catalog: view.catalog,
+                            paths: view.paths,
+                            hotkey_problems: view.hotkey_problems,
+                            bridge_error: view.bridge_error,
+                            commands: view.commands,
+                            notice: &mut self.notice,
+                        };
+                        (entry.show)(ui, &mut context);
+                    });
+            },
+        );
+        let Some(notice) = self.notice.clone() else {
+            return;
+        };
+        let bar = Rect::from_min_max(
+            Pos2::new(rect.left(), rect.bottom() - notice_height + 6.0),
+            rect.max,
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(RichText::new(notice).color(look.ink_soft()));
+                if widgets::icon_button(ui, look, "close", 22.0, Tone::Ghost, false).clicked() {
+                    self.notice = None;
+                }
+            });
+        });
+    }
+}
+
+/// The app icon for the settings window's taskbar entry.
+pub fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/brand/icon.png"))
+        .unwrap_or_default()
+}

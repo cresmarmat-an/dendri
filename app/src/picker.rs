@@ -1,0 +1,190 @@
+use axon_agent::{AgentSettings, ModelInfo, ProviderStatus};
+use egui::{CursorIcon, Pos2, Rect, RichText, Sense, Ui, Vec2};
+
+use crate::icon::{self, IconFrame};
+use crate::look::{color, radius, Look};
+use crate::state::{ModelCatalog, Models, ProviderEntry};
+use crate::widgets::{self, Tone};
+
+// Lines under a provider's name start past its status dot.
+const INDENT: f32 = 18.0;
+
+/// A model the user clicked.
+pub struct Choice {
+    pub provider: String,
+    pub model: String,
+}
+
+/** Lists every provider with its status and the models it reported. Only
+models a CLI or API listed are shown; nothing is filled in from a built-in list. */
+pub fn model_list(
+    ui: &mut Ui,
+    look: &Look,
+    catalog: &ModelCatalog,
+    agent: &AgentSettings,
+) -> Option<Choice> {
+    let mut choice = None;
+    if catalog.entries.is_empty() {
+        widgets::caption(
+            ui,
+            look,
+            "No providers yet. Install a CLI or add an API key in Settings.",
+        );
+    }
+    for entry in &catalog.entries {
+        ui.add_space(look.theme.spacing.tight);
+        provider_header(ui, look, entry);
+        match &entry.models {
+            Models::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    widgets::caption(ui, look, "Asking for its models");
+                });
+            }
+            Models::Unavailable => {}
+            Models::Failed(error) => {
+                ui.label(
+                    RichText::new(format!("Could not list models: {error}"))
+                        .color(color(look.theme.palette.danger))
+                        .small(),
+                );
+            }
+            Models::Ready(models) if models.is_empty() => {
+                widgets::caption(ui, look, "It reported no models.")
+            }
+            Models::Ready(models) => {
+                for model in models {
+                    let selected = agent.provider == entry.id && agent.model == model.id;
+                    if model_row(ui, look, model, selected).clicked() {
+                        choice = Some(Choice {
+                            provider: entry.id.clone(),
+                            model: model.id.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    choice
+}
+
+fn provider_header(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
+    let palette = &look.theme.palette;
+    let (tint, detail) = match &entry.status {
+        None => (color(palette.accent_bright), None),
+        Some(ProviderStatus::Ready { detail }) => (color(palette.success), Some(detail)),
+        Some(ProviderStatus::NeedsSetup { detail }) => (color(palette.warning), Some(detail)),
+        Some(ProviderStatus::Missing { detail }) => (color(palette.ink_faint), Some(detail)),
+    };
+    widgets::status_dot(
+        ui,
+        tint,
+        RichText::new(&entry.name).strong().color(look.ink()),
+    );
+    let Some(detail) = detail else {
+        return;
+    };
+    if detail.is_empty() {
+        return;
+    }
+    // A margin rather than a row, so long setup hints wrap inside the card.
+    egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: INDENT as i8,
+            ..Default::default()
+        })
+        .show(ui, |ui| widgets::caption(ui, look, detail.as_str()));
+    if matches!(entry.status, Some(ProviderStatus::NeedsSetup { .. })) {
+        ui.horizontal(|ui| {
+            ui.add_space(INDENT);
+            if widgets::pill_button(ui, look, "Copy setup text", Some("copy"), Tone::Ghost)
+                .clicked()
+            {
+                ui.ctx().copy_text(detail.clone());
+            }
+        });
+    }
+}
+
+fn model_row(ui: &mut Ui, look: &Look, model: &ModelInfo, selected: bool) -> egui::Response {
+    let palette = &look.theme.palette;
+    let height = look.theme.type_scale.body * 2.6;
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let hover = look.ease(
+        ui.ctx(),
+        response.id.with("hover"),
+        response.hovered(),
+        look.theme.motion.fast,
+    );
+    let picked = look.ease(
+        ui.ctx(),
+        response.id.with("picked"),
+        selected,
+        look.theme.motion.normal,
+    );
+    let painter = ui.painter();
+    let corner = radius(look.theme.radius.control);
+    let fill = color(palette.surface_sunken).gamma_multiply(hover.max(picked * 0.8));
+    painter.rect_filled(rect, corner, fill);
+    if picked > 0.01 {
+        let bar = Rect::from_min_size(
+            Pos2::new(rect.left() + 3.0, rect.top() + height * 0.25),
+            Vec2::new(3.0, height * 0.5),
+        );
+        painter.rect_filled(bar, radius(2.0), look.accent().gamma_multiply(picked));
+    }
+    let text_left = rect.left() + 14.0 + 2.0 * hover;
+    let title = painter.layout_no_wrap(
+        model.label.clone(),
+        egui::FontId::proportional(look.theme.type_scale.body),
+        look.ink(),
+    );
+    let title_y = if model.description.is_empty() {
+        rect.center().y - title.size().y / 2.0
+    } else {
+        rect.top() + 4.0
+    };
+    painter.galley(Pos2::new(text_left, title_y), title, look.ink());
+    if !model.description.is_empty() {
+        let room = (rect.right() - text_left - 36.0).max(40.0);
+        let description = painter.layout(
+            model.description.clone(),
+            egui::FontId::proportional(look.theme.type_scale.small),
+            look.ink_soft(),
+            room,
+        );
+        let clipped = painter.with_clip_rect(rect.shrink2(Vec2::new(0.0, 2.0)));
+        clipped.galley(
+            Pos2::new(
+                text_left,
+                rect.top() + 4.0 + look.theme.type_scale.body + 3.0,
+            ),
+            description,
+            look.ink_soft(),
+        );
+    }
+    let check = Rect::from_center_size(
+        Pos2::new(rect.right() - 18.0, rect.center().y),
+        Vec2::splat(18.0),
+    );
+    let frame = IconFrame {
+        rect: check,
+        color: look.accent(),
+        accent: look.accent(),
+        hover,
+        press: 0.0,
+        active: picked,
+        time: 0.0,
+    };
+    icon::paint(painter, "check", &frame);
+    response.on_hover_text(if model.id == model.label {
+        model.id.clone()
+    } else {
+        format!("{} ({})", model.label, model.id)
+    })
+}

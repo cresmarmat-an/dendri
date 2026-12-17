@@ -1,0 +1,290 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::thread;
+
+use async_trait::async_trait;
+use axon_desktop::Desktop;
+use serde_json::Value;
+use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
+use tokio_util::sync::CancellationToken;
+
+use crate::provider::RunEvent;
+
+use crate::settings::{ControlMode, ControlSettings};
+use crate::tool::{ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::AgentError;
+
+/// A tool call waiting for the user's answer.
+#[derive(Debug, Clone)]
+pub struct ApprovalRequest {
+    pub tool: String,
+    pub summary: String,
+}
+
+/// Asks the user whether an action may run. The app implements this with its prompt card.
+#[async_trait]
+pub trait Approval: Send + Sync {
+    async fn approve(&self, request: ApprovalRequest) -> bool;
+}
+
+struct Job {
+    name: &'static str,
+    args: Value,
+    control: ControlSettings,
+    check_takeover: bool,
+    reply: oneshot::Sender<Result<ToolOutput, AgentError>>,
+}
+
+enum Message {
+    Run(Job),
+    Reset,
+}
+
+/**
+    Runs tool calls one at a time on a dedicated thread that owns the desktop handle,
+    after checking control mode and asking for approval when needed.
+*/
+#[derive(Clone)]
+pub struct Executor {
+    tools: Arc<HashMap<&'static str, ToolSpec>>,
+    sender: mpsc::UnboundedSender<Message>,
+    approval: Arc<dyn Approval>,
+    control: Arc<Mutex<ControlSettings>>,
+    /// Keeps calls from the bridge and the built-in loop one at a time, approval included.
+    serial: Arc<Mutex<()>>,
+    /// Tool progress for whoever shows the current run.
+    events: broadcast::Sender<RunEvent>,
+    /// The run tool calls belong to; cancelling it refuses further calls.
+    run: Arc<std::sync::Mutex<CancellationToken>>,
+}
+
+/// Room for tool events a slow listener has not read yet.
+const EVENT_BACKLOG: usize = 64;
+
+impl Executor {
+    /// Starts the tool thread. Fails when the platform gives no input access.
+    pub fn start(
+        tools: Vec<ToolSpec>,
+        approval: Arc<dyn Approval>,
+        control: ControlSettings,
+    ) -> Result<Self, AgentError> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let (ready_sender, ready_receiver) = std::sync::mpsc::channel();
+        let tool_table: Arc<HashMap<&'static str, ToolSpec>> =
+            Arc::new(tools.into_iter().map(|tool| (tool.name, tool)).collect());
+        let thread_tools = Arc::clone(&tool_table);
+        let initial = control.clone();
+        thread::Builder::new()
+            .name("axon-tools".into())
+            .spawn(move || tool_thread(thread_tools, receiver, initial, ready_sender))?;
+        ready_receiver
+            .recv()
+            .map_err(|_| AgentError::Protocol("the tool thread stopped while starting".into()))??;
+        Ok(Self {
+            tools: tool_table,
+            sender,
+            approval,
+            control: Arc::new(Mutex::new(control)),
+            serial: Arc::new(Mutex::new(())),
+            events: broadcast::channel(EVENT_BACKLOG).0,
+            run: Arc::new(std::sync::Mutex::new(CancellationToken::new())),
+        })
+    }
+
+    pub fn tools(&self) -> impl Iterator<Item = &ToolSpec> {
+        let mut list: Vec<&ToolSpec> = self.tools.values().collect();
+        list.sort_by_key(|tool| tool.name);
+        list.into_iter()
+    }
+
+    pub async fn set_control(&self, control: ControlSettings) {
+        *self.control.lock().await = control;
+    }
+
+    pub async fn control(&self) -> ControlSettings {
+        self.control.lock().await.clone()
+    }
+
+    /**
+        Starts a new run: forgets the last screenshot and pointer position and ties
+        later calls to `cancel`, which is also triggered when the user takes over.
+    */
+    pub fn begin_run(&self, cancel: CancellationToken) {
+        let _ = self.sender.send(Message::Reset);
+        if let Ok(mut run) = self.run.lock() {
+            *run = cancel;
+        }
+    }
+
+    /// Tool progress events from now on.
+    pub fn subscribe(&self) -> broadcast::Receiver<RunEvent> {
+        self.events.subscribe()
+    }
+
+    fn current_run(&self) -> CancellationToken {
+        self.run.lock().map(|run| run.clone()).unwrap_or_default()
+    }
+
+    /// One line describing a call, for the activity list.
+    pub fn summarize(&self, name: &str, args: &Value) -> String {
+        self.tools
+            .get(name)
+            .map_or_else(|| name.to_owned(), |tool| (tool.summarize)(args))
+    }
+
+    /**
+        Runs one tool call, asking first when the control mode says so, and
+        reports it to subscribers.
+    */
+    pub async fn call(&self, name: &str, args: Value) -> Result<ToolOutput, AgentError> {
+        let summary = self.summarize(name, &args);
+        let _ = self.events.send(RunEvent::ToolStarted(summary));
+        let result = self.call_quietly(name, args).await;
+        let detail = match &result {
+            Ok(output) => output.text.clone(),
+            Err(error) => error.to_string(),
+        };
+        let _ = self.events.send(RunEvent::ToolFinished {
+            ok: result.is_ok(),
+            detail,
+        });
+        if matches!(result, Err(AgentError::UserTookOver)) {
+            self.current_run().cancel();
+        }
+        result
+    }
+
+    async fn call_quietly(&self, name: &str, args: Value) -> Result<ToolOutput, AgentError> {
+        let tool = self
+            .tools
+            .get(name)
+            .ok_or_else(|| AgentError::UnknownTool(name.to_owned()))?;
+        let run = self.current_run();
+        if run.is_cancelled() {
+            return Err(AgentError::Cancelled);
+        }
+        let _turn = self.serial.lock().await;
+        let control = self.control().await;
+        let acting = tool.kind == ToolKind::Act;
+        if acting && control.mode == ControlMode::Ask {
+            let summary = (tool.summarize)(&args);
+            let request = ApprovalRequest {
+                tool: tool.name.to_owned(),
+                summary: summary.clone(),
+            };
+            let approved = tokio::select! {
+                approved = self.approval.approve(request) => approved,
+                () = run.cancelled() => return Err(AgentError::Cancelled),
+            };
+            if !approved {
+                return Err(AgentError::Declined(summary));
+            }
+        }
+        let (reply, answer) = oneshot::channel();
+        let check_takeover = acting && control.mode == ControlMode::Autonomous;
+        let job = Job {
+            name: tool.name,
+            args,
+            control,
+            check_takeover,
+            reply,
+        };
+        self.sender
+            .send(Message::Run(job))
+            .map_err(|_| AgentError::Protocol("the tool thread stopped".into()))?;
+        answer
+            .await
+            .map_err(|_| AgentError::Protocol("the tool thread dropped a call".into()))?
+    }
+}
+
+fn tool_thread(
+    tools: Arc<HashMap<&'static str, ToolSpec>>,
+    mut receiver: mpsc::UnboundedReceiver<Message>,
+    control: ControlSettings,
+    ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
+) {
+    let desktop = match Desktop::new() {
+        Ok(desktop) => desktop,
+        Err(error) => {
+            let _ = ready.send(Err(error.into()));
+            return;
+        }
+    };
+    let _ = ready.send(Ok(()));
+    let mut context = ToolContext {
+        desktop,
+        control,
+        last_screenshot: None,
+        pointer_left_at: None,
+    };
+    while let Some(message) = receiver.blocking_recv() {
+        match message {
+            Message::Reset => {
+                context.last_screenshot = None;
+                context.pointer_left_at = None;
+            }
+            Message::Run(job) => {
+                context.control = job.control;
+                let result = run_job(
+                    &tools,
+                    &mut context,
+                    job.name,
+                    &job.args,
+                    job.check_takeover,
+                );
+                let _ = job.reply.send(result);
+            }
+        }
+    }
+}
+
+fn run_job(
+    tools: &HashMap<&'static str, ToolSpec>,
+    context: &mut ToolContext,
+    name: &str,
+    args: &Value,
+    check_takeover: bool,
+) -> Result<ToolOutput, AgentError> {
+    let tool = tools
+        .get(name)
+        .ok_or_else(|| AgentError::UnknownTool(name.to_owned()))?;
+    if check_takeover && user_took_over(context)? {
+        context.pointer_left_at = None;
+        return Err(AgentError::UserTookOver);
+    }
+    let output = (tool.run)(context, args)?;
+    if tool.kind == ToolKind::Act {
+        context.pointer_left_at = Some(context.desktop.pointer()?);
+    }
+    Ok(output)
+}
+
+fn user_took_over(context: &ToolContext) -> Result<bool, AgentError> {
+    let limit = context.control.take_back_distance;
+    let Some(left_at) = context.pointer_left_at else {
+        return Ok(false);
+    };
+    if limit == 0 {
+        return Ok(false);
+    }
+    let now = context.desktop.pointer()?;
+    Ok(moved_beyond(left_at, now, limit))
+}
+
+fn moved_beyond(from: (i32, i32), to: (i32, i32), limit: u32) -> bool {
+    let dx = f64::from(to.0 - from.0);
+    let dy = f64::from(to.1 - from.1);
+    (dx * dx + dy * dy).sqrt() > f64::from(limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved_beyond;
+
+    #[test]
+    fn small_jitter_is_not_a_takeover() {
+        assert!(!moved_beyond((100, 100), (110, 105), 24));
+        assert!(moved_beyond((100, 100), (140, 100), 24));
+    }
+}

@@ -1,0 +1,68 @@
+use std::sync::mpsc;
+
+use async_trait::async_trait;
+use axon_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
+use tokio::sync::oneshot;
+
+/// Everything background work reports to the UI thread.
+pub enum UiEvent {
+    Status {
+        generation: u64,
+        provider: String,
+        status: ProviderStatus,
+    },
+    Models {
+        generation: u64,
+        provider: String,
+        result: Result<Vec<ModelInfo>, String>,
+    },
+    Run(RunEvent),
+    RunFinished(Result<String, String>),
+    Approval {
+        request: ApprovalRequest,
+        reply: oneshot::Sender<bool>,
+    },
+    Hotkey(u32),
+}
+
+/// Sends events to the UI and wakes it so they are handled at once.
+#[derive(Clone)]
+pub struct Notifier {
+    sender: mpsc::Sender<UiEvent>,
+    ctx: egui::Context,
+}
+
+impl Notifier {
+    pub fn new(ctx: egui::Context) -> (Self, mpsc::Receiver<UiEvent>) {
+        let (sender, receiver) = mpsc::channel();
+        (Self { sender, ctx }, receiver)
+    }
+
+    pub fn send(&self, event: UiEvent) {
+        // The receiver only goes away when the app is closing.
+        if self.sender.send(event).is_ok() {
+            self.ctx.request_repaint();
+        }
+    }
+}
+
+/// Asks the user through the prompt bar's approval card.
+pub struct UiApproval {
+    notifier: Notifier,
+}
+
+impl UiApproval {
+    pub fn new(notifier: Notifier) -> Self {
+        Self { notifier }
+    }
+}
+
+#[async_trait]
+impl Approval for UiApproval {
+    async fn approve(&self, request: ApprovalRequest) -> bool {
+        let (reply, answer) = oneshot::channel();
+        self.notifier.send(UiEvent::Approval { request, reply });
+        // A dropped card, such as the app closing, counts as a no.
+        answer.await.unwrap_or(false)
+    }
+}

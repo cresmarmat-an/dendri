@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/axon-build",
+    "crates/axon-core",
+    "crates/axon-mascot",
+    "crates/axon-desktop",
+    "crates/axon-agent",
+    "app",
+    "tools/brand",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/cresmarmat-an/axon"
+rust-version = "1.95"
+
+[workspace.dependencies]
+axon-build = { path = "crates/axon-build" }
+axon-core = { path = "crates/axon-core" }
+axon-mascot = { path = "crates/axon-mascot" }
+axon-desktop = { path = "crates/axon-desktop" }
+axon-agent = { path = "crates/axon-agent" }
+anyhow = "1.0.105"
+async-trait = "0.1"
+base64 = "0.23.1"
+directories = "6.0.0"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wgpu", "accesskit"] }
+egui = "0.38.1"
+enigo = "0.6.1"
+getrandom = "0.3"
+global-hotkey = "0.11.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+keyring = "4.2.0"
+# TLS is picked per platform in each crate: SChannel on Windows, rustls elsewhere.
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tiny-skia = "0.12.0"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "net", "sync", "time"] }
+tokio-util = "0.7"
+toml = "0.9.8"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+which = "8.0.7"
+xcap = "0.10.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

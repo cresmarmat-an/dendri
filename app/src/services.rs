@@ -1,0 +1,189 @@
+/*!
+    Background machinery the windows talk to: the async runtime, the tool
+    executor, the MCP bridge for CLI agents, and the model providers. The UI
+    never blocks on any of it; results come back as `UiEvent`s.
+*/
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use axon_agent::bridge::BridgeServer;
+use axon_agent::{
+    build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Provider,
+    ProviderContext, ProviderStatus, RunRequest,
+};
+use axon_core::AppPaths;
+use tokio::runtime::Runtime;
+use tokio_util::sync::CancellationToken;
+
+use crate::events::{Notifier, UiApproval, UiEvent};
+
+/// Worker threads for provider calls and the bridge. Most of the time they sleep on I/O.
+const WORKER_THREADS: usize = 2;
+
+/// A prompt ready to send.
+pub struct RunSpec {
+    pub provider: String,
+    pub model: String,
+    pub prompt: String,
+    pub mode: ControlMode,
+}
+
+pub struct Services {
+    runtime: Runtime,
+    executor: Executor,
+    _bridge: Option<BridgeServer>,
+    context: ProviderContext,
+    providers: Vec<Arc<dyn Provider>>,
+    notifier: Notifier,
+    generation: u64,
+    /// Why CLI agents cannot reach Axon's tools, if the bridge failed to start.
+    pub bridge_error: Option<String>,
+}
+
+impl Services {
+    pub fn start(
+        paths: AppPaths,
+        agent: AgentSettings,
+        control: ControlSettings,
+        notifier: Notifier,
+    ) -> anyhow::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(WORKER_THREADS)
+            .thread_name("axon-worker")
+            .enable_all()
+            .build()
+            .context("could not start the async runtime")?;
+        let approval = Arc::new(UiApproval::new(notifier.clone()));
+        let executor = Executor::start(axon_agent::tools(), approval, control)
+            .context("could not get keyboard and mouse access")?;
+        let (bridge, bridge_error) = match runtime
+            .block_on(BridgeServer::start(executor.clone(), &paths.bridge_file()))
+        {
+            Ok(bridge) => (Some(bridge), None),
+            Err(error) => {
+                tracing::error!(%error, "the MCP bridge did not start; CLI agents will have no computer tools");
+                (None, Some(error.to_string()))
+            }
+        };
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("Axon/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .context("could not set up HTTPS")?;
+        let context = ProviderContext {
+            settings: agent,
+            paths,
+            bridge_program: bridge_program()?,
+            executor: executor.clone(),
+            formats: Arc::new(axon_agent::api_formats()),
+            http,
+        };
+        let providers = build_providers(&context);
+        Ok(Self {
+            runtime,
+            executor,
+            _bridge: bridge,
+            context,
+            providers,
+            notifier,
+            generation: 0,
+            bridge_error,
+        })
+    }
+
+    pub fn providers(&self) -> &[Arc<dyn Provider>] {
+        &self.providers
+    }
+
+    /// Generation of the latest refresh; results from older ones are ignored.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Rebuilds providers after their settings changed, such as a new API key profile.
+    pub fn rebuild(&mut self, agent: AgentSettings) {
+        self.context.settings = agent;
+        self.providers = build_providers(&self.context);
+    }
+
+    /// Asks every provider for its status and live model list.
+    pub fn refresh(&mut self) {
+        self.generation += 1;
+        for provider in &self.providers {
+            self.load(Arc::clone(provider));
+        }
+    }
+
+    fn load(&self, provider: Arc<dyn Provider>) {
+        let notifier = self.notifier.clone();
+        let generation = self.generation;
+        self.runtime.spawn(async move {
+            let id = provider.id();
+            let status = provider.status().await;
+            let missing = matches!(status, ProviderStatus::Missing { .. });
+            notifier.send(UiEvent::Status {
+                generation,
+                provider: id.clone(),
+                status,
+            });
+            if missing {
+                return;
+            }
+            let result = provider.models().await.map_err(|error| error.to_string());
+            notifier.send(UiEvent::Models {
+                generation,
+                provider: id,
+                result,
+            });
+        });
+    }
+
+    pub fn set_control(&self, control: ControlSettings) {
+        let executor = self.executor.clone();
+        self.runtime
+            .spawn(async move { executor.set_control(control).await });
+    }
+
+    /// Starts a run. The returned token stops it.
+    pub fn run(&self, spec: RunSpec) -> Result<CancellationToken, String> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|provider| provider.id() == spec.provider)
+            .cloned()
+            .ok_or_else(|| "That model's provider is gone. Pick another model.".to_owned())?;
+        let cancel = CancellationToken::new();
+        self.executor.begin_run(cancel.clone());
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let forward = self.notifier.clone();
+        self.runtime.spawn(async move {
+            while let Some(event) = receiver.recv().await {
+                forward.send(UiEvent::Run(event));
+            }
+        });
+        let request = RunRequest {
+            prompt: spec.prompt,
+            model: spec.model,
+            mode: spec.mode,
+            events,
+            cancel: cancel.clone(),
+        };
+        let notifier = self.notifier.clone();
+        self.runtime.spawn(async move {
+            let result = provider
+                .run(request)
+                .await
+                .map_err(|error| error.to_string());
+            notifier.send(UiEvent::RunFinished(result));
+        });
+        Ok(cancel)
+    }
+}
+
+/// The `axon-bridge` program, installed next to the app.
+fn bridge_program() -> anyhow::Result<PathBuf> {
+    let exe = std::env::current_exe().context("could not find where Axon is installed")?;
+    let folder = exe.parent().context("Axon's program has no folder")?;
+    Ok(folder.join(format!("axon-bridge{}", std::env::consts::EXE_SUFFIX)))
+}

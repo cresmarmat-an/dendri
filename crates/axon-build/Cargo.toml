@@ -1,0 +1,14 @@
+[package]
+name = "axon-build"
+description = "Build-script helper that turns a folder of Rust files into a registry, so a new feature is one new file."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
