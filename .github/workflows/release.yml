@@ -65,7 +65,7 @@ jobs:
         working-directory: dist
         run: sha256sum * > SHA256SUMS
 
-      # The release notes are the CHANGELOG.md section named after the tag, without its "v".
+      # The release notes are the CHANGELOG.md section named after the tag, without its "v", then the install note.
       - name: Release notes
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -78,6 +78,8 @@ jobs:
             echo "CHANGELOG.md has no section named '## $version'." >&2
             exit 1
           fi
+          printf '\n' >> notes.md
+          cat packaging/release-install.md >> notes.md
 
       - name: Create release
         env:

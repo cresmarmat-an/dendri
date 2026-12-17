@@ -18,6 +18,17 @@ windows are hidden from every screenshot it takes, so the model only sees your a
 Right-click Ion to open Settings. Windows comes first; Linux, macOS, Android and iOS follow
 once the Windows version is stable.
 
+## Installing
+
+Download `axon-windows-x64.zip` from the [latest release](https://github.com/cresmarmat-an/axon/releases/latest),
+extract it, keep `axon.exe` and `axon-bridge.exe` in the same folder and run `axon.exe`. The
+programs are not code-signed yet, so the first launch may show a Windows SmartScreen warning;
+choose More info, then Run anyway.
+
+The `.msix` file on each release is the Microsoft Store upload. It stays unsigned until the
+Store signs it, so Windows refuses to install it from a double-click with a certificate error
+such as `0x800B010A`. Use the zip until Axon is in the Store.
+
 ## Models
 
 Axon talks to the AI tools you already use, and the model list in the prompt bar shows only
@@ -87,9 +98,11 @@ git tag YOUR_TAG
 git push origin YOUR_TAG
 ```
 
-The release workflow then builds the MSIX package and a zip of the two executables, and
-attaches them to a GitHub Release with a `SHA256SUMS` file and that version's changelog
-section as the release notes.
+The release workflow then builds a zip of the two executables for running Axon directly and
+the MSIX package for the Store, and attaches them to a GitHub Release with a `SHA256SUMS` file.
+The release notes are that version's changelog section followed by
+[packaging/release-install.md](packaging/release-install.md), which tells people which file
+to download.
 
 ### Microsoft Store
 
