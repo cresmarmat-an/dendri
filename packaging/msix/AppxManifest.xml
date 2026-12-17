@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Template for the MSIX package. pack.ps1 fills every $(NAME) value:
+    Template for the MSIX package. pack.ps1 fills in each placeholder:
     the identity values come from Partner Center (Product identity page),
     the version from Cargo.toml. Nothing here needs editing for a release.
 -->
