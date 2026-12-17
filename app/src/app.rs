@@ -1,5 +1,5 @@
 /*!
-    The app: owns settings, background services and the three windows (Ion's
+    The app: owns settings, background services and the three windows (Dendri's
     dock, the prompt bar and settings), routes background events to them and
     turns user actions into runs.
 */

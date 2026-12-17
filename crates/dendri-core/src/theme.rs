@@ -165,7 +165,7 @@ pub struct Spacing {
     pub window_padding: f32,
 }
 
-/// Colors for Ion, the mascot.
+/// Colors for the Dendri mascot.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MascotColors {
     pub body_light: Rgba,

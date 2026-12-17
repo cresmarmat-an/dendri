@@ -129,7 +129,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Screen edge",
-            "You can also drag Ion to either side.",
+            "You can also drag Dendri to either side.",
             |ui| {
                 widgets::segmented(
                     ui,
@@ -144,7 +144,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Tuck away after",
-            "Seconds without use. 0 keeps Ion fully out.",
+            "Seconds without use. 0 keeps Dendri fully out.",
             |ui| {
                 ui.add(
                     egui::Slider::new(&mut peek, 0.0..=60.0)

@@ -11,12 +11,12 @@
 
 <p align="center">A desktop AI companion that sees your screen and uses your mouse and keyboard to get things done.</p>
 
-Dendri lives at the edge of your screen as Ion, a little violet vinyl toy with a glowing antenna. Click Ion, or press
+Dendri lives at the edge of your screen as a little violet vinyl toy with a glowing antenna. Click Dendri, or press
 `Ctrl+Alt+Space`, and a prompt bar opens beside it. Type or say what you want, and the model
 you picked looks at the screen, then clicks, types and scrolls until the task is done. After
 every action it looks again, so it can tell whether the click landed and correct course, and
 the bubbles under the bar show what it is doing and what it sees. Dendri's own windows are
-hidden from every screenshot it takes, so the model only sees your apps. Right-click Ion to
+hidden from every screenshot it takes, so the model only sees your apps. Right-click Dendri to
 open Settings. Windows comes first; Linux, macOS, Android and iOS follow
 once the Windows version is stable.
 

@@ -15,19 +15,19 @@ const SMALL_SEGMENTS: usize = 28;
 const CURVE_STEPS: usize = 20;
 const BLINK_PERIOD: f32 = 4.3;
 const BLINK_LENGTH: f32 = 0.16;
-// Ion waves on its own now and then, so the idle dock feels alive.
+// Dendri waves on its own now and then, so the idle dock feels alive.
 const WAVE_PERIOD: f32 = 9.0;
 const WAVE_LENGTH: f32 = 1.4;
 const ARM_REST: f32 = 0.42;
 const ARM_RAISED: f32 = 2.35;
-/// How far Ion leans out of the screen edge to peek, in radians, when fully tucked.
+/// How far Dendri leans out of the screen edge to peek, in radians, when fully tucked.
 const PEEK_TILT: f32 = 0.38;
-/// Ion leans from the bottom of its body, like ducking out from behind a wall.
+/// Dendri leans from the bottom of its body, like ducking out from behind a wall.
 const PEEK_PIVOT: Point = Point::new(128.0, 214.0);
 /// The small rocking while it peeks, in radians.
 const PEEK_ROCK: f32 = 0.035;
 
-/// What Ion is doing, which drives every animation.
+/// What Dendri is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Mood {
     #[default]
@@ -54,9 +54,9 @@ pub struct Pose {
     pub hover: f32,
     /// 0..=1, how far the mascot is pressed in.
     pub press: f32,
-    /// 0..=1, how far Ion has tucked into the screen edge.
+    /// 0..=1, how far Dendri has tucked into the screen edge.
     pub tuck: f32,
-    /** Which screen edge Ion tucks into: -1 left, 1 right, 0 none. A tucked Ion
+    /** Which screen edge Dendri tucks into: -1 left, 1 right, 0 none. A tucked Dendri
     leans out from that edge toward the middle of the screen to peek. */
     pub edge: f32,
 }
@@ -122,7 +122,7 @@ struct Motion {
     peek: f32,
 }
 
-/// Draws Ion for one frame, back to front, in `DESIGN_SIZE` units.
+/// Draws Dendri for one frame, back to front, in `DESIGN_SIZE` units.
 pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     let motion = motion(pose, palette);
     let mut shapes = Vec::with_capacity(64);
@@ -151,7 +151,7 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     shapes
 }
 
-/// 0..=1, how far into the occasional idle wave Ion is.
+/// 0..=1, how far into the occasional idle wave Dendri is.
 fn idle_wave(time: f32) -> f32 {
     let phase = time.rem_euclid(WAVE_PERIOD);
     if phase < WAVE_LENGTH {
@@ -182,7 +182,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Error => shake = 7.0 * (age * 42.0).sin() * (-age * 4.0).exp(),
         _ => {}
     }
-    // Peeking from the edge, Ion rocks gently instead of bobbing.
+    // Peeking from the edge, Dendri rocks gently instead of bobbing.
     let edge = pose.edge.clamp(-1.0, 1.0);
     // `rotated` turns clockwise, so a right edge leans the head left, into the screen.
     let peek = -edge * tuck * (PEEK_TILT + PEEK_ROCK * (time * 1.1).sin());
@@ -425,7 +425,7 @@ fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Pale
         closed: false,
     });
     if pose.mood == Mood::Working {
-        // A signal climbs the stalk while Ion acts.
+        // A signal climbs the stalk while Dendri acts.
         let progress = (pose.time * 1.6).rem_euclid(1.0);
         let index = ((stalk.len() - 1) as f32 * progress) as usize;
         glow(shapes, stalk[index], 9.0, palette.spark, 0.9);
@@ -525,7 +525,7 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
         Mood::Thinking => Point::new(0.7, -0.8),
         _ => Point::new(pose.look.x.clamp(-1.0, 1.0), pose.look.y.clamp(-1.0, 1.0)),
     };
-    // Peeking from the edge, Ion's eyes go a little wider, curious.
+    // Peeking from the edge, Dendri's eyes go a little wider, curious.
     let curious = 1.0 + 0.12 * pose.tuck.clamp(0.0, 1.0);
     let openness = match pose.mood {
         Mood::Paused => 0.35,

@@ -1,5 +1,5 @@
 /*!
-    Ion, Dendri's mascot: a matte vinyl toy with stubby arms and feet and one tall
+    The Dendri mascot: a matte vinyl toy with stubby arms and feet and one tall
     antenna ending in a glowing signal bead, drawn from code.
 
     This crate only produces geometry (filled outlines and strokes with solid or
@@ -8,9 +8,9 @@
     match and the mascot scales to any size without blurring.
 */
 
+mod dendri;
 mod geometry;
-mod ion;
 pub mod theme;
 
+pub use dendri::{bounds, draw, Mood, Palette, Pose, DESIGN_SIZE};
 pub use geometry::{centroid, cubic, ellipse, Color, GradientStop, Paint, Point, Shape};
-pub use ion::{bounds, draw, Mood, Palette, Pose, DESIGN_SIZE};

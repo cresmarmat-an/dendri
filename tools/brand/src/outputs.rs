@@ -1,15 +1,15 @@
-/// One image to write. Every image is Ion alone on transparency, with no tile behind it.
+/// One image to write. Every image is Dendri alone on transparency, with no tile behind it.
 pub struct Output {
     pub path: &'static str,
     pub width: u32,
     pub height: u32,
-    /// Share of the shorter side that Ion's drawn art fills.
+    /// Share of the shorter side that Dendri's drawn art fills.
     pub fill: f32,
 }
 
 pub const ICO_PATH: &str = "assets/brand/dendri.ico";
 pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
-/// Fill for square icons, where Ion should be as large as the image allows.
+/// Fill for square icons, where Dendri should be as large as the image allows.
 pub const ICON_FILL: f32 = 0.96;
 
 const fn icon(path: &'static str, size: u32) -> Output {

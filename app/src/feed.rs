@@ -339,7 +339,7 @@ impl Feed<'_, '_> {
     }
 
     /** Two small pills under a bubble, the first in the accent tone, read from
-    Ion outward. Returns true for the first, false for the second. */
+    Dendri outward. Returns true for the first, false for the second. */
     fn pills(
         &mut self,
         ui: &mut Ui,

@@ -4,7 +4,7 @@
     winit gives undecorated windows a hidden caption so Windows can draw a drop
     shadow around them. On Windows 11 that also brings rounded corners, a one
     pixel border and the compositor's transition animations. Around a window whose
-    pixels are mostly transparent, such as Ion's dock or the prompt bar, those show
+    pixels are mostly transparent, such as Dendri's dock or the prompt bar, those show
     up as a pale glass box. This turns all of that off, so only what Dendri paints is
     visible. Windows with a real title bar, such as Settings, are left alone.
 */

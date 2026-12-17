@@ -1,5 +1,5 @@
 /*!
-    The mascot window: Ion sits at a screen edge, separate from your cursor.
+    The mascot window: Dendri sits at a screen edge, separate from your cursor.
     It tucks into the edge when unused, slides out on hover or while working,
     opens the prompt bar on click and can be dragged to either side.
 */
@@ -15,29 +15,29 @@ use crate::paint;
 use crate::state::{Conversation, Outcome, VoiceState};
 use crate::ui_settings::{DockSide, UiSettings};
 
-/// Share of the window still showing when Ion is tucked in.
+/// Share of the window still showing when Dendri is tucked in.
 const PEEK_SHOWING: f32 = 0.42;
-/// Gap between Ion and the screen edge when fully out.
+/// Gap between Dendri and the screen edge when fully out.
 const EDGE_GAP: f32 = 6.0;
-/// How long Ion celebrates a finished task or frowns at an error.
+/// How long Dendri celebrates a finished task or frowns at an error.
 const OUTCOME_SECONDS: f32 = 2.8;
-/** Frame pacing once Ion has dozed off in the edge: its slow sway reads as smooth
+/** Frame pacing once Dendri has dozed off in the edge: its slow sway reads as smooth
 at this rate, and the app stops waking the processor at the display's full
 refresh while nobody is using it. Everything else repaints every frame. */
 const RESTING_FRAME: Duration = Duration::from_millis(33);
 /// With reduced motion nothing loops, so a few frames a second are enough.
 const STILL_FRAME: Duration = Duration::from_millis(250);
-/// Below this reveal Ion counts as fully tucked away.
+/// Below this reveal Dendri counts as fully tucked away.
 const TUCKED: f32 = 0.01;
 
-/// What a click on Ion asks for.
+/// What a click on Dendri asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockAction {
     TogglePrompt,
     OpenSettings,
 }
 
-/// A new resting place after the user dragged Ion.
+/// A new resting place after the user dragged Dendri.
 pub struct Moved {
     pub side: DockSide,
     pub y: f32,
@@ -78,17 +78,17 @@ impl Dock {
         }
     }
 
-    /// Keeps Ion out for a while, such as after a shortcut opened the prompt bar.
+    /// Keeps Dendri out for a while, such as after a shortcut opened the prompt bar.
     pub fn wake(&mut self) {
         self.last_used = Instant::now();
     }
 
-    /// Size of the screen Ion is on, in points.
+    /// Size of the screen Dendri is on, in points.
     pub fn screen(&self) -> Vec2 {
         self.screen
     }
 
-    /// Ion's window on screen, for placing the prompt bar beside it.
+    /// Dendri's window on screen, for placing the prompt bar beside it.
     pub fn window_rect(&self, settings: &UiSettings) -> Rect {
         let size = settings.dock_window();
         let position = self
@@ -103,7 +103,7 @@ impl Dock {
         rest_position(settings, screen, settings.dock_window())
     }
 
-    /// Draws Ion and handles clicks and drags. Runs in the dock's own window.
+    /// Draws Dendri and handles clicks and drags. Runs in the dock's own window.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -119,12 +119,16 @@ impl Dock {
         let size = view.settings.dock_window();
         /* Draw into the window the system actually gave us. Right after the size
         setting changes the old window is still up, and drawing at the new size
-        would cut Ion off until the resize lands. */
+        would cut Dendri off until the resize lands. */
         let given = ui.max_rect().size().min_elem();
         let side = if given > 1.0 { given.min(size) } else { size };
         let window = Rect::from_min_size(Pos2::ZERO, Vec2::splat(side));
         let response = ui
-            .interact(window, ui.scope_id().with("ion"), Sense::click_and_drag())
+            .interact(
+                window,
+                ui.scope_id().with("dendri"),
+                Sense::click_and_drag(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
 
         let busy = view.conversation.is_running() || view.conversation.approval.is_some();
@@ -205,7 +209,7 @@ impl Dock {
         Some(Moved { side, y })
     }
 
-    /// Resizes the window when the mascot size setting changes, so Ion is never cut off.
+    /// Resizes the window when the mascot size setting changes, so Dendri is never cut off.
     fn send_size(&mut self, ctx: &egui::Context, size: f32) {
         let rounded = size.round();
         if self.sent_size != Some(rounded) {
@@ -273,7 +277,7 @@ impl Dock {
             look: gaze,
             hover,
             press,
-            // As Ion slides into the screen edge it leans out of it to peek.
+            // As Dendri slides into the screen edge it leans out of it to peek.
             tuck: 1.0 - reveal,
             edge: match view.settings.dock_side {
                 DockSide::Left => -1.0,
@@ -297,7 +301,7 @@ impl Dock {
     }
 }
 
-/// Where Ion rests when fully out.
+/// Where Dendri rests when fully out.
 fn rest_position(settings: &UiSettings, screen: Vec2, size: f32) -> Pos2 {
     let x = match settings.dock_side {
         DockSide::Left => EDGE_GAP,
@@ -308,7 +312,7 @@ fn rest_position(settings: &UiSettings, screen: Vec2, size: f32) -> Pos2 {
     Pos2::new(x, y)
 }
 
-/// Where Ion waits when tucked into the edge.
+/// Where Dendri waits when tucked into the edge.
 fn tucked_position(side: DockSide, rest: Pos2, screen: Vec2, size: f32) -> Pos2 {
     let x = match side {
         DockSide::Left => -size * (1.0 - PEEK_SHOWING),
@@ -317,7 +321,7 @@ fn tucked_position(side: DockSide, rest: Pos2, screen: Vec2, size: f32) -> Pos2 
     Pos2::new(x, rest.y)
 }
 
-/// Ion's mood follows the conversation.
+/// Dendri's mood follows the conversation.
 fn mood_for(view: &DockView<'_>) -> Mood {
     let conversation = view.conversation;
     if conversation.approval.is_some() {

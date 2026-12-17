@@ -54,7 +54,7 @@ normal = 10.0
 loose = 16.0
 window_padding = 18.0
 
-# Ion, the mascot: a matte vinyl toy with one antenna ending in a glowing bead.
+# The Dendri mascot: a matte vinyl toy with one antenna ending in a glowing bead.
 # Colors per part, plus the tints its moods use.
 [mascot]
 body_light = "#B9A8FF"

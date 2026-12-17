@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /*!
-    Dendri: a desktop AI companion. Ion, the mascot, waits at the screen edge;
+    Dendri: a desktop AI companion. The Dendri mascot waits at the screen edge;
     click it or press the summon shortcut, say what you want, and the chosen
     model works on your computer through Dendri's tools.
 */
@@ -70,7 +70,7 @@ fn main() -> anyhow::Result<()> {
     .map_err(|error| anyhow::anyhow!("the window could not start: {error}"))
 }
 
-/// Ion's window is the root viewport: small, frameless, see-through and above other windows.
+/// Dendri's window is the root viewport: small, frameless, see-through and above other windows.
 fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
     let size = ui_settings.dock_window();
     let viewport = egui::ViewportBuilder::default()

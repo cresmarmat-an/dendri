@@ -6,7 +6,7 @@ use tiny_skia::{
     Shader, SpreadMode, Stroke, Transform,
 };
 
-/// Seconds into Ion's idle loop that the icon shows: mid-wave, eyes open.
+/// Seconds into Dendri's idle loop that the icon shows: mid-wave, eyes open.
 const ICON_MOMENT: f32 = 0.7;
 
 pub fn render(fill: f32, width: u32, height: u32, theme: &Theme) -> Result<Pixmap> {
@@ -19,7 +19,7 @@ pub fn render(fill: f32, width: u32, height: u32, theme: &Theme) -> Result<Pixma
         ..Pose::still(Mood::Idle)
     };
     let shapes = draw(&pose, &palette(&theme.mascot));
-    /* Fit the drawn art, not the whole design square, so Ion stays as large as
+    /* Fit the drawn art, not the whole design square, so Dendri stays as large as
     possible at the 16 and 24 pixel icon sizes. */
     let (min, max) = bounds(&shapes);
     let art_side = (max.x - min.x).max(max.y - min.y).max(1.0);

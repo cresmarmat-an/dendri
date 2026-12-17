@@ -19,7 +19,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     widgets::card(ui, look, |ui| {
         widgets::heading(ui, look, concat!("Dendri ", env!("CARGO_PKG_VERSION")));
-        widgets::caption(ui, look, "Talk to your computer. Ion does the clicking.");
+        widgets::caption(ui, look, "Talk to your computer. Dendri does the clicking.");
         ui.add_space(look.theme.spacing.normal);
         let palette = &look.theme.palette;
         if dendri_desktop::capture_exclusion_supported() {
@@ -70,6 +70,6 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     widgets::caption(
         ui,
         look,
-        "Apache-2.0. Ion and the Dendri name are part of this project, not any other product.",
+        "Apache-2.0. The Dendri mascot and name are part of this project, not any other product.",
     );
 }

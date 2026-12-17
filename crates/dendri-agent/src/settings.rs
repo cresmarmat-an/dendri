@@ -67,7 +67,7 @@ pub struct ControlSettings {
     pub look_after_action: bool,
     /// How long the screen gets to settle before that look, in milliseconds.
     pub settle_ms: u32,
-    /// Longest side of the live view shown beside Ion, in pixels.
+    /// Longest side of the live view shown beside Dendri, in pixels.
     pub live_view_edge: u32,
 }
 

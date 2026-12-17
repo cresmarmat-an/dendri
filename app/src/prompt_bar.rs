@@ -1,5 +1,5 @@
 /*!
-    The prompt bar, beside Ion with nothing behind it: one row with the text
+    The prompt bar, beside Dendri with nothing behind it: one row with the text
     field, the model chip, send and the voice toggle, and under it the
     activity feed as separate bubbles. The window itself is clear, and clicks
     on its empty parts fall through to whatever is underneath.
@@ -19,7 +19,7 @@ use crate::state::{Conversation, ModelCatalog, VoiceState};
 use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
 
-/// Space between Ion and the bar.
+/// Space between Dendri and the bar.
 const GAP: f32 = 2.0;
 /// Height of the row; every control in it shares this height.
 const ROW_HEIGHT: f32 = 36.0;
@@ -56,7 +56,7 @@ pub struct PromptView<'a> {
     pub mode: ControlMode,
     pub stop_hotkey: &'a str,
     pub voice_hotkey: &'a str,
-    /// Ion's window and side, to sit beside it.
+    /// Dendri's window and side, to sit beside it.
     pub anchor: Rect,
     pub side: DockSide,
     pub screen: Vec2,
@@ -185,7 +185,7 @@ impl PromptBar {
         }
     }
 
-    /// The row lines up with Ion's middle, on the side facing the middle of the screen.
+    /// The row lines up with Dendri's middle, on the side facing the middle of the screen.
     fn position(&self, view: &PromptView<'_>, width: f32, height: f32, room: f32) -> Pos2 {
         let x = match view.side {
             DockSide::Right => view.anchor.left() - width - GAP + room,
@@ -232,7 +232,7 @@ impl PromptBar {
         }
     }
 
-    /// Text field, model chip, send and voice, read from Ion outward: voice sits nearest.
+    /// Text field, model chip, send and voice, read from Dendri outward: voice sits nearest.
     fn row(
         &mut self,
         ui: &mut Ui,
@@ -359,7 +359,7 @@ impl PromptBar {
     }
 }
 
-/// Bubbles and controls hug the side Ion is on.
+/// Bubbles and controls hug the side Dendri is on.
 fn side_align(side: DockSide) -> Align {
     match side {
         DockSide::Right => Align::Max,
