@@ -54,22 +54,23 @@ normal = 10.0
 loose = 16.0
 window_padding = 18.0
 
-# Ion, the mascot: a glass bubble with branching antennae. Colors per part, plus the tints its moods use.
+# Ion, the mascot: a matte vinyl toy with one antenna ending in a glowing bead.
+# Colors per part, plus the tints its moods use.
 [mascot]
-body_light = "#FBF9FF"
-body = "#E3DEFB"
-body_dark = "#A99EEB"
-rim = "#6E61C9C0"
-sheen_warm = "#C08CFF"
-sheen_cool = "#72E2F2"
-limb = "#C9D0F6"
-limb_light = "#F4F7FF"
-spark = "#5FDDF0"
-spark_core = "#F3FEFF"
-eye = "#1E1B4B"
+body_light = "#B9A8FF"
+body = "#7B5CF5"
+body_dark = "#4B2FC2"
+rim = "#2A1A7A"
+rim_light = "#C9B8FF"
+blush = "#FF7FA88C"
+limb = "#6A4BE6"
+limb_light = "#A792FF"
+spark = "#4FF0DA"
+spark_core = "#F2FFFC"
+eye = "#160E3A"
 eye_shine = "#FFFFFF"
-highlight = "#FFFFFFE0"
-ground = "#1A1F4040"
+highlight = "#FFFFFF"
+ground = "#1A143A55"
 paused = "#F2B33D"
 error = "#E2474C"
-ring = "#7C6CF0"
+ring = "#9B85FF"

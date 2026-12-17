@@ -5,18 +5,21 @@ use crate::geometry::{cubic, ellipse, Color, GradientStop, Paint, Point, Shape};
 /// Side of the square the mascot is designed in. Renderers scale from here.
 pub const DESIGN_SIZE: f32 = 256.0;
 
-const BODY_CENTER: Point = Point::new(128.0, 150.0);
-const BODY_RADIUS: f32 = 60.0;
+const BODY_CENTER: Point = Point::new(128.0, 160.0);
+const BODY_RADIUS_X: f32 = 62.0;
+const BODY_RADIUS_Y: f32 = 57.0;
+// How much wider the body is at the bottom than at the top, like a soft gumdrop pear.
+const BODY_FLARE: f32 = 0.08;
 const ELLIPSE_SEGMENTS: usize = 64;
-const SMALL_SEGMENTS: usize = 24;
-const CURVE_STEPS: usize = 16;
+const SMALL_SEGMENTS: usize = 28;
+const CURVE_STEPS: usize = 20;
 const BLINK_PERIOD: f32 = 4.3;
 const BLINK_LENGTH: f32 = 0.16;
-// The two small bubbles circle Ion on this flattened orbit.
-const ORBIT_X: f32 = 86.0;
-const ORBIT_Y: f32 = 16.0;
-const ORBIT_DROP: f32 = 28.0;
-const BUBBLE_RADIUS: f32 = 12.5;
+// Ion waves on its own now and then, so the idle dock feels alive.
+const WAVE_PERIOD: f32 = 9.0;
+const WAVE_LENGTH: f32 = 1.4;
+const ARM_REST: f32 = 0.42;
+const ARM_RAISED: f32 = 2.35;
 
 /// What Ion is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -69,11 +72,15 @@ pub struct Palette {
     pub body_light: Color,
     pub body: Color,
     pub body_dark: Color,
+    /// Soft contour and contact shadow, keeps the silhouette at small sizes.
     pub rim: Color,
-    pub sheen_warm: Color,
-    pub sheen_cool: Color,
+    /// Bounce light along the shaded edge of the vinyl.
+    pub rim_light: Color,
+    pub blush: Color,
+    /// Arms, feet and the antenna stalk.
     pub limb: Color,
     pub limb_light: Color,
+    /// The glowing bead at the antenna tip, the axon terminal.
     pub spark: Color,
     pub spark_core: Color,
     pub eye: Color,
@@ -93,28 +100,27 @@ struct Motion {
     squash_y: f32,
     lift: f32,
     tint: Option<(Color, f32)>,
-    /// 0..=1, how brightly the antenna tips glow.
+    /// 0..=1, how brightly the bead glows.
     signal: f32,
-    /// Orbit angle of the first bubble; the second sits opposite.
-    orbit: f32,
-    /// Orbit size, 1 is the resting orbit.
-    orbit_scale: f32,
-    /// Antenna spread and length, 1 is the resting shape.
-    spread: f32,
+    /// Arm angles away from hanging straight down, in radians.
+    arm_left: f32,
+    arm_right: f32,
+    /// Antenna length (1 at rest) and lean (radians, positive leans right).
     reach: f32,
+    lean: f32,
 }
 
 /// Draws Ion for one frame, back to front, in `DESIGN_SIZE` units.
 pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     let motion = motion(pose, palette);
-    let mut shapes = Vec::with_capacity(96);
+    let mut shapes = Vec::with_capacity(64);
     ground_shadow(&mut shapes, &motion, palette);
     rings(&mut shapes, pose, &motion, palette);
-    bubbles(&mut shapes, pose, &motion, palette, Layer::Behind);
-    antennae(&mut shapes, pose, &motion, palette);
+    feet(&mut shapes, &motion, palette);
+    arms(&mut shapes, &motion, palette);
+    antenna(&mut shapes, pose, &motion, palette);
     body(&mut shapes, &motion, palette);
     face(&mut shapes, pose, &motion, palette);
-    bubbles(&mut shapes, pose, &motion, palette, Layer::Front);
     effects(&mut shapes, pose, &motion, palette);
     let zoom = 1.0 + 0.045 * pose.hover.clamp(0.0, 1.0);
     if (zoom - 1.0).abs() > f32::EPSILON {
@@ -124,6 +130,16 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
             .for_each(|shape| scale_shape(shape, pivot, zoom));
     }
     shapes
+}
+
+/// 0..=1, how far into the occasional idle wave Ion is.
+fn idle_wave(time: f32) -> f32 {
+    let phase = time.rem_euclid(WAVE_PERIOD);
+    if phase < WAVE_LENGTH {
+        (phase / WAVE_LENGTH * PI).sin().min(1.0)
+    } else {
+        0.0
+    }
 }
 
 fn motion(pose: &Pose, palette: &Palette) -> Motion {
@@ -142,7 +158,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let mut lift = 4.0 * hover;
     let mut shake = 0.0;
     match pose.mood {
-        Mood::Working => lift += 5.0 * (time * 6.0).sin().abs(),
+        Mood::Working => lift += 4.0 * (time * 6.0).sin().abs(),
         Mood::Done if age < 0.7 => lift += 18.0 * (age / 0.7 * PI).sin(),
         Mood::Error => shake = 7.0 * (age * 42.0).sin() * (-age * 4.0).exp(),
         _ => {}
@@ -150,43 +166,53 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     // Resting in the edge, Ion sways slowly instead of bobbing.
     let sway = tuck * 3.0 * (time * 0.8).sin();
     let tint = match pose.mood {
-        Mood::Paused => Some((palette.paused, 0.32)),
+        Mood::Paused => Some((palette.paused, 0.3)),
         Mood::Error => Some((palette.error, 0.15 + 0.4 * (-age * 1.5).exp())),
         _ => None,
     };
     let signal = match pose.mood {
-        Mood::Thinking | Mood::Working => 1.0,
-        Mood::Listening => 0.85,
-        Mood::Paused => 0.2,
-        _ => 0.55 + 0.15 * (time * 1.3).sin() + 0.3 * hover - 0.3 * tuck,
-    };
-    let orbit_speed = match pose.mood {
-        Mood::Thinking => 1.6,
-        Mood::Working => 2.4,
-        Mood::Paused => 0.0,
-        Mood::Listening => 0.7,
-        _ => 0.35 - 0.2 * tuck,
-    };
-    let orbit_rest = match pose.mood {
+        Mood::Thinking => 0.6 + 0.4 * (time * 5.0).sin().abs(),
+        Mood::Working => 0.75 + 0.25 * (time * 11.0).sin(),
         Mood::Listening => 0.9,
-        _ => 1.0,
+        Mood::Paused => 0.2,
+        Mood::Error => 0.3,
+        _ => 0.6 + 0.12 * (time * 1.3).sin() + 0.3 * hover - 0.35 * tuck,
     };
-    let (spread, reach) = match pose.mood {
-        Mood::Listening => (0.8, 1.12),
-        Mood::Paused => (1.2, 0.9),
-        _ => (1.0 + 0.15 * tuck, 1.0 + 0.08 * hover - 0.12 * tuck),
+    let wave = (hover.max(idle_wave(time)) * (1.0 - tuck)).min(1.0);
+    let flap = 0.35 * (time * 9.0).sin();
+    let (arm_left, arm_right) = match pose.mood {
+        Mood::Done => (ARM_RAISED + flap * 0.5, ARM_RAISED - flap * 0.5),
+        Mood::Working => {
+            let pump = 0.35 * (time * 8.0).sin();
+            (ARM_REST + 0.3 + pump, ARM_REST + 0.3 - pump)
+        }
+        Mood::Listening => (ARM_REST + 0.25, ARM_REST + 0.25),
+        Mood::Error | Mood::Paused => (ARM_REST - 0.2, ARM_REST - 0.2),
+        _ => {
+            let resting = ARM_REST - 0.25 * tuck + 0.04 * breath;
+            let waving = ARM_RAISED + flap;
+            (resting, resting + (waving - resting) * wave)
+        }
+    };
+    let (reach, lean) = match pose.mood {
+        Mood::Listening => (1.08, -0.1),
+        Mood::Error | Mood::Paused => (0.85, 0.55),
+        _ => (
+            1.0 + 0.05 * hover - 0.12 * tuck,
+            0.08 * (time * 1.5).sin() + 0.45 * tuck,
+        ),
     };
     Motion {
-        center: BODY_CENTER.offset(shake + sway, -lift - 2.0 * breath + 6.0 * press),
-        squash_x: 1.0 - 0.015 * breath + 0.07 * press,
-        squash_y: 1.0 + 0.025 * breath - 0.09 * press,
+        center: BODY_CENTER.offset(shake + sway, -lift - 1.5 * breath + 6.0 * press),
+        squash_x: 1.0 - 0.012 * breath + 0.07 * press,
+        squash_y: 1.0 + 0.02 * breath - 0.09 * press,
         lift,
         tint,
         signal: signal.clamp(0.0, 1.0),
-        orbit: time * orbit_speed,
-        orbit_scale: orbit_rest - 0.14 * press - 0.16 * tuck,
-        spread,
+        arm_left,
+        arm_right,
         reach,
+        lean,
     }
 }
 
@@ -197,14 +223,85 @@ fn tinted(color: Color, motion: &Motion) -> Color {
     }
 }
 
+/// A soft, wide-bottomed round body outline.
+fn gumdrop(center: Point, radius_x: f32, radius_y: f32, flare: f32) -> Vec<Point> {
+    (0..ELLIPSE_SEGMENTS)
+        .map(|index| {
+            let angle = TAU * index as f32 / ELLIPSE_SEGMENTS as f32;
+            let (sin, cos) = angle.sin_cos();
+            Point::new(
+                center.x + radius_x * cos * (1.0 + flare * sin),
+                center.y + radius_y * sin,
+            )
+        })
+        .collect()
+}
+
+/**
+    Matte vinyl: a broad key light from the upper left fading into the base
+    color, a darker turn at the far edge, a faint contour for small sizes and a
+    bounce light along the shaded side. No hard specular, so it reads as toy
+    plastic rather than glass.
+*/
+fn vinyl(shapes: &mut Vec<Shape>, outline: Vec<Point>, light: Point, size: f32, tones: Tones) {
+    shapes.push(Shape::Fill {
+        outline: outline.clone(),
+        paint: Paint::Radial {
+            center: light,
+            radius: size,
+            stops: vec![
+                GradientStop::new(0.0, tones.light),
+                GradientStop::new(0.45, tones.base),
+                GradientStop::new(1.0, tones.dark),
+            ],
+        },
+    });
+    shapes.push(Shape::Stroke {
+        points: outline,
+        width: tones.contour_width,
+        color: tones.contour,
+        closed: true,
+    });
+}
+
+/// The three shades and contour used by `vinyl`.
+#[derive(Clone, Copy)]
+struct Tones {
+    light: Color,
+    base: Color,
+    dark: Color,
+    contour: Color,
+    contour_width: f32,
+}
+
+fn body_tones(palette: &Palette, motion: &Motion) -> Tones {
+    Tones {
+        light: tinted(palette.body_light, motion),
+        base: tinted(palette.body, motion),
+        dark: tinted(palette.body_dark, motion),
+        contour: tinted(palette.rim, motion).faded(0.55),
+        contour_width: 2.5,
+    }
+}
+
+fn limb_tones(palette: &Palette, motion: &Motion) -> Tones {
+    Tones {
+        light: tinted(palette.limb_light, motion),
+        base: tinted(palette.limb, motion),
+        dark: tinted(palette.body_dark, motion),
+        contour: tinted(palette.rim, motion).faded(0.55),
+        contour_width: 2.0,
+    }
+}
+
 fn ground_shadow(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     let shrink = 1.0 - motion.lift * 0.012;
-    let center = Point::new(motion.center.x, 224.0);
+    let center = Point::new(motion.center.x, 232.0);
     shapes.push(Shape::Fill {
-        outline: ellipse(center, 50.0 * shrink, 7.0 * shrink, 0.0, ELLIPSE_SEGMENTS),
+        outline: ellipse(center, 58.0 * shrink, 8.0 * shrink, 0.0, ELLIPSE_SEGMENTS),
         paint: Paint::Radial {
             center,
-            radius: 50.0 * shrink,
+            radius: 58.0 * shrink,
             stops: vec![
                 GradientStop::new(0.0, palette.ground.faded(shrink)),
                 GradientStop::new(1.0, palette.ground.with_alpha(0.0)),
@@ -218,7 +315,7 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
         Mood::Listening => {
             for phase in [0.0, 0.5] {
                 let t = (pose.time * 0.9 + phase).fract();
-                let radius = BODY_RADIUS + 8.0 + 28.0 * t;
+                let radius = BODY_RADIUS_X + 6.0 + 18.0 * t;
                 shapes.push(Shape::Stroke {
                     points: ellipse(motion.center, radius, radius, 0.0, ELLIPSE_SEGMENTS),
                     width: 3.0 * (1.0 - t) + 0.5,
@@ -228,7 +325,7 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
             }
         }
         Mood::Paused => {
-            let radius = BODY_RADIUS + 10.0;
+            let radius = BODY_RADIUS_X + 12.0;
             shapes.push(Shape::Stroke {
                 points: ellipse(motion.center, radius, radius, 0.0, ELLIPSE_SEGMENTS),
                 width: 3.0,
@@ -240,76 +337,100 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
     }
 }
 
-/// Which side of the body a bubble is drawn on, so it can pass behind Ion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Layer {
-    Behind,
-    Front,
-}
-
-fn bubbles(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette, layer: Layer) {
-    let center = motion.center.offset(0.0, ORBIT_DROP);
-    for index in 0..2 {
-        let angle = motion.orbit + index as f32 * PI;
-        // Depth runs from -1 (behind Ion) to 1 (in front of Ion).
-        let depth = angle.sin();
-        let in_front = depth >= 0.0;
-        if in_front != (layer == Layer::Front) {
-            continue;
-        }
-        let bob = 3.0 * (pose.time * 1.6 + index as f32 * 2.1).sin();
-        let position = Point::new(
-            center.x + ORBIT_X * motion.orbit_scale * angle.cos(),
-            center.y + ORBIT_Y * motion.orbit_scale * depth + bob,
+fn feet(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
+    let tones = limb_tones(palette, motion);
+    for side in [-1.0_f32, 1.0] {
+        let foot = motion.center.offset(side * 23.0, 55.0);
+        vinyl(
+            shapes,
+            ellipse(foot, 19.0, 11.0, side * 0.08, SMALL_SEGMENTS),
+            foot.offset(-6.0, -6.0),
+            24.0,
+            tones,
         );
-        let radius = BUBBLE_RADIUS * (0.88 + 0.12 * depth);
-        let fade = 0.75 + 0.25 * (depth + 1.0) / 2.0;
-        glass_bead(shapes, position, radius, fade, palette, motion);
     }
 }
 
-/// A small glass bead, the same material as Ion's body.
-fn glass_bead(
-    shapes: &mut Vec<Shape>,
-    center: Point,
-    radius: f32,
-    fade: f32,
-    palette: &Palette,
-    motion: &Motion,
-) {
-    halo(shapes, center, radius * 1.6, palette.sheen_cool, 0.4 * fade);
+fn arms(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
+    let tones = limb_tones(palette, motion);
+    for (side, angle) in [(-1.0_f32, motion.arm_left), (1.0, motion.arm_right)] {
+        let shoulder = motion.center.offset(
+            side * (BODY_RADIUS_X - 10.0) * motion.squash_x,
+            8.0 * motion.squash_y,
+        );
+        let direction = Point::new(side * angle.sin(), angle.cos());
+        let middle = shoulder.offset(direction.x * 15.0, direction.y * 15.0);
+        // `rotated` turns clockwise, so a negative turn swings the arm outward on the right.
+        let outline = ellipse(middle, 12.5, 18.0, -side * angle, SMALL_SEGMENTS);
+        vinyl(shapes, outline, middle.offset(-7.0, -8.0), 26.0, tones);
+    }
+}
+
+fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
+    /* A tall, thin stalk straight up from the crown, bending only near the
+    top, so it reads as an antenna and never as a fuse. */
+    let root = motion
+        .center
+        .offset(0.0, -BODY_RADIUS_Y * motion.squash_y + 5.0);
+    let bead = root
+        .offset(5.0, -46.0 * motion.reach)
+        .rotated(root, motion.lean);
+    let mut stalk = vec![root];
+    stalk.extend(cubic(
+        root,
+        root.offset(0.0, -22.0 * motion.reach),
+        bead.offset(-4.0, 14.0),
+        bead,
+        CURVE_STEPS,
+    ));
+    shapes.push(Shape::Stroke {
+        points: stalk.clone(),
+        width: 7.0,
+        color: tinted(palette.rim, motion).faded(0.55),
+        closed: false,
+    });
+    shapes.push(Shape::Stroke {
+        points: stalk.clone(),
+        width: 4.8,
+        color: tinted(palette.limb, motion),
+        closed: false,
+    });
+    shapes.push(Shape::Stroke {
+        points: stalk.iter().map(|point| point.offset(-1.0, -0.5)).collect(),
+        width: 1.6,
+        color: tinted(palette.limb_light, motion).faded(0.8),
+        closed: false,
+    });
+    if pose.mood == Mood::Working {
+        // A signal climbs the stalk while Ion acts.
+        let progress = (pose.time * 1.6).rem_euclid(1.0);
+        let index = ((stalk.len() - 1) as f32 * progress) as usize;
+        glow(shapes, stalk[index], 9.0, palette.spark, 0.9);
+    }
+    let radius = 10.5 + 1.5 * motion.signal;
+    glow(
+        shapes,
+        bead,
+        radius * 1.8,
+        palette.spark,
+        0.8 * motion.signal,
+    );
     shapes.push(Shape::Fill {
-        outline: ellipse(center, radius, radius, 0.0, SMALL_SEGMENTS),
+        outline: ellipse(bead, radius, radius, 0.0, SMALL_SEGMENTS),
         paint: Paint::Radial {
-            center: center.offset(-radius * 0.35, -radius * 0.4),
-            radius: radius * 1.5,
+            center: bead.offset(-radius * 0.35, -radius * 0.4),
+            radius: radius * 1.4,
             stops: vec![
-                GradientStop::new(0.0, tinted(palette.body_light, motion).faded(fade)),
-                GradientStop::new(0.55, tinted(palette.body, motion).faded(fade)),
-                GradientStop::new(1.0, tinted(palette.sheen_cool, motion).faded(fade)),
+                GradientStop::new(0.0, palette.spark_core),
+                GradientStop::new(0.55, palette.spark),
+                GradientStop::new(1.0, palette.spark.mix(tinted(palette.rim, motion), 0.35)),
             ],
         },
     });
-    shapes.push(Shape::Stroke {
-        points: ellipse(center, radius, radius, 0.0, SMALL_SEGMENTS),
-        width: 2.0,
-        color: tinted(palette.rim, motion).faded(fade),
-        closed: true,
-    });
-    shapes.push(Shape::Fill {
-        outline: ellipse(
-            center.offset(-radius * 0.35, -radius * 0.38),
-            radius * 0.32,
-            radius * 0.22,
-            -0.6,
-            12,
-        ),
-        paint: Paint::Solid(palette.highlight.faded(fade)),
-    });
 }
 
-/// A soft round glow that fades to nothing at `radius`.
-fn halo(shapes: &mut Vec<Shape>, center: Point, radius: f32, color: Color, strength: f32) {
+/// A soft round light that fades to nothing at `radius`.
+fn glow(shapes: &mut Vec<Shape>, center: Point, radius: f32, color: Color, strength: f32) {
     if strength <= 0.01 {
         return;
     }
@@ -326,276 +447,41 @@ fn halo(shapes: &mut Vec<Shape>, center: Point, radius: f32, color: Color, stren
     });
 }
 
-/// One branch of an antenna: its points from root to tip.
-struct Branch {
-    points: Vec<Point>,
-    width: f32,
-    tip_radius: f32,
-    warm: bool,
-}
-
-/**
-    Each antenna is a dendrite: a stem out of the top of the bubble that forks
-    into three glowing tips. The tips alternate cyan and lavender, as in the
-    concept art.
-*/
-fn antenna_branches(pose: &Pose, motion: &Motion, side: f32) -> Vec<Branch> {
-    let phase = if side < 0.0 { 0.0 } else { 1.9 };
-    let sway = 0.08 * (pose.time * 1.7 + phase).sin();
-    let base_angle = -PI / 2.0 + side * 0.62 * motion.spread;
-    let root = Point::new(
-        motion.center.x + BODY_RADIUS * 0.86 * base_angle.cos() * motion.squash_x,
-        motion.center.y + BODY_RADIUS * 0.86 * base_angle.sin() * motion.squash_y,
-    );
-    let reach = motion.reach;
-    let fork = root
-        .offset(side * 9.0 * motion.spread, -20.0 * reach)
-        .rotated(root, side * sway);
-    let mut stem = vec![root];
-    stem.extend(cubic(
-        root,
-        root.offset(side * 2.0, -8.0 * reach),
-        fork.offset(-side * 4.0, 6.0),
-        fork,
-        CURVE_STEPS,
-    ));
-    let twig = |dx: f32, dy: f32, bend: f32, wobble: f32| {
-        let tip = fork
-            .offset(side * dx * motion.spread, -dy * reach)
-            .rotated(fork, side * sway * wobble);
-        let control = fork
-            .offset(side * dx * 0.2 * motion.spread, -dy * 0.6 * reach)
-            .offset(-side * bend, 0.0);
-        let mut points = vec![fork];
-        points.extend(cubic(fork, control, control, tip, CURVE_STEPS));
-        points
-    };
-    vec![
-        Branch {
-            points: stem,
-            width: 7.5,
-            tip_radius: 0.0,
-            warm: false,
-        },
-        Branch {
-            points: twig(23.0, 5.0, -4.0, 1.6),
-            width: 5.0,
-            tip_radius: 6.0,
-            warm: false,
-        },
-        Branch {
-            points: twig(15.0, 20.0, 3.0, 1.2),
-            width: 5.5,
-            tip_radius: 7.0,
-            warm: true,
-        },
-        Branch {
-            points: twig(-1.0, 26.0, 4.0, 0.8),
-            width: 5.0,
-            tip_radius: 6.0,
-            warm: false,
-        },
-    ]
-}
-
-fn antennae(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
-    let limb = tinted(palette.limb, motion);
-    let limb_light = tinted(palette.limb_light, motion);
-    let rim = tinted(palette.rim, motion);
-    let mut tips = Vec::with_capacity(6);
-    for side in [-1.0_f32, 1.0] {
-        let branches = antenna_branches(pose, motion, side);
-        // A darker casing under every branch keeps the thin glass visible on light desktops.
-        for branch in &branches {
-            shapes.push(Shape::Stroke {
-                points: branch.points.clone(),
-                width: branch.width + 2.5,
-                color: rim.faded(0.75),
-                closed: false,
-            });
-        }
-        for branch in &branches {
-            shapes.push(Shape::Stroke {
-                points: branch.points.clone(),
-                width: branch.width,
-                color: limb,
-                closed: false,
-            });
-            shapes.push(Shape::Stroke {
-                points: branch
-                    .points
-                    .iter()
-                    .map(|point| point.offset(-0.8, -0.8))
-                    .collect(),
-                width: branch.width * 0.35,
-                color: limb_light.faded(0.9),
-                closed: false,
-            });
-        }
-        if pose.mood == Mood::Working {
-            // A pulse climbs each stem while Ion acts.
-            let stem = &branches[0].points;
-            let progress = (pose.time * 1.4 + side * 0.25).rem_euclid(1.0);
-            let index = ((stem.len() - 1) as f32 * progress) as usize;
-            halo(shapes, stem[index], 8.0, palette.spark, 0.9);
-        }
-        for (order, branch) in branches.iter().enumerate() {
-            if branch.tip_radius <= 0.0 {
-                continue;
-            }
-            if let Some(&tip) = branch.points.last() {
-                tips.push((tip, branch.tip_radius, branch.warm, order as f32 + side));
-            }
-        }
-    }
-    for (tip, radius, warm, order) in tips {
-        let pulse = match pose.mood {
-            // Tips light up one after another while Ion thinks.
-            Mood::Thinking => 0.5 + 0.5 * (pose.time * 5.0 - order * 0.9).sin(),
-            _ => 0.8 + 0.2 * (pose.time * 2.2 + order).sin(),
-        };
-        let glow = if warm {
-            palette.sheen_warm
-        } else {
-            palette.spark
-        };
-        spark(shapes, tip, radius, motion.signal * pulse, glow, palette);
-    }
-}
-
-fn spark(
-    shapes: &mut Vec<Shape>,
-    center: Point,
-    radius: f32,
-    strength: f32,
-    glow: Color,
-    palette: &Palette,
-) {
-    halo(shapes, center, radius * 2.6, glow, 0.8 * strength);
-    shapes.push(Shape::Fill {
-        outline: ellipse(center, radius, radius, 0.0, SMALL_SEGMENTS),
-        paint: Paint::Radial {
-            center: center.offset(-radius * 0.3, -radius * 0.35),
-            radius: radius * 1.3,
-            stops: vec![
-                GradientStop::new(0.0, palette.spark_core),
-                GradientStop::new(1.0, glow.mix(palette.spark_core, 0.25)),
-            ],
-        },
-    });
-    shapes.push(Shape::Stroke {
-        points: ellipse(center, radius, radius, 0.0, SMALL_SEGMENTS),
-        width: 1.5,
-        color: palette.rim.faded(0.6),
-        closed: true,
-    });
-}
-
 fn body(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     let center = motion.center;
-    let radius_x = BODY_RADIUS * motion.squash_x;
-    let radius_y = BODY_RADIUS * motion.squash_y;
-    // A cool aura so the pale glass still separates from dark desktops.
-    halo(
+    let radius_x = BODY_RADIUS_X * motion.squash_x;
+    let radius_y = BODY_RADIUS_Y * motion.squash_y;
+    let outline = gumdrop(center, radius_x, radius_y, BODY_FLARE);
+    vinyl(
         shapes,
-        center,
-        BODY_RADIUS + 18.0,
-        palette.sheen_cool,
-        0.3 + 0.25 * motion.signal,
+        outline,
+        center.offset(-22.0, -26.0),
+        BODY_RADIUS_X * 1.75,
+        body_tones(palette, motion),
     );
+    // Bounce light from the ground along the lower right of the vinyl.
+    let bounce = center.offset(30.0, 34.0);
     shapes.push(Shape::Fill {
-        outline: ellipse(center, radius_x, radius_y, 0.0, ELLIPSE_SEGMENTS),
-        paint: Paint::Radial {
-            center: center.offset(-15.0, -19.0),
-            radius: BODY_RADIUS * 1.6,
-            stops: vec![
-                GradientStop::new(0.0, tinted(palette.body_light, motion)),
-                GradientStop::new(0.5, tinted(palette.body, motion)),
-                GradientStop::new(1.0, tinted(palette.body_dark, motion)),
-            ],
-        },
-    });
-    // Iridescence: a lavender bloom low on the left, a cyan one on the right.
-    sheen(
-        shapes,
-        center.offset(-22.0, 28.0),
-        (32.0, 22.0, 0.4),
-        palette.sheen_warm,
-        0.55,
-    );
-    sheen(
-        shapes,
-        center.offset(34.0, 9.0),
-        (19.0, 36.0, -0.15),
-        palette.sheen_cool,
-        0.5,
-    );
-    // The glass edge: a darker outer line and a thin light line just inside it.
-    shapes.push(Shape::Stroke {
-        points: ellipse(center, radius_x, radius_y, 0.0, ELLIPSE_SEGMENTS),
-        width: 3.5,
-        color: tinted(palette.rim, motion),
-        closed: true,
-    });
-    shapes.push(Shape::Stroke {
-        points: ellipse(
-            center,
-            radius_x - 4.5,
-            radius_y - 4.5,
-            0.0,
-            ELLIPSE_SEGMENTS,
-        ),
-        width: 1.6,
-        color: palette.highlight.faded(0.55),
-        closed: true,
-    });
-    let gloss = center.offset(-22.0, -30.0);
-    shapes.push(Shape::Fill {
-        outline: ellipse(gloss, 21.0, 10.0, -0.6, SMALL_SEGMENTS),
-        paint: Paint::Radial {
-            center: gloss,
-            radius: 21.0,
-            stops: vec![
-                GradientStop::new(0.0, palette.highlight),
-                GradientStop::new(1.0, palette.highlight.with_alpha(0.0)),
-            ],
-        },
-    });
-    shapes.push(Shape::Fill {
-        outline: ellipse(center.offset(-41.0, -7.0), 3.3, 3.3, 0.0, 12),
-        paint: Paint::Solid(palette.highlight.faded(0.85)),
-    });
-    let bounce = center.offset(21.0, 43.0);
-    shapes.push(Shape::Fill {
-        outline: ellipse(bounce, 15.0, 4.5, -0.35, SMALL_SEGMENTS),
+        outline: ellipse(bounce, 26.0, 13.0, -0.55, SMALL_SEGMENTS),
         paint: Paint::Radial {
             center: bounce,
-            radius: 15.0,
+            radius: 26.0,
             stops: vec![
-                GradientStop::new(0.0, palette.highlight.faded(0.45)),
-                GradientStop::new(1.0, palette.highlight.with_alpha(0.0)),
+                GradientStop::new(0.0, palette.rim_light.faded(0.35)),
+                GradientStop::new(1.0, palette.rim_light.with_alpha(0.0)),
             ],
         },
     });
-}
-
-/// A soft colored bloom inside the glass. `size` is radius x, radius y and rotation.
-fn sheen(
-    shapes: &mut Vec<Shape>,
-    center: Point,
-    size: (f32, f32, f32),
-    color: Color,
-    strength: f32,
-) {
-    let (radius_x, radius_y, rotation) = size;
+    // A broad, soft sheen: matte plastic catches light without a sharp spot.
+    let sheen = center.offset(-24.0, -30.0);
     shapes.push(Shape::Fill {
-        outline: ellipse(center, radius_x, radius_y, rotation, SMALL_SEGMENTS),
+        outline: ellipse(sheen, 26.0, 15.0, -0.5, SMALL_SEGMENTS),
         paint: Paint::Radial {
-            center,
-            radius: radius_x.max(radius_y),
+            center: sheen,
+            radius: 26.0,
             stops: vec![
-                GradientStop::new(0.0, color.faded(strength)),
-                GradientStop::new(1.0, color.with_alpha(0.0)),
+                GradientStop::new(0.0, palette.highlight.faded(0.55)),
+                GradientStop::new(1.0, palette.highlight.with_alpha(0.0)),
             ],
         },
     });
@@ -611,114 +497,144 @@ fn blink_openness(time: f32) -> f32 {
 }
 
 fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
-    let center = motion.center;
+    let center = motion.center.offset(0.0, -4.0);
     let look = match pose.mood {
         Mood::Thinking => Point::new(0.7, -0.8),
         _ => Point::new(pose.look.x.clamp(-1.0, 1.0), pose.look.y.clamp(-1.0, 1.0)),
     };
     // Tucked into the edge, Ion dozes with half-closed eyes.
-    let drowsy = 1.0 - 0.5 * pose.tuck.clamp(0.0, 1.0);
+    let drowsy = 1.0 - 0.55 * pose.tuck.clamp(0.0, 1.0);
     let openness = match pose.mood {
-        Mood::Paused => 0.4,
-        Mood::Error => 0.55,
+        Mood::Paused => 0.35,
+        Mood::Error => 0.6,
         _ => blink_openness(pose.time) * drowsy,
     };
+    let gaze = Point::new(look.x * 5.0, look.y * 4.0);
     for side in [-1.0_f32, 1.0] {
-        let eye = center.offset(side * 21.0 + look.x * 5.0, -2.0 + look.y * 4.0);
+        let cheek = center.offset(side * 33.0 + gaze.x * 0.4, 18.0);
+        shapes.push(Shape::Fill {
+            outline: ellipse(cheek, 9.5, 5.5, 0.0, SMALL_SEGMENTS),
+            paint: Paint::Radial {
+                center: cheek,
+                radius: 9.5,
+                stops: vec![
+                    GradientStop::new(0.0, palette.blush),
+                    GradientStop::new(1.0, palette.blush.with_alpha(0.0)),
+                ],
+            },
+        });
+        let eye = center.offset(side * 19.0 + gaze.x, gaze.y);
         if pose.mood == Mood::Done {
             let arc = (0..=12)
                 .map(|step| {
                     let angle = PI + PI * step as f32 / 12.0;
-                    Point::new(eye.x + 8.0 * angle.cos(), eye.y + 3.0 + 7.0 * angle.sin())
+                    Point::new(eye.x + 7.5 * angle.cos(), eye.y + 3.0 + 7.0 * angle.sin())
                 })
                 .collect();
             shapes.push(Shape::Stroke {
                 points: arc,
-                width: 4.0,
+                width: 4.5,
                 color: palette.eye,
                 closed: false,
             });
             continue;
         }
-        let height = (10.0 * openness).max(1.4);
+        let height = (11.5 * openness).max(1.6);
         shapes.push(Shape::Fill {
-            outline: ellipse(eye, 8.5, height, 0.0, SMALL_SEGMENTS),
-            paint: Paint::Radial {
-                center: eye.offset(0.0, height * 0.5),
-                radius: 10.5,
-                stops: vec![
-                    GradientStop::new(0.0, palette.eye.mix(palette.ring, 0.3)),
-                    GradientStop::new(1.0, palette.eye),
-                ],
-            },
+            outline: ellipse(eye, 7.5, height, 0.0, SMALL_SEGMENTS),
+            paint: Paint::Solid(palette.eye),
         });
         if openness > 0.5 {
             shapes.push(Shape::Fill {
-                outline: ellipse(eye.offset(-2.6, -3.8), 2.9, 2.9, 0.0, 12),
+                outline: ellipse(eye.offset(-2.2, -4.2), 2.8, 3.2, 0.0, 12),
                 paint: Paint::Solid(palette.eye_shine),
-            });
-            shapes.push(Shape::Fill {
-                outline: ellipse(eye.offset(2.8, 3.3), 1.3, 1.3, 0.0, 8),
-                paint: Paint::Solid(palette.eye_shine.faded(0.7)),
             });
         }
     }
-    mouth(shapes, pose, center, palette);
+    mouth(shapes, pose, center.offset(gaze.x * 0.5, 17.0), palette);
 }
 
-fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, center: Point, palette: &Palette) {
-    let anchor = center.offset(0.0, 15.0);
-    if pose.mood == Mood::Listening {
-        shapes.push(Shape::Fill {
-            outline: ellipse(anchor.offset(0.0, 1.0), 4.0, 5.0, 0.0, SMALL_SEGMENTS),
+fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, anchor: Point, palette: &Palette) {
+    match pose.mood {
+        Mood::Listening => shapes.push(Shape::Fill {
+            outline: ellipse(anchor.offset(0.0, 1.5), 4.5, 5.5, 0.0, SMALL_SEGMENTS),
             paint: Paint::Solid(palette.eye),
-        });
-        return;
+        }),
+        Mood::Done => {
+            // An open grin: a half disc, flat side up.
+            let mut outline = vec![anchor.offset(-9.0, -1.0), anchor.offset(9.0, -1.0)];
+            outline.extend((1..12).map(|step| {
+                let angle = PI * step as f32 / 12.0;
+                anchor.offset(9.0 * angle.cos(), -1.0 + 9.0 * angle.sin())
+            }));
+            shapes.push(Shape::Fill {
+                outline,
+                paint: Paint::Solid(palette.eye),
+            });
+        }
+        _ => {
+            let (width, depth) = match pose.mood {
+                // A flat, wavering line reads as worried at small sizes.
+                Mood::Error => (7.0, -3.0 + 1.5 * (pose.time * 9.0).sin()),
+                Mood::Paused => (5.0, 0.5),
+                _ => (7.0, 5.0),
+            };
+            let left = anchor.offset(-width, 0.0);
+            let right = anchor.offset(width, 0.0);
+            let mut points = vec![left];
+            points.extend(cubic(
+                left,
+                left.offset(width * 0.4, depth),
+                right.offset(-width * 0.4, depth),
+                right,
+                10,
+            ));
+            shapes.push(Shape::Stroke {
+                points,
+                width: 3.2,
+                color: palette.eye,
+                closed: false,
+            });
+        }
     }
-    let (width, depth) = match pose.mood {
-        Mood::Done => (10.0, 8.0),
-        // A flat, wavering line reads as worried at small sizes.
-        Mood::Error => (7.5, -3.0 + 1.5 * (pose.time * 9.0).sin()),
-        _ => (8.0, 5.5),
-    };
-    let left = anchor.offset(-width, 0.0);
-    let right = anchor.offset(width, 0.0);
-    let mut points = vec![left];
-    points.extend(cubic(
-        left,
-        left.offset(width * 0.4, depth),
-        right.offset(-width * 0.4, depth),
-        right,
-        10,
-    ));
-    shapes.push(Shape::Stroke {
-        points,
-        width: 3.0,
-        color: palette.eye,
-        closed: false,
-    });
 }
 
 fn effects(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
-    if pose.mood != Mood::Done || pose.mood_age >= 1.2 {
-        return;
-    }
-    let progress = pose.mood_age / 1.2;
-    for index in 0..6 {
-        let angle = index as f32 * TAU / 6.0 + 0.3;
-        let distance = BODY_RADIUS + 8.0 + 30.0 * progress;
-        let point = motion
-            .center
-            .offset(distance * angle.cos(), distance * angle.sin());
-        let color = if index % 2 == 0 {
-            palette.spark
-        } else {
-            palette.sheen_warm
-        };
-        shapes.push(Shape::Fill {
-            outline: star(point, 9.0 * (1.0 - progress * 0.6), 3.0),
-            paint: Paint::Solid(color.faded(1.0 - progress)),
-        });
+    match pose.mood {
+        Mood::Thinking => {
+            // Three dots rise beside the head, one after another.
+            for index in 0..3 {
+                let t = (pose.time * 0.8 - index as f32 * 0.33).rem_euclid(1.0);
+                let point = motion
+                    .center
+                    .offset(-48.0 - 6.0 * index as f32, -50.0 - 12.0 * index as f32);
+                let radius = 3.0 + 1.5 * index as f32;
+                shapes.push(Shape::Fill {
+                    outline: ellipse(point, radius, radius, 0.0, 12),
+                    paint: Paint::Solid(palette.ring.faded(0.35 + 0.65 * (t * PI).sin())),
+                });
+            }
+        }
+        Mood::Done if pose.mood_age < 1.2 => {
+            let progress = pose.mood_age / 1.2;
+            for index in 0..6 {
+                let angle = index as f32 * TAU / 6.0 + 0.3;
+                let distance = BODY_RADIUS_X + 10.0 + 26.0 * progress;
+                let point = motion
+                    .center
+                    .offset(distance * angle.cos(), distance * angle.sin() * 0.85);
+                let color = if index % 2 == 0 {
+                    palette.spark
+                } else {
+                    palette.ring
+                };
+                shapes.push(Shape::Fill {
+                    outline: star(point, 9.0 * (1.0 - progress * 0.6), 3.0),
+                    paint: Paint::Solid(color.faded(1.0 - progress)),
+                });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -806,8 +722,8 @@ mod tests {
             body: color,
             body_dark: color,
             rim: color,
-            sheen_warm: color,
-            sheen_cool: color,
+            rim_light: color,
+            blush: color,
             limb: color,
             limb_light: color,
             spark: color,
@@ -825,16 +741,16 @@ mod tests {
     #[test]
     fn every_mood_stays_inside_the_design_square() {
         for mood in ALL {
-            for tuck in [0.0, 1.0] {
-                for step in 0..160 {
+            for (hover, press, tuck) in [(1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)] {
+                for step in 0..200 {
                     let time = step as f32 * 0.05;
                     let pose = Pose {
                         mood,
                         time,
                         mood_age: time,
                         look: Point::new(1.0, -1.0),
-                        hover: 1.0,
-                        press: 1.0,
+                        hover,
+                        press,
                         tuck,
                     };
                     let (min, max) = bounds(&draw(&pose, &palette()));
@@ -871,30 +787,36 @@ mod tests {
     }
 
     #[test]
-    fn bubbles_pass_behind_and_in_front() {
-        let pose = Pose::still(Mood::Idle);
-        let rest = motion(&pose, &palette());
-        let count = |orbit: f32, layer: Layer| {
-            let turned = Motion { orbit, ..rest };
-            let mut shapes = Vec::new();
-            bubbles(&mut shapes, &pose, &turned, &palette(), layer);
-            shapes.len()
+    fn hovering_raises_the_waving_arm() {
+        let quiet = Pose {
+            time: WAVE_LENGTH + 1.0,
+            ..Pose::still(Mood::Idle)
         };
-        // A quarter turn puts one bubble in front of Ion and the other behind.
-        assert!(count(PI / 2.0, Layer::Front) > 0);
-        assert!(count(PI / 2.0, Layer::Behind) > 0);
+        let greeted = Pose {
+            hover: 1.0,
+            ..quiet
+        };
+        let rest = motion(&quiet, &palette());
+        let waving = motion(&greeted, &palette());
+        assert!(waving.arm_right > rest.arm_right + 1.0);
+        assert!((waving.arm_left - rest.arm_left).abs() < 0.1);
     }
 
     #[test]
-    fn tucked_ion_looks_drowsy() {
-        let awake = Pose::still(Mood::Idle);
+    fn tucked_ion_looks_drowsy_and_stops_waving() {
+        let awake = Pose {
+            hover: 1.0,
+            ..Pose::still(Mood::Idle)
+        };
         let resting = Pose { tuck: 1.0, ..awake };
         let eye_height = |pose: &Pose| {
             let mut shapes = Vec::new();
             face(&mut shapes, pose, &motion(pose, &palette()), &palette());
-            let (min, max) = bounds(&shapes[..1]);
+            // Shapes per side: cheek, eye, shine. The eye is the second shape.
+            let (min, max) = bounds(&shapes[1..2]);
             max.y - min.y
         };
         assert!(eye_height(&resting) < eye_height(&awake));
+        assert!(motion(&resting, &palette()).arm_right < ARM_REST);
     }
 }

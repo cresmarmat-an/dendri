@@ -1,6 +1,6 @@
 /*!
-    Ion, Axon's mascot: a glass bubble with two branching, glowing antennae and two
-    small bubbles that orbit it, drawn from code.
+    Ion, Axon's mascot: a matte vinyl toy with stubby arms and feet and one tall
+    antenna ending in a glowing signal bead, drawn from code.
 
     This crate only produces geometry (filled outlines and strokes with solid or
     gradient paint) for a given mood and moment in time. The app draws it with the

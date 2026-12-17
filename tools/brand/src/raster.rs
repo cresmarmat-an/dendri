@@ -1,31 +1,24 @@
 use anyhow::{anyhow, Result};
-use axon_core::{Rgba, Theme};
+use axon_core::Theme;
 use axon_mascot::{bounds, draw, theme::palette, Color, GradientStop, Mood, Paint, Pose, Shape};
 use tiny_skia::{
-    FillRule, LineCap, LineJoin, LinearGradient, PathBuilder, Pixmap, Point, RadialGradient, Rect,
+    FillRule, LineCap, LineJoin, LinearGradient, PathBuilder, Pixmap, Point, RadialGradient,
     Shader, SpreadMode, Stroke, Transform,
 };
 
-use crate::outputs::Art;
+/// Seconds into Ion's idle loop that the icon shows: mid-wave, eyes open.
+const ICON_MOMENT: f32 = 0.7;
 
-/// Share of a tile's side taken by its corner radius.
-const TILE_CORNER: f32 = 0.24;
-/// Share of a tile's side the mascot fills.
-const TILE_MASCOT: f32 = 0.84;
-
-pub fn render(art: &Art, width: u32, height: u32, theme: &Theme) -> Result<Pixmap> {
+pub fn render(fill: f32, width: u32, height: u32, theme: &Theme) -> Result<Pixmap> {
     let mut pixmap = Pixmap::new(width, height)
         .ok_or_else(|| anyhow!("cannot make a {width}x{height} image"))?;
     let (w, h) = (width as f32, height as f32);
     let side = w.min(h);
-    let fill = match art {
-        Art::Tile => {
-            tile_background(&mut pixmap, w, h, theme)?;
-            TILE_MASCOT
-        }
-        Art::Mark { fill } => *fill,
+    let pose = Pose {
+        time: ICON_MOMENT,
+        ..Pose::still(Mood::Idle)
     };
-    let shapes = draw(&Pose::still(Mood::Idle), &palette(&theme.mascot));
+    let shapes = draw(&pose, &palette(&theme.mascot));
     /* Fit the drawn art, not the whole design square, so Ion stays as large as
     possible at the 16 and 24 pixel icon sizes. */
     let (min, max) = bounds(&shapes);
@@ -43,10 +36,6 @@ pub fn render(art: &Art, width: u32, height: u32, theme: &Theme) -> Result<Pixma
 fn skia_color(color: Color) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba(color.r, color.g, color.b, color.a)
         .unwrap_or(tiny_skia::Color::TRANSPARENT)
-}
-
-fn theme_color(rgba: Rgba) -> tiny_skia::Color {
-    tiny_skia::Color::from_rgba8(rgba.r, rgba.g, rgba.b, rgba.a)
 }
 
 fn stops(stops: &[GradientStop]) -> Vec<tiny_skia::GradientStop> {
@@ -137,73 +126,4 @@ fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, transform: Transform) {
             pixmap.stroke_path(&path, &paint, &stroke, transform, None);
         }
     }
-}
-
-fn tile_background(pixmap: &mut Pixmap, width: f32, height: f32, theme: &Theme) -> Result<()> {
-    let radius = width.min(height) * TILE_CORNER;
-    let rect = Rect::from_xywh(0.0, 0.0, width, height).ok_or_else(|| anyhow!("empty tile"))?;
-    let path =
-        rounded_rect(rect, radius).ok_or_else(|| anyhow!("cannot build the tile outline"))?;
-    let palette = &theme.palette;
-    let gradient = LinearGradient::new(
-        Point::from_xy(0.0, 0.0),
-        Point::from_xy(width * 0.4, height),
-        vec![
-            tiny_skia::GradientStop::new(0.0, theme_color(palette.sky_top)),
-            tiny_skia::GradientStop::new(1.0, theme_color(palette.sky_bottom)),
-        ],
-        SpreadMode::Pad,
-        Transform::identity(),
-    )
-    .ok_or_else(|| anyhow!("cannot build the tile gradient"))?;
-    let paint = tiny_skia::Paint {
-        shader: gradient,
-        anti_alias: true,
-        ..Default::default()
-    };
-    pixmap.fill_path(
-        &path,
-        &paint,
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-    let rim = tiny_skia::Paint {
-        shader: Shader::SolidColor(theme_color(theme.shadow.inner_highlight)),
-        anti_alias: true,
-        ..Default::default()
-    };
-    let stroke = Stroke {
-        width: (width / 128.0).max(1.0),
-        ..Default::default()
-    };
-    pixmap.stroke_path(&path, &rim, &stroke, Transform::identity(), None);
-    Ok(())
-}
-
-/// Rounded rectangle from four quarter arcs (cubic approximation).
-fn rounded_rect(rect: Rect, radius: f32) -> Option<tiny_skia::Path> {
-    const KAPPA: f32 = 0.552_284_8;
-    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let k = r * KAPPA;
-    let mut builder = PathBuilder::new();
-    builder.move_to(left + r, top);
-    builder.line_to(right - r, top);
-    builder.cubic_to(right - r + k, top, right, top + r - k, right, top + r);
-    builder.line_to(right, bottom - r);
-    builder.cubic_to(
-        right,
-        bottom - r + k,
-        right - r + k,
-        bottom,
-        right - r,
-        bottom,
-    );
-    builder.line_to(left + r, bottom);
-    builder.cubic_to(left + r - k, bottom, left, bottom - r + k, left, bottom - r);
-    builder.line_to(left, top + r);
-    builder.cubic_to(left, top + r - k, left + r - k, top, left + r, top);
-    builder.close();
-    builder.finish()
 }

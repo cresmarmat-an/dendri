@@ -21,14 +21,14 @@ fn main() -> Result<()> {
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let theme = Theme::built_in();
     for output in outputs::all() {
-        let pixmap = raster::render(&output.art, output.width, output.height, &theme)?;
+        let pixmap = raster::render(output.fill, output.width, output.height, &theme)?;
         write(
             &root.join(output.path),
             &pixmap.encode_png().context("encoding png")?,
         )?;
     }
     let ico = ico::encode(
-        &outputs::ICO_SIZES.map(|size| raster::render(&outputs::Art::Tile, size, size, &theme)),
+        &outputs::ICO_SIZES.map(|size| raster::render(outputs::ICON_FILL, size, size, &theme)),
     )?;
     write(&root.join(outputs::ICO_PATH), &ico)?;
     Ok(())

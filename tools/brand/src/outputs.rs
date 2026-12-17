@@ -1,28 +1,19 @@
-/// How an output is composed.
-pub enum Art {
-    /// Mascot on a rounded, shaded tile. Used where the image stands alone.
-    Tile,
-    /// Mascot alone on transparency, sized to fill `fill` of the shorter side.
-    Mark { fill: f32 },
-}
-
+/// One image to write. Every image is Ion alone on transparency, with no tile behind it.
 pub struct Output {
     pub path: &'static str,
     pub width: u32,
     pub height: u32,
-    pub art: Art,
+    /// Share of the shorter side that Ion's drawn art fills.
+    pub fill: f32,
 }
 
 pub const ICO_PATH: &str = "assets/brand/axon.ico";
 pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
+/// Fill for square icons, where Ion should be as large as the image allows.
+pub const ICON_FILL: f32 = 0.96;
 
-const fn tile(path: &'static str, size: u32) -> Output {
-    Output {
-        path,
-        width: size,
-        height: size,
-        art: Art::Tile,
-    }
+const fn icon(path: &'static str, size: u32) -> Output {
+    mark(path, size, size, ICON_FILL)
 }
 
 const fn mark(path: &'static str, width: u32, height: u32, fill: f32) -> Output {
@@ -30,15 +21,15 @@ const fn mark(path: &'static str, width: u32, height: u32, fill: f32) -> Output 
         path,
         width,
         height,
-        art: Art::Mark { fill },
+        fill,
     }
 }
 
 pub fn all() -> Vec<Output> {
     vec![
-        tile("assets/brand/icon.png", 512),
-        tile("packaging/msix/Assets/StoreLogo.png", 50),
-        tile("packaging/msix/Assets/StoreLogo.scale-200.png", 100),
+        icon("assets/brand/icon.png", 512),
+        icon("packaging/msix/Assets/StoreLogo.png", 50),
+        icon("packaging/msix/Assets/StoreLogo.scale-200.png", 100),
         mark("packaging/msix/Assets/Square44x44Logo.png", 44, 44, 0.92),
         mark(
             "packaging/msix/Assets/Square44x44Logo.scale-200.png",

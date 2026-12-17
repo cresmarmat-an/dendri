@@ -11,7 +11,7 @@
 
 <p align="center">A desktop AI companion that sees your screen and uses your mouse and keyboard to get things done.</p>
 
-Axon lives at the edge of your screen as Ion, a little glass bubble with glowing antennae. Click Ion, or press
+Axon lives at the edge of your screen as Ion, a little violet vinyl toy with a glowing antenna. Click Ion, or press
 `Ctrl+Alt+Space`, and a prompt bar opens beside it. Ask for something, and the model you
 picked looks at the screen, then clicks, types and scrolls until the task is done. Axon's own
 windows are hidden from every screenshot it takes, so the model only sees your apps.
