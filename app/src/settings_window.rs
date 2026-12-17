@@ -138,6 +138,7 @@ impl SettingsWindow {
             look: Point::new(0.4, 0.0),
             hover: 0.0,
             press: 0.0,
+            tuck: 0.0,
         };
         let palette = axon_mascot::theme::palette(&look.theme.mascot);
         paint::mascot(

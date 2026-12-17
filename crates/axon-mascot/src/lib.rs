@@ -1,6 +1,6 @@
 /*!
-    Ion, Axon's mascot: a small neuron with two dendrites and a signal tail, drawn
-    from code.
+    Ion, Axon's mascot: a glass bubble with two branching, glowing antennae and two
+    small bubbles that orbit it, drawn from code.
 
     This crate only produces geometry (filled outlines and strokes with solid or
     gradient paint) for a given mood and moment in time. The app draws it with the

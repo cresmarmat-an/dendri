@@ -2,7 +2,7 @@
 
 ## 0.1.0
 
-- Ion, Axon's mascot, docks at the screen edge, tucks away when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.
+- Ion, Axon's glass-bubble mascot, docks at the screen edge, dozes as it tucks away when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.
 - Prompt bar with a model picker that lists only the models each CLI or API reports.
 - Providers for the Claude Code, Codex and Antigravity CLIs, and for your own Anthropic or OpenAI-compatible API keys, kept in Windows Credential Manager.
 - Screen, mouse and keyboard tools for the model. Axon's windows are hidden from its own screenshots.

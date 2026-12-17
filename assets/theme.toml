@@ -54,20 +54,22 @@ normal = 10.0
 loose = 16.0
 window_padding = 18.0
 
-# Ion, the mascot: a small neuron. Colors per part, plus the tints its moods use.
+# Ion, the mascot: a glass bubble with branching antennae. Colors per part, plus the tints its moods use.
 [mascot]
-body_light = "#CBFFF8"
-body = "#22BDB2"
-body_dark = "#0B6470"
-limb = "#169C96"
-limb_light = "#86EBE1"
-spark = "#A98BFF"
-spark_core = "#F5F0FF"
-eye = "#0D1726"
+body_light = "#FBF9FF"
+body = "#E3DEFB"
+body_dark = "#A99EEB"
+rim = "#6E61C9C0"
+sheen_warm = "#C08CFF"
+sheen_cool = "#72E2F2"
+limb = "#C9D0F6"
+limb_light = "#F4F7FF"
+spark = "#5FDDF0"
+spark_core = "#F3FEFF"
+eye = "#1E1B4B"
 eye_shine = "#FFFFFF"
-cheek = "#FF8FA35C"
-highlight = "#FFFFFFD0"
-ground = "#0B142640"
+highlight = "#FFFFFFE0"
+ground = "#1A1F4040"
 paused = "#F2B33D"
 error = "#E2474C"
-ring = "#22C3B8"
+ring = "#7C6CF0"

@@ -142,7 +142,7 @@ impl Dock {
         }
         self.send_position(&ctx);
 
-        self.paint(ui, view, window, &response);
+        self.paint(ui, view, window, &response, reveal);
         let frame = if look.reduce_motion || reveal < 0.05 {
             TUCKED_FRAME
         } else {
@@ -200,7 +200,14 @@ impl Dock {
         }
     }
 
-    fn paint(&mut self, ui: &Ui, view: &DockView<'_>, window: Rect, response: &egui::Response) {
+    fn paint(
+        &mut self,
+        ui: &Ui,
+        view: &DockView<'_>,
+        window: Rect,
+        response: &egui::Response,
+        reveal: f32,
+    ) {
         let ctx = ui.ctx();
         let look = view.look;
         let mood = mood_for(view);
@@ -241,6 +248,8 @@ impl Dock {
             look: gaze,
             hover,
             press,
+            // Ion dozes as it slides into the screen edge.
+            tuck: 1.0 - reveal,
         };
         let painter = ui.painter();
         let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();

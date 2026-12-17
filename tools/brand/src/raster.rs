@@ -1,8 +1,6 @@
 use anyhow::{anyhow, Result};
 use axon_core::{Rgba, Theme};
-use axon_mascot::{
-    draw, theme::palette, Color, GradientStop, Mood, Paint, Pose, Shape, DESIGN_SIZE,
-};
+use axon_mascot::{bounds, draw, theme::palette, Color, GradientStop, Mood, Paint, Pose, Shape};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, LinearGradient, PathBuilder, Pixmap, Point, RadialGradient, Rect,
     Shader, SpreadMode, Stroke, Transform,
@@ -13,7 +11,7 @@ use crate::outputs::Art;
 /// Share of a tile's side taken by its corner radius.
 const TILE_CORNER: f32 = 0.24;
 /// Share of a tile's side the mascot fills.
-const TILE_MASCOT: f32 = 0.86;
+const TILE_MASCOT: f32 = 0.84;
 
 pub fn render(art: &Art, width: u32, height: u32, theme: &Theme) -> Result<Pixmap> {
     let mut pixmap = Pixmap::new(width, height)
@@ -27,11 +25,15 @@ pub fn render(art: &Art, width: u32, height: u32, theme: &Theme) -> Result<Pixma
         }
         Art::Mark { fill } => *fill,
     };
-    let scale = side * fill / DESIGN_SIZE;
-    let offset_x = (w - DESIGN_SIZE * scale) / 2.0;
-    let offset_y = (h - DESIGN_SIZE * scale) / 2.0;
-    let transform = Transform::from_row(scale, 0.0, 0.0, scale, offset_x, offset_y);
     let shapes = draw(&Pose::still(Mood::Idle), &palette(&theme.mascot));
+    /* Fit the drawn art, not the whole design square, so Ion stays as large as
+    possible at the 16 and 24 pixel icon sizes. */
+    let (min, max) = bounds(&shapes);
+    let art_side = (max.x - min.x).max(max.y - min.y).max(1.0);
+    let scale = side * fill / art_side;
+    let offset_x = w / 2.0 - (min.x + max.x) / 2.0 * scale;
+    let offset_y = h / 2.0 - (min.y + max.y) / 2.0 * scale;
+    let transform = Transform::from_row(scale, 0.0, 0.0, scale, offset_x, offset_y);
     for shape in &shapes {
         draw_shape(&mut pixmap, shape, transform);
     }
