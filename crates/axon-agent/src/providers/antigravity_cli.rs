@@ -1,9 +1,10 @@
 /*!
     Google Antigravity CLI (`agy`). Models come from `agy models`.
 
-    The CLI reads MCP servers only from its own config file, so Axon does not
-    edit it; Settings shows the entry to add. Without that entry the model can
-    answer but cannot use the computer. In autonomous control mode Axon passes
+    The CLI reads MCP servers from its own config files, so Axon adds its entry
+    itself: to the workspace config in Axon's own folder, where the CLI runs,
+    and to the user's global config, keeping every other server and copying
+    the file aside before the first change. In autonomous control mode Axon passes
     `--dangerously-skip-permissions`, because print mode cannot answer the CLI's
     own prompts; in ask mode it does not, and Axon's gate still asks per action.
 */
@@ -15,9 +16,11 @@ use async_trait::async_trait;
 
 use crate::cli;
 use crate::executor::Executor;
+use crate::mcp_config::{self, Installed};
 use crate::prompt::system_prompt;
 use crate::provider::{
-    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderStatus, RunEvent, RunRequest,
+    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
+    RunRequest, SignIn,
 };
 use crate::settings::{AgentSettings, ControlMode};
 use crate::AgentError;
@@ -26,6 +29,15 @@ const ID: &str = "antigravity-cli";
 const PROGRAM: &str = "agy";
 const INSTALL_HINT: &str =
     "Install the Antigravity CLI and sign in with `agy`, or set its path in Settings > Models.";
+/// The official install page, opened by the app's Install button.
+const INSTALL_PAGE: &str = "https://antigravity.google/docs/cli/install";
+/// The Antigravity CLI signs in the first time it runs.
+const SIGN_IN_ARGS: &[&str] = &[];
+/// The name the CLI knows Axon's tools by.
+const SERVER_NAME: &str = "axon";
+/// The CLI's config folders, under the home folder and under the folder it runs in.
+const GLOBAL_CONFIG: [&str; 3] = [".gemini", "config", "mcp_config.json"];
+const WORKSPACE_CONFIG: [&str; 2] = [".agents", "mcp_config.json"];
 
 pub fn register() -> ProviderFactory {
     ProviderFactory {
@@ -53,6 +65,32 @@ impl AntigravityCli {
     fn program(&self) -> Result<PathBuf, AgentError> {
         cli::resolve(&self.settings, ID, PROGRAM)
     }
+
+    /// Adds Axon's tools to both of the CLI's configs; returns the files it changed.
+    fn connect_tools(&self) -> Result<Vec<PathBuf>, AgentError> {
+        let mut changed = Vec::new();
+        for path in self.config_files() {
+            if let Installed::Written { backup } =
+                mcp_config::install(&path, SERVER_NAME, &self.bridge)?
+            {
+                tracing::info!(config = %path.display(), ?backup, "added Axon to the Antigravity CLI's MCP config");
+                changed.push(path);
+            }
+        }
+        Ok(changed)
+    }
+
+    fn config_files(&self) -> Vec<PathBuf> {
+        let workspace = WORKSPACE_CONFIG
+            .iter()
+            .fold(self.runtime.clone(), |path, part| path.join(part));
+        let global = std::env::home_dir().map(|home| {
+            GLOBAL_CONFIG
+                .iter()
+                .fold(home, |path, part| path.join(part))
+        });
+        std::iter::once(workspace).chain(global).collect()
+    }
 }
 
 #[async_trait]
@@ -66,14 +104,35 @@ impl Provider for AntigravityCli {
     }
 
     async fn status(&self) -> ProviderStatus {
-        match self.program() {
-            Ok(_) => ProviderStatus::NeedsSetup {
+        let program = match self.program() {
+            Ok(program) => program,
+            Err(_) => {
+                return ProviderStatus::Missing {
+                    detail: INSTALL_HINT.to_owned(),
+                }
+            }
+        };
+        match self.connect_tools() {
+            Ok(_) => ProviderStatus::Ready {
+                detail: format!("{}, connected to Axon's tools", program.display()),
+            },
+            Err(error) => ProviderStatus::NeedsSetup {
                 detail: format!(
-                    "To let it use the computer, add an MCP server named \"axon\" with command \"{}\" to the Antigravity CLI's MCP config.",
-                    self.bridge.display()
+                    "Axon could not add its tools to the CLI's MCP config ({error}). Add a server named \"{SERVER_NAME}\" with command \"{}\" to {}.",
+                    self.bridge.display(),
+                    GLOBAL_CONFIG.join("/") + " in your home folder",
                 ),
             },
-            Err(_) => ProviderStatus::Missing { detail: INSTALL_HINT.to_owned() },
+        }
+    }
+
+    fn help(&self) -> ProviderHelp {
+        ProviderHelp {
+            install_page: Some(INSTALL_PAGE.to_owned()),
+            sign_in: self.program().ok().map(|program| SignIn {
+                program,
+                args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
+            }),
         }
     }
 
@@ -99,6 +158,10 @@ impl Provider for AntigravityCli {
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
+        if let Err(error) = self.connect_tools() {
+            let note = format!("Axon could not add its tools to the Antigravity CLI: {error}");
+            let _ = request.events.send(RunEvent::Note(note));
+        }
         let prompt = format!(
             "{}\n\nRequest:\n{}",
             system_prompt(&self.settings.custom_instructions),

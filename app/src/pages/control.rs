@@ -122,6 +122,22 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         widgets::setting_row(
             ui,
             look,
+            "Look after every action",
+            "Axon checks a fresh screenshot after each click or key press, like a person would.",
+            |ui| widgets::toggle(ui, look, &mut control.look_after_action),
+        );
+        if control.look_after_action {
+            widgets::setting_row(
+                ui,
+                look,
+                "Wait before looking",
+                "Gives windows and menus time to finish opening.",
+                |ui| ui.add(Slider::new(&mut control.settle_ms, 0..=2000).suffix(" ms")),
+            );
+        }
+        widgets::setting_row(
+            ui,
+            look,
             "Glide the pointer",
             "Moves smoothly so menus that open on hover still work.",
             |ui| widgets::toggle(ui, look, &mut control.glide_pointer),

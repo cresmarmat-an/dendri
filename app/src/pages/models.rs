@@ -3,7 +3,7 @@ use axon_agent::AgentSettings;
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
-use crate::picker;
+use crate::picker::{self, Picked};
 use crate::widgets::{self, Tone};
 
 pub fn register() -> Page {
@@ -48,11 +48,13 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 format!("CLI agents cannot reach the computer tools: {error}"),
             );
         }
-        if let Some(choice) = picker::model_list(ui, look, page.catalog, &agent) {
-            page.update::<AgentSettings>(|settings| {
+        match picker::model_list(ui, look, page.catalog, &agent) {
+            Some(Picked::Model(choice)) => page.update::<AgentSettings>(|settings| {
                 settings.provider = choice.provider;
                 settings.model = choice.model;
-            });
+            }),
+            Some(Picked::LookAgain) => page.command(Command::RefreshModels),
+            None => {}
         }
     });
 

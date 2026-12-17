@@ -8,11 +8,19 @@
 */
 
 mod capture;
+mod chrome;
 mod input;
+pub mod launch;
+#[cfg(windows)]
+mod own;
+mod pointer;
 mod shield;
+pub mod speech;
 
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
+pub use chrome::flatten_frameless_windows;
 pub use input::{Button, Desktop, Key};
+pub use pointer::global_cursor;
 pub use shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at, HiddenOwnWindows,
 };
@@ -28,4 +36,6 @@ pub enum DesktopError {
     Encode(#[from] image::ImageError),
     #[error("input failed: {0}")]
     Input(String),
+    #[error("could not open it: {0}")]
+    Launch(String),
 }

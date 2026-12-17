@@ -6,6 +6,29 @@ use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::ui_settings::{DockSide, UiSettings};
 use crate::widgets::{self, Tone};
 
+/// A shortcut's row in this page.
+struct ShortcutField {
+    title: &'static str,
+    detail: &'static str,
+}
+
+/// In the same order as the three shortcuts in `UiSettings`.
+const SHORTCUTS: [ShortcutField; 3] = [
+    ShortcutField {
+        title: "Open the prompt bar",
+        detail: "",
+    },
+    ShortcutField {
+        title: "Stop Axon",
+        detail: "Ends the current task, even while Axon is clicking.",
+    },
+    ShortcutField {
+        title: "Talk to Axon",
+        detail: "Hold it down and speak; let go to finish.",
+    },
+];
+const SHORTCUT_SCRATCH: [&str; 3] = ["general.summon", "general.stop", "general.voice"];
+
 pub fn register() -> Page {
     Page {
         id: "general",
@@ -28,53 +51,69 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             "These work from any app. Write them like Ctrl+Alt+Space.",
         );
         ui.add_space(look.theme.spacing.normal);
-        let mut summon: String = scratch(ui, "general.summon");
-        let mut stop: String = scratch(ui, "general.stop");
-        if summon.is_empty() {
-            summon.clone_from(&ui_settings.summon_hotkey);
-        }
-        if stop.is_empty() {
-            stop.clone_from(&ui_settings.stop_hotkey);
-        }
-        widgets::setting_row(ui, look, "Open the prompt bar", "", |ui| {
-            widgets::text_field(
-                ui,
-                look,
-                TextEdit::singleline(&mut summon).desired_width(180.0),
-            )
-        });
-        widgets::setting_row(
-            ui,
-            look,
-            "Stop Axon",
-            "Ends the current task, even while Axon is clicking.",
-            |ui| {
+        let mut typed = [
+            ui_settings.summon_hotkey.clone(),
+            ui_settings.stop_hotkey.clone(),
+            ui_settings.voice_hotkey.clone(),
+        ];
+        for (index, (field, shortcut)) in SHORTCUTS.iter().zip(typed.iter_mut()).enumerate() {
+            let key = SHORTCUT_SCRATCH[index];
+            let kept: String = scratch(ui, key);
+            if !kept.is_empty() {
+                *shortcut = kept;
+            }
+            widgets::setting_row(ui, look, field.title, field.detail, |ui| {
                 widgets::text_field(
                     ui,
                     look,
-                    TextEdit::singleline(&mut stop).desired_width(180.0),
+                    TextEdit::singleline(shortcut).desired_width(180.0),
                 )
-            },
-        );
-        let changed = summon != ui_settings.summon_hotkey || stop != ui_settings.stop_hotkey;
-        set_scratch(ui, "general.summon", summon.clone());
-        set_scratch(ui, "general.stop", stop.clone());
+            });
+            set_scratch(ui, key, shortcut.clone());
+        }
+        let current = [
+            &ui_settings.summon_hotkey,
+            &ui_settings.stop_hotkey,
+            &ui_settings.voice_hotkey,
+        ];
+        let changed = typed
+            .iter()
+            .zip(current)
+            .any(|(typed, saved)| typed != saved);
         if changed {
             ui.add_space(look.theme.spacing.tight);
             if widgets::pill_button(ui, look, "Use these shortcuts", Some("check"), Tone::Dark)
                 .clicked()
             {
-                match (crate::hotkeys::parse(&summon), crate::hotkeys::parse(&stop)) {
-                    (Ok(_), Ok(_)) => {
+                match typed
+                    .iter()
+                    .map(|text| crate::hotkeys::parse(text))
+                    .find_map(Result::err)
+                {
+                    None => {
+                        let [summon, stop, voice] = typed.map(|text| text.trim().to_owned());
                         page.update::<UiSettings>(|settings| {
-                            settings.summon_hotkey = summon.trim().to_owned();
-                            settings.stop_hotkey = stop.trim().to_owned();
+                            settings.summon_hotkey = summon;
+                            settings.stop_hotkey = stop;
+                            settings.voice_hotkey = voice;
                         });
                         page.command(Command::ApplyHotkeys);
                     }
-                    (Err(problem), _) | (_, Err(problem)) => *page.notice = Some(problem),
+                    Some(problem) => *page.notice = Some(problem),
                 }
             }
+        }
+        let mut sends = ui_settings.voice_sends;
+        widgets::setting_row(
+            ui,
+            look,
+            "Send when I stop talking",
+            "Off leaves what you said in the box to check first.",
+            |ui| widgets::toggle(ui, look, &mut sends),
+        );
+        if sends != ui_settings.voice_sends {
+            ui_settings.voice_sends = sends;
+            page.update::<UiSettings>(|settings| settings.voice_sends = sends);
         }
         for problem in page.hotkey_problems {
             ui.colored_label(crate::look::color(look.theme.palette.danger), problem);

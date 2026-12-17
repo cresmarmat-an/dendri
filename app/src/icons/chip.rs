@@ -9,6 +9,7 @@ pub fn register() -> Icon {
 fn paint(painter: &Painter, frame: &IconFrame) {
     let stroke = frame.stroke();
     let body = Rect::from_min_max(frame.at(6.5, 6.5), frame.at(17.5, 17.5));
+    painter.rect_filled(body, 2.0 * frame.unit(), frame.soft());
     painter.rect_stroke(body, 2.0 * frame.unit(), stroke, egui::StrokeKind::Middle);
     let core = Rect::from_min_max(frame.at(9.8, 9.8), frame.at(14.2, 14.2));
     painter.rect_filled(

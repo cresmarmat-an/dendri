@@ -1,5 +1,5 @@
 // A pointer that taps on hover, sending out a ring from its tip.
-use crate::icon::{Icon, IconFrame};
+use crate::icon::{soft_fill, Icon, IconFrame};
 use egui::{Painter, Shape, Stroke, Vec2};
 
 pub fn register() -> Icon {
@@ -20,6 +20,7 @@ fn paint(painter: &Painter, frame: &IconFrame) {
         frame.at(10.2, 15.2) + tap,
         frame.at(6.5, 18.6) + tap,
     ];
+    soft_fill(painter, frame, &arrow);
     painter.add(Shape::closed_line(arrow, frame.stroke()));
     if frame.hover > 0.01 {
         let phase = (frame.time * 1.4).fract();

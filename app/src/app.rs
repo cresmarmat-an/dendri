@@ -20,8 +20,9 @@ use crate::picker::Choice;
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
-use crate::state::{Conversation, ModelCatalog};
+use crate::state::{Conversation, ModelCatalog, VoiceState};
 use crate::ui_settings::UiSettings;
+use crate::voice::{AfterHeard, Voice};
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -40,6 +41,7 @@ pub struct AxonApp {
     conversation: Conversation,
     events: Receiver<UiEvent>,
     hotkeys: Hotkeys,
+    voice: Voice,
     dock: Dock,
     prompt: PromptBar,
     settings_window: SettingsWindow,
@@ -70,6 +72,7 @@ impl AxonApp {
 
         let (notifier, events) = Notifier::new(ctx.clone());
         let mut hotkeys = Hotkeys::new(notifier.clone());
+        let voice = Voice::new(notifier.clone());
         hotkeys.apply(&shortcuts(&ui_settings));
         let services = Services::start(paths.clone(), agent.clone(), control.clone(), notifier)?;
         let dock = Dock::new(&ui_settings);
@@ -85,6 +88,7 @@ impl AxonApp {
             conversation: Conversation::default(),
             events,
             hotkeys,
+            voice,
             dock,
             prompt: PromptBar::default(),
             settings_window: SettingsWindow::default(),
@@ -103,7 +107,7 @@ impl AxonApp {
             .services
             .providers()
             .iter()
-            .map(|provider| (provider.id(), provider.name()));
+            .map(|provider| (provider.id(), provider.name(), provider.help()));
         self.catalog.reset(generation, providers);
     }
 
@@ -128,7 +132,10 @@ impl AxonApp {
                 generation,
                 provider,
                 result,
-            } => self.catalog.set_models(generation, &provider, result),
+            } => {
+                self.catalog.set_models(generation, &provider, result);
+                self.pick_first_model();
+            }
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.conversation.finish(result),
             UiEvent::Approval { request, reply } => {
@@ -140,15 +147,33 @@ impl AxonApp {
                     ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational),
                 );
             }
-            UiEvent::Hotkey(id) => match self.hotkeys.action(id) {
-                Some(HotkeyAction::Summon) => {
+            UiEvent::Hotkey { id, pressed } => match (self.hotkeys.action(id), pressed) {
+                (Some(HotkeyAction::Summon), true) => {
                     self.prompt.toggle();
                     self.dock.wake();
                 }
-                Some(HotkeyAction::Stop) => self.conversation.stop(),
-                None => {}
+                (Some(HotkeyAction::Stop), true) => self.conversation.stop(),
+                (Some(HotkeyAction::Voice), true) => self.start_voice(),
+                (Some(HotkeyAction::Voice), false) => self.voice.finish(),
+                _ => {}
             },
+            UiEvent::Heard { session, heard } => {
+                let sends = self.ui_settings.voice_sends;
+                let after = self
+                    .voice
+                    .hear(session, heard, &mut self.conversation, sends);
+                if after == AfterHeard::Send {
+                    self.send();
+                }
+            }
         }
+    }
+
+    /// Starts listening with the bar open, so the words show as they are heard.
+    fn start_voice(&mut self) {
+        self.voice.start(&mut self.conversation);
+        self.prompt.show_bar();
+        self.dock.wake();
     }
 
     fn run_commands(&mut self, ctx: &egui::Context) {
@@ -216,6 +241,17 @@ impl AxonApp {
         self.conversation.error = None;
     }
 
+    /** On first launch nothing is chosen yet, so the first model a working
+    provider reports is picked for the user; they can change it in the picker. */
+    fn pick_first_model(&mut self) {
+        if !self.agent.provider.is_empty() {
+            return;
+        }
+        if let Some(choice) = self.catalog.first_model() {
+            self.choose(choice);
+        }
+    }
+
     fn update_settings<S: axon_core::SettingsSection>(&mut self, change: impl FnOnce(&mut S)) {
         if let Err(error) = self.settings.update(change) {
             tracing::error!(%error, "could not store a setting");
@@ -252,13 +288,15 @@ impl AxonApp {
         }
     }
 
-    /// Marks every Axon window as hidden from screen capture, including ones opened since the last pass.
+    /** Marks every Axon window as hidden from screen capture and strips the system
+    frame from the frameless ones, including windows opened since the last pass. */
     fn shield(&mut self, force: bool) {
         let due = self
             .last_shield
             .is_none_or(|last| last.elapsed() >= SHIELD_INTERVAL);
         if force || due {
             axon_desktop::exclude_own_windows_from_capture();
+            axon_desktop::flatten_frameless_windows();
             self.last_shield = Some(Instant::now());
         }
     }
@@ -271,11 +309,27 @@ impl AxonApp {
                 PromptAction::OpenSettings => self.settings_window.show_window(),
                 PromptAction::Close => self.prompt.close(),
                 PromptAction::Choose(choice) => self.choose(choice),
+                PromptAction::LookAgain => self.refresh_models(),
                 PromptAction::Answer(allowed) => {
                     if let Some(approval) = self.conversation.approval.take() {
                         approval.answer(allowed);
                     }
                 }
+                PromptAction::ToggleVoice => {
+                    if self.voice.is_listening() {
+                        self.voice.finish();
+                    } else {
+                        self.start_voice();
+                    }
+                }
+                PromptAction::FixVoice(page) => {
+                    self.conversation.voice = VoiceState::Off;
+                    if let Err(error) = axon_desktop::launch::open(page) {
+                        self.conversation.error =
+                            Some(format!("Windows settings did not open: {error}"));
+                    }
+                }
+                PromptAction::DismissVoice => self.conversation.voice = VoiceState::Off,
             }
         }
     }
@@ -322,6 +376,7 @@ impl eframe::App for AxonApp {
             agent: &self.agent,
             mode: self.control.mode,
             stop_hotkey: &self.ui_settings.stop_hotkey,
+            voice_hotkey: &self.ui_settings.voice_hotkey,
             anchor: self.dock.window_rect(&self.ui_settings),
             side: self.ui_settings.dock_side,
             screen: self.dock.screen(),
@@ -366,14 +421,16 @@ impl eframe::App for AxonApp {
 
 impl Drop for AxonApp {
     fn drop(&mut self) {
+        self.voice.finish();
         self.conversation.stop();
         self.save_now();
     }
 }
 
-fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); 2] {
+fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); 3] {
     [
         (settings.summon_hotkey.as_str(), HotkeyAction::Summon),
         (settings.stop_hotkey.as_str(), HotkeyAction::Stop),
+        (settings.voice_hotkey.as_str(), HotkeyAction::Voice),
     ]
 }

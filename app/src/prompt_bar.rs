@@ -1,33 +1,35 @@
 /*!
-    The prompt bar: a floating card beside Ion with a text field, the model
-    picker, a settings button and send. While a task runs it shows the steps,
-    any action waiting for a yes, the reply, and a banner when Axon is driving
-    without asking.
+    The prompt bar, beside Ion with nothing behind it: one row with the text
+    field, the model chip, send and the voice toggle, and under it the
+    activity feed as separate bubbles. The window itself is clear, and clicks
+    on its empty parts fall through to whatever is underneath.
 */
 
 use axon_agent::{AgentSettings, ControlMode};
 use egui::{
-    Align, Key, Layout, Pos2, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2,
-    ViewportBuilder, ViewportCommand, ViewportId, WindowLevel,
+    Align, Color32, Key, Layout, Pos2, Rect, TextEdit, Ui, UiBuilder, Vec2, ViewportBuilder,
+    ViewportCommand, ViewportId, WindowLevel,
 };
 
-use crate::icon::{self, IconFrame};
-use crate::look::{color, radius, Look};
-use crate::picker::{self, Choice};
-use crate::state::{Conversation, ModelCatalog, StepState};
+use crate::feed::{FeedMemory, FeedView};
+use crate::look::Look;
+use crate::paint;
+use crate::picker::{self, Choice, Picked};
+use crate::state::{Conversation, ModelCatalog, VoiceState};
 use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
 
-/// Transparent room around the card so its shadow is not cut off.
-const SHADOW_ROOM: f32 = 26.0;
 /// Space between Ion and the bar.
 const GAP: f32 = 2.0;
-const MIN_HEIGHT: f32 = 80.0;
-/// Height of the input row; the send button sets it.
-const ROW_HEIGHT: f32 = 44.0;
-const PICKER_HEIGHT: f32 = 320.0;
-const REPLY_HEIGHT: f32 = 260.0;
-const VISIBLE_STEPS: usize = 6;
+/// Height of the row; every control in it shares this height.
+const ROW_HEIGHT: f32 = 36.0;
+const PICKER_HEIGHT: f32 = 300.0;
+/// The model chip shows at most this many characters of the model's name.
+const CHIP_CHARS: usize = 18;
+/// How often the bar looks at the cursor while clicks pass through it.
+const PASSTHROUGH_POLL: std::time::Duration = std::time::Duration::from_millis(60);
+/// Points around each control that still count as the control for clicks.
+const HIT_SLOP: f32 = 4.0;
 
 /// What the user did in the bar.
 pub enum PromptAction {
@@ -37,6 +39,12 @@ pub enum PromptAction {
     Close,
     Choose(Choice),
     Answer(bool),
+    /// Asks every provider for its status and models again.
+    LookAgain,
+    ToggleVoice,
+    /// Opens a Windows settings page that fixes voice.
+    FixVoice(&'static str),
+    DismissVoice,
 }
 
 /// What the bar shows this frame.
@@ -47,6 +55,7 @@ pub struct PromptView<'a> {
     pub agent: &'a AgentSettings,
     pub mode: ControlMode,
     pub stop_hotkey: &'a str,
+    pub voice_hotkey: &'a str,
     /// Ion's window and side, to sit beside it.
     pub anchor: Rect,
     pub side: DockSide,
@@ -54,22 +63,20 @@ pub struct PromptView<'a> {
     pub width: f32,
 }
 
+#[derive(Default)]
 pub struct PromptBar {
     pub open: bool,
     picker_open: bool,
-    height: f32,
+    /// The content's measured height; the window adds shadow room around it.
+    content_height: f32,
     focus_pending: bool,
+    passthrough: bool,
+    feed: FeedMemory,
 }
 
-impl Default for PromptBar {
-    fn default() -> Self {
-        Self {
-            open: false,
-            picker_open: false,
-            height: MIN_HEIGHT + SHADOW_ROOM * 2.0,
-            focus_pending: false,
-        }
-    }
+/// Transparent room around everything so shadows fade out before the window edge.
+fn shadow_room(look: &Look) -> f32 {
+    paint::shadow_room(&paint::card_shadow(look))
 }
 
 impl PromptBar {
@@ -102,8 +109,10 @@ impl PromptBar {
         if !self.open {
             return actions;
         }
-        let width = view.width + SHADOW_ROOM * 2.0;
-        let position = self.position(&view, width);
+        let room = shadow_room(view.look);
+        let width = view.width + room * 2.0;
+        let height = self.content_height.max(ROW_HEIGHT) + room * 2.0;
+        let position = self.position(&view, width, height, room);
         let builder = ViewportBuilder::default()
             .with_title("Axon")
             .with_decorations(false)
@@ -112,7 +121,8 @@ impl PromptBar {
             .with_has_shadow(false)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size([width, self.height])
+            .with_mouse_passthrough(self.passthrough)
+            .with_inner_size([width, height])
             .with_position(position);
         let focus = std::mem::take(&mut self.focus_pending);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
@@ -122,36 +132,67 @@ impl PromptBar {
             if ui.ctx().input(|input| input.viewport().close_requested()) {
                 actions.push(PromptAction::Close);
             }
-            /* The card may lay out taller than the window. Its measured height
-            sizes the window on the next frame, so the picker and replies can grow. */
-            let tallest = (view.screen.y - SHADOW_ROOM * 2.0).max(MIN_HEIGHT);
-            let card_area = Rect::from_min_size(
-                ui.max_rect().min + Vec2::splat(SHADOW_ROOM),
-                Vec2::new(ui.max_rect().width() - SHADOW_ROOM * 2.0, tallest),
+            /* The content may lay out taller than the window. Its measured height
+            sizes the window on the next frame, so the feed and picker can grow. */
+            let tallest = (view.screen.y - room * 2.0).max(ROW_HEIGHT);
+            let area = Rect::from_min_size(
+                ui.max_rect().min + Vec2::splat(room),
+                Vec2::new(ui.max_rect().width() - room * 2.0, tallest),
             );
-            let inner = ui.scope_builder(UiBuilder::new().max_rect(card_area), |ui| {
-                let look = view.look;
-                widgets::card(ui, look, |ui| {
-                    self.contents(ui, &mut view, focus, &mut actions)
-                })
-            });
-            let wanted = (inner.inner.response.rect.height() + SHADOW_ROOM * 2.0).max(MIN_HEIGHT);
-            if (wanted - self.height).abs() > 0.5 {
-                self.height = wanted.ceil();
-                ui.ctx().request_repaint();
-            }
+            let mut hits = Vec::new();
+            let used = ui
+                .scope_builder(
+                    UiBuilder::new()
+                        .max_rect(area)
+                        .layout(Layout::top_down(side_align(view.side))),
+                    |ui| self.contents(ui, &mut view, focus, &mut hits, &mut actions),
+                )
+                .response
+                .rect;
+            self.fit(ui.ctx(), width, used.height(), room);
+            self.update_passthrough(ui.ctx(), &hits);
         });
         actions
     }
 
-    /// Beside Ion, on the side facing the middle of the screen, kept on screen.
-    fn position(&self, view: &PromptView<'_>, width: f32) -> Pos2 {
+    /// Resizes the window to the content's height when it changes.
+    fn fit(&mut self, ctx: &egui::Context, width: f32, used: f32, room: f32) {
+        let wanted = used.max(ROW_HEIGHT).ceil();
+        if (wanted - self.content_height).abs() > 0.5 {
+            self.content_height = wanted;
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
+                width,
+                wanted + room * 2.0,
+            )));
+            ctx.request_repaint();
+        }
+    }
+
+    /** Lets clicks fall through the clear parts of the window. The window gets no
+    pointer events while they fall through, so the cursor is read from the system. */
+    fn update_passthrough(&mut self, ctx: &egui::Context, hits: &[Rect]) {
+        let over_content = cursor_in_window(ctx)
+            .map(|cursor| hits.iter().any(|hit| hit.expand(HIT_SLOP).contains(cursor)));
+        let holding = ctx.input(|input| input.pointer.any_down());
+        // Without a system cursor reading the window keeps every click, as before.
+        let passthrough = over_content == Some(false) && !holding;
+        if passthrough != self.passthrough {
+            self.passthrough = passthrough;
+            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
+        }
+        if self.passthrough {
+            ctx.request_repaint_after(PASSTHROUGH_POLL);
+        }
+    }
+
+    /// The row lines up with Ion's middle, on the side facing the middle of the screen.
+    fn position(&self, view: &PromptView<'_>, width: f32, height: f32, room: f32) -> Pos2 {
         let x = match view.side {
-            DockSide::Right => view.anchor.left() - width - GAP + SHADOW_ROOM,
-            DockSide::Left => view.anchor.right() + GAP - SHADOW_ROOM,
+            DockSide::Right => view.anchor.left() - width - GAP + room,
+            DockSide::Left => view.anchor.right() + GAP - room,
         };
-        let top = view.anchor.center().y - SHADOW_ROOM - 34.0;
-        let bottom_limit = (view.screen.y - self.height).max(0.0);
+        let top = view.anchor.center().y - room - ROW_HEIGHT / 2.0;
+        let bottom_limit = (view.screen.y - height).max(0.0);
         let x_limit = (view.screen.x - width).max(0.0);
         Pos2::new(
             x.clamp(0.0, x_limit).round(),
@@ -164,42 +205,24 @@ impl PromptBar {
         ui: &mut Ui,
         view: &mut PromptView<'_>,
         focus: bool,
+        hits: &mut Vec<Rect>,
         actions: &mut Vec<PromptAction>,
     ) {
         let look = view.look;
-        let running = view.conversation.is_running();
-        self.input_row(ui, view, focus, running, actions);
-
+        self.row(ui, view, focus, hits, actions);
         if self.picker_open {
             ui.add_space(look.theme.spacing.normal);
-            ui.separator();
-            ScrollArea::vertical()
-                .max_height(PICKER_HEIGHT)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if let Some(choice) = picker::model_list(ui, look, view.catalog, view.agent) {
-                        actions.push(PromptAction::Choose(choice));
-                        self.picker_open = false;
-                    }
-                });
+            self.picker(ui, view, hits, actions);
         }
-        if running && view.mode == ControlMode::Autonomous {
-            ui.add_space(look.theme.spacing.normal);
-            driving_banner(ui, look, view.stop_hotkey);
-        }
-        if let Some(approval) = &view.conversation.approval {
-            ui.add_space(look.theme.spacing.normal);
-            let summary = approval.request.summary.clone();
-            if let Some(allowed) = approval_card(ui, look, &summary) {
-                actions.push(PromptAction::Answer(allowed));
-            }
-        }
-        steps(ui, look, view.conversation);
-        output(ui, look, view.conversation);
-        if view.agent.provider.is_empty() && !self.picker_open {
-            ui.add_space(look.theme.spacing.tight);
-            widgets::caption(ui, look, "Pick a model to start. Click the model button.");
-        }
+        let feed_view = FeedView {
+            look,
+            conversation: &*view.conversation,
+            mode: view.mode,
+            stop_hotkey: view.stop_hotkey,
+            voice_hotkey: view.voice_hotkey,
+            needs_model: view.agent.provider.is_empty() && !self.picker_open,
+        };
+        self.feed.show(ui, &feed_view, hits, actions);
         if ui.input(|input| input.key_pressed(Key::Escape)) {
             if self.picker_open {
                 self.picker_open = false;
@@ -209,47 +232,67 @@ impl PromptBar {
         }
     }
 
-    fn input_row(
+    /// Text field, model chip, send and voice, read from Ion outward: voice sits nearest.
+    fn row(
         &mut self,
         ui: &mut Ui,
         view: &mut PromptView<'_>,
         focus: bool,
-        running: bool,
+        hits: &mut Vec<Rect>,
         actions: &mut Vec<PromptAction>,
     ) {
         let look = view.look;
-        let label = model_label(view);
-        let row = Vec2::new(ui.available_width(), ROW_HEIGHT);
-        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        let running = view.conversation.is_running();
+        let listening = view.conversation.voice == VoiceState::Listening;
+        let label = chip_label(view);
+        let direction = match view.side {
+            DockSide::Right => Layout::right_to_left(Align::Center),
+            DockSide::Left => Layout::left_to_right(Align::Center),
+        };
+        let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+        let row = ui.allocate_ui_with_layout(size, direction, |ui| {
+            let voice = widgets::icon_button(
+                ui,
+                look,
+                "mic",
+                ROW_HEIGHT,
+                voice_tone(listening),
+                listening,
+            );
+            let live = if listening { 1.0 } else { 0.0 };
+            widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
+            let voice_hint = format!("Talk to Axon. Click, or hold {}", view.voice_hotkey);
+            if voice.on_hover_text(voice_hint).clicked() {
+                actions.push(PromptAction::ToggleVoice);
+            }
             let (send_icon, send_tone, hint) = if running {
                 ("stop", Tone::Dark, "Stop")
             } else {
                 ("send", Tone::Accent, "Send")
             };
-            if widgets::icon_button(ui, look, send_icon, 40.0, send_tone, running)
-                .on_hover_text(hint)
-                .clicked()
-            {
+            let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, running);
+            if send.on_hover_text(hint).clicked() {
                 actions.push(if running {
                     PromptAction::Stop
                 } else {
                     PromptAction::Send
                 });
             }
-            if widgets::icon_button(ui, look, "sliders", 34.0, Tone::Raised, false)
-                .on_hover_text("Settings")
+            if widgets::chip(ui, look, "chip", &label, self.picker_open, ROW_HEIGHT)
+                .on_hover_text("Choose the model")
                 .clicked()
             {
-                actions.push(PromptAction::OpenSettings);
-            }
-            if widgets::chip(ui, look, "chip", &label, self.picker_open).clicked() {
                 self.picker_open = !self.picker_open;
             }
+            let hint_text = if listening {
+                "Listening"
+            } else {
+                "Ask Axon to do something"
+            };
             let edit = TextEdit::singleline(&mut view.conversation.draft)
                 .id_salt("axon-prompt")
-                .hint_text("Ask Axon to do something")
-                .desired_width(f32::INFINITY);
-            let field = widgets::text_field(ui, look, edit);
+                .hint_text(hint_text);
+            let field = widgets::field_pill(ui, look, ROW_HEIGHT, edit);
             if focus {
                 field.request_focus();
             }
@@ -259,149 +302,144 @@ impl PromptBar {
                 field.request_focus();
             }
         });
+        hits.push(row.response.rect);
     }
-}
 
-fn model_label(view: &PromptView<'_>) -> String {
-    let agent = view.agent;
-    if agent.provider.is_empty() || agent.model.is_empty() {
-        return "Pick a model".into();
-    }
-    view.catalog
-        .model_label(&agent.provider, &agent.model)
-        .unwrap_or_else(|| agent.model.clone())
-}
-
-fn driving_banner(ui: &mut Ui, look: &Look, stop_hotkey: &str) {
-    let driving = color(look.theme.palette.driving);
-    egui::Frame::NONE
-        .fill(driving.gamma_multiply(0.14))
-        .stroke(egui::Stroke::new(1.0, driving.gamma_multiply(0.6)))
-        .corner_radius(radius(look.theme.radius.control))
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                let pulse = 0.6 + 0.4 * (look.clock(ui.ctx()) * 4.0).sin();
-                crate::paint::glow(
-                    ui.painter(),
-                    rect.center(),
-                    9.0,
-                    driving.gamma_multiply(0.6 * pulse),
-                );
-                ui.painter().circle_filled(rect.center(), 4.0, driving);
-                ui.label(
-                    RichText::new(format!(
-                        "Axon is driving. Move your mouse or press {stop_hotkey} to take over."
-                    ))
-                    .color(look.ink())
-                    .strong(),
-                );
-            });
-        });
-    if !look.reduce_motion {
-        ui.ctx().request_repaint();
-    }
-}
-
-/// The yes-or-no card for one action. Returns the answer once given.
-fn approval_card(ui: &mut Ui, look: &Look, summary: &str) -> Option<bool> {
-    let mut answer = None;
-    egui::Frame::NONE
-        .fill(color(look.theme.palette.surface_sunken))
-        .corner_radius(radius(look.theme.radius.control))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new("Axon wants to")
-                    .color(look.ink_soft())
-                    .small(),
-            );
-            ui.label(RichText::new(summary).color(look.ink()).strong());
-            ui.add_space(look.theme.spacing.tight);
-            ui.horizontal(|ui| {
-                if widgets::pill_button(ui, look, "Allow", Some("check"), Tone::Accent).clicked() {
-                    answer = Some(true);
-                }
-                if widgets::pill_button(ui, look, "Decline", Some("close"), Tone::Raised).clicked()
-                {
-                    answer = Some(false);
-                }
-            });
-        });
-    answer
-}
-
-fn steps(ui: &mut Ui, look: &Look, conversation: &Conversation) {
-    if conversation.steps.is_empty() {
-        return;
-    }
-    ui.add_space(look.theme.spacing.normal);
-    let hidden = conversation.steps.len().saturating_sub(VISIBLE_STEPS);
-    if hidden > 0 {
-        widgets::caption(ui, look, format!("{hidden} earlier steps"));
-    }
-    let time = look.clock(ui.ctx());
-    for step in conversation.steps.iter().skip(hidden) {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-            let (icon_id, tint, active) = match &step.state {
-                StepState::Running => ("refresh", look.accent(), 1.0),
-                StepState::Done => ("check", color(look.theme.palette.success), 1.0),
-                StepState::Failed(_) => ("close", color(look.theme.palette.danger), 0.0),
-            };
-            let frame = IconFrame {
-                rect,
-                color: tint,
-                accent: tint,
-                hover: 0.0,
-                press: 0.0,
-                active,
-                time,
-            };
-            icon::paint(ui.painter(), icon_id, &frame);
-            let text = RichText::new(&step.summary).color(look.ink());
-            let label = ui.label(text);
-            if let StepState::Failed(detail) = &step.state {
-                label.on_hover_text(detail);
+    /// The model list as a dropdown card under the row, with settings at its foot.
+    fn picker(
+        &mut self,
+        ui: &mut Ui,
+        view: &PromptView<'_>,
+        hits: &mut Vec<Rect>,
+        actions: &mut Vec<PromptAction>,
+    ) {
+        let look = view.look;
+        let card = ui.scope_builder(
+            UiBuilder::new().layout(Layout::top_down(Align::Min)),
+            |ui| {
+                widgets::card(ui, look, |ui| {
+                    ui.set_width(ui.available_width());
+                    let backdrop = card_backdrop(look, ui.max_rect());
+                    let spec = widgets::ScrollSpec {
+                        id_salt: "picker",
+                        max_height: PICKER_HEIGHT,
+                        stick_to_bottom: false,
+                        backdrop: &backdrop,
+                    };
+                    let chosen = widgets::scroll(ui, look, &spec, |ui| {
+                        picker::model_list(ui, look, view.catalog, view.agent)
+                    });
+                    ui.add_space(look.theme.spacing.tight);
+                    let settings = widgets::pill_button(
+                        ui,
+                        look,
+                        "Open settings",
+                        Some("sliders"),
+                        Tone::Ghost,
+                    );
+                    (chosen, settings.clicked())
+                })
+                .inner
+            },
+        );
+        let (picked, open_settings) = card.inner;
+        hits.push(card.response.rect);
+        match picked {
+            Some(Picked::Model(choice)) => {
+                actions.push(PromptAction::Choose(choice));
+                self.picker_open = false;
             }
-        });
-        if step.state == StepState::Running && !look.reduce_motion {
-            ui.ctx().request_repaint();
+            Some(Picked::LookAgain) => actions.push(PromptAction::LookAgain),
+            None => {}
+        }
+        if open_settings {
+            actions.push(PromptAction::OpenSettings);
+            self.picker_open = false;
         }
     }
 }
 
-fn output(ui: &mut Ui, look: &Look, conversation: &Conversation) {
-    for note in &conversation.notes {
-        widgets::caption(ui, look, note.as_str());
+/// Bubbles and controls hug the side Ion is on.
+fn side_align(side: DockSide) -> Align {
+    match side {
+        DockSide::Right => Align::Max,
+        DockSide::Left => Align::Min,
     }
-    if conversation.is_running() && conversation.reply.is_empty() && conversation.approval.is_none()
-    {
-        ui.add_space(look.theme.spacing.tight);
-        ui.horizontal(|ui| {
-            ui.spinner();
-            widgets::caption(ui, look, "Thinking");
-        });
+}
+
+fn voice_tone(listening: bool) -> Tone {
+    if listening {
+        Tone::Accent
+    } else {
+        Tone::Raised
     }
-    if !conversation.reply.trim().is_empty() {
-        ui.add_space(look.theme.spacing.normal);
-        ScrollArea::vertical()
-            .max_height(REPLY_HEIGHT)
-            .auto_shrink([false, true])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(conversation.reply.trim()).color(look.ink()))
-                        .selectable(true)
-                        .wrap(),
-                );
-            });
+}
+
+/// Where the system cursor is inside this window, in points.
+fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
+    let (x, y) = axon_desktop::global_cursor()?;
+    let (inner, scale) = ctx.input(|input| {
+        let info = input.viewport();
+        (info.inner_rect, info.native_pixels_per_point)
+    });
+    let inner = inner?;
+    let scale = scale.unwrap_or(1.0).max(0.1);
+    let cursor = Pos2::new(x as f32 / scale, y as f32 / scale);
+    Some(cursor - inner.min.to_vec2())
+}
+
+/// The chosen model's name, cut short so the chip stays compact.
+fn chip_label(view: &PromptView<'_>) -> String {
+    let agent = view.agent;
+    if agent.provider.is_empty() || agent.model.is_empty() {
+        return "Pick a model".into();
     }
-    if let Some(error) = &conversation.error {
-        ui.add_space(look.theme.spacing.tight);
-        ui.label(RichText::new(error).color(color(look.theme.palette.danger)));
+    let name = view
+        .catalog
+        .model_label(&agent.provider, &agent.model)
+        .unwrap_or_else(|| agent.model.clone());
+    shorten(&name, CHIP_CHARS)
+}
+
+/// Cuts `text` to `limit` characters, ending in an ellipsis when cut.
+fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(limit.saturating_sub(1)).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
+/** The card's color at a screen height, so scroll edges fade into it. `area`
+is the card's content area; its padding is added back to reach the card edges. */
+fn card_backdrop(look: &Look, area: Rect) -> impl Fn(f32) -> Color32 {
+    let (top, bottom) = paint::card_colors(look);
+    let padding = look.theme.spacing.loose;
+    let (start, end) = (area.top() - padding, area.bottom() + padding);
+    move |y: f32| {
+        let t = ((y - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
+        top.lerp_to_gamma(bottom, t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names_stay_whole() {
+        assert_eq!(shorten("Opus 5.5", CHIP_CHARS), "Opus 5.5");
+    }
+
+    #[test]
+    fn long_names_end_in_an_ellipsis_within_the_limit() {
+        let cut = shorten("a very long model name indeed", 10);
+        assert!(cut.chars().count() <= 10);
+        assert!(cut.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn empty_names_stay_empty() {
+        assert_eq!(shorten("", 4), "");
     }
 }

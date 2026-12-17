@@ -8,6 +8,8 @@ use crate::events::{Notifier, UiEvent};
 pub enum HotkeyAction {
     Summon,
     Stop,
+    /// Held to talk: pressing starts listening, letting go ends it.
+    Voice,
 }
 
 /// System-wide shortcuts, registered with the OS so they work from any app.
@@ -22,9 +24,10 @@ impl Hotkeys {
     /// Creates the manager and routes presses to the UI. Must run on the UI thread.
     pub fn new(notifier: Notifier) -> Self {
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            if event.state() == HotKeyState::Pressed {
-                notifier.send(UiEvent::Hotkey(event.id()));
-            }
+            notifier.send(UiEvent::Hotkey {
+                id: event.id(),
+                pressed: event.state() == HotKeyState::Pressed,
+            });
         }));
         match GlobalHotKeyManager::new() {
             Ok(manager) => Self {
@@ -88,6 +91,7 @@ mod tests {
         let defaults = crate::ui_settings::UiSettings::default();
         assert!(parse(&defaults.summon_hotkey).is_ok());
         assert!(parse(&defaults.stop_hotkey).is_ok());
+        assert!(parse(&defaults.voice_hotkey).is_ok());
     }
 
     #[test]

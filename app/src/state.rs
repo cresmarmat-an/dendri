@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use axon_agent::{ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
+use axon_agent::{ApprovalRequest, Glimpse, ModelInfo, ProviderHelp, ProviderStatus, RunEvent};
+use axon_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -20,6 +21,8 @@ pub struct ProviderEntry {
     pub name: String,
     pub status: Option<ProviderStatus>,
     pub models: Models,
+    /// Where to install it and how to sign in, for the setup buttons.
+    pub help: ProviderHelp,
 }
 
 /// What every provider reported, kept for the model picker and settings.
@@ -31,14 +34,19 @@ pub struct ModelCatalog {
 
 impl ModelCatalog {
     /// Starts a fresh catalog for the given providers, all loading.
-    pub fn reset(&mut self, generation: u64, providers: impl Iterator<Item = (String, String)>) {
+    pub fn reset(
+        &mut self,
+        generation: u64,
+        providers: impl Iterator<Item = (String, String, ProviderHelp)>,
+    ) {
         self.generation = generation;
         self.entries = providers
-            .map(|(id, name)| ProviderEntry {
+            .map(|(id, name, help)| ProviderEntry {
                 id,
                 name,
                 status: None,
                 models: Models::Loading,
+                help,
             })
             .collect();
     }
@@ -72,6 +80,17 @@ impl ModelCatalog {
         }
     }
 
+    /// The first model any provider listed, in provider order.
+    pub fn first_model(&self) -> Option<crate::picker::Choice> {
+        self.entries.iter().find_map(|entry| match &entry.models {
+            Models::Ready(models) => models.first().map(|model| crate::picker::Choice {
+                provider: entry.id.clone(),
+                model: model.id.clone(),
+            }),
+            _ => None,
+        })
+    }
+
     /// The label of a model, if its provider listed it.
     pub fn model_label(&self, provider: &str, model: &str) -> Option<String> {
         let entry = self.entries.iter().find(|entry| entry.id == provider)?;
@@ -85,7 +104,7 @@ impl ModelCatalog {
     }
 }
 
-/// One tool call in the activity list.
+/// One tool call in the activity feed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StepState {
     Running,
@@ -96,8 +115,25 @@ pub enum StepState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub summary: String,
+    /// The model's own words for why, when it gave them.
+    pub intent: Option<String>,
     pub state: StepState,
     pub started: Instant,
+}
+
+impl Step {
+    /// What the feed shows: Axon's own words when it gave them, else what the tool does.
+    pub fn label(&self) -> &str {
+        self.intent.as_deref().unwrap_or(&self.summary)
+    }
+}
+
+/// One bubble in the activity feed, in the order it happened.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FeedItem {
+    /// Something Axon said.
+    Said(String),
+    Step(Step),
 }
 
 /// An action waiting for the user's yes or no.
@@ -122,17 +158,34 @@ pub enum Outcome {
     Failed,
 }
 
+/// Push-to-talk, as the prompt bar shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum VoiceState {
+    #[default]
+    Off,
+    Listening,
+    /// Voice did not work; the bar offers the one fix.
+    Problem(VoiceProblem),
+}
+
 /// The prompt, the run in progress and what it has said and done.
 #[derive(Default)]
 pub struct Conversation {
     pub draft: String,
     pub cancel: Option<CancellationToken>,
+    /// Everything Axon said this run, for runs whose provider only returns the end.
     pub reply: String,
     pub notes: Vec<String>,
-    pub steps: Vec<Step>,
+    pub feed: Vec<FeedItem>,
     pub error: Option<String>,
     pub approval: Option<PendingApproval>,
     pub outcome: Option<(Outcome, Instant)>,
+    /// The last thing Axon saw, and a count that changes with every new look.
+    pub glimpse: Option<Glimpse>,
+    pub glimpse_version: u64,
+    /// Counts runs, so a new run's feed animates in fresh.
+    pub run: u64,
+    pub voice: VoiceState,
 }
 
 impl Conversation {
@@ -144,10 +197,27 @@ impl Conversation {
     pub fn begin(&mut self, cancel: CancellationToken) {
         self.reply.clear();
         self.notes.clear();
-        self.steps.clear();
+        self.feed.clear();
         self.error = None;
         self.outcome = None;
+        self.glimpse = None;
+        self.run += 1;
         self.cancel = Some(cancel);
+    }
+
+    /// The steps in the feed, oldest first.
+    pub fn steps(&self) -> impl DoubleEndedIterator<Item = &Step> {
+        self.feed.iter().filter_map(|item| match item {
+            FeedItem::Step(step) => Some(step),
+            FeedItem::Said(_) => None,
+        })
+    }
+
+    /// Whether a tool call is running right now.
+    pub fn acting(&self) -> bool {
+        self.steps()
+            .next_back()
+            .is_some_and(|step| step.state == StepState::Running)
     }
 
     /// Stops the run. Any open approval is declined so the tool call returns.
@@ -173,20 +243,20 @@ impl Conversation {
 
     pub fn apply(&mut self, event: RunEvent) {
         match event {
-            RunEvent::Text(text) => self.reply.push_str(&text),
+            RunEvent::Text(text) => self.say(&text),
             RunEvent::Note(note) => self.notes.push(note),
-            RunEvent::ToolStarted(summary) => self.steps.push(Step {
+            RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {
                 summary,
+                intent,
                 state: StepState::Running,
                 started: Instant::now(),
-            }),
+            })),
             RunEvent::ToolFinished { ok, detail } => {
-                if let Some(step) = self
-                    .steps
-                    .iter_mut()
-                    .rev()
-                    .find(|step| step.state == StepState::Running)
-                {
+                let running = self.feed.iter_mut().rev().find_map(|item| match item {
+                    FeedItem::Step(step) if step.state == StepState::Running => Some(step),
+                    _ => None,
+                });
+                if let Some(step) = running {
                     step.state = if ok {
                         StepState::Done
                     } else {
@@ -194,6 +264,19 @@ impl Conversation {
                     };
                 }
             }
+            RunEvent::Looked(glimpse) => {
+                self.glimpse = Some(glimpse);
+                self.glimpse_version += 1;
+            }
+        }
+    }
+
+    /// Adds model text to the reply and to the feed, joining text that arrives in pieces.
+    fn say(&mut self, text: &str) {
+        self.reply.push_str(text);
+        match self.feed.last_mut() {
+            Some(FeedItem::Said(said)) => said.push_str(text),
+            _ => self.feed.push(FeedItem::Said(text.to_owned())),
         }
     }
 
@@ -206,16 +289,18 @@ impl Conversation {
         if let Some(approval) = self.approval.take() {
             approval.answer(false);
         }
-        for step in &mut self.steps {
-            if step.state == StepState::Running {
-                step.state = StepState::Failed("Stopped".into());
+        for item in &mut self.feed {
+            if let FeedItem::Step(step) = item {
+                if step.state == StepState::Running {
+                    step.state = StepState::Failed("Stopped".into());
+                }
             }
         }
         let outcome = match result {
             Ok(text) => {
                 // Some providers stream nothing and only return the final answer.
-                if self.reply.trim().is_empty() {
-                    self.reply = text;
+                if self.reply.trim().is_empty() && !text.trim().is_empty() {
+                    self.say(&text);
                 }
                 Outcome::Finished
             }
@@ -242,9 +327,27 @@ mod tests {
     }
 
     #[test]
+    fn the_first_ready_model_is_offered_in_provider_order() {
+        let mut catalog = ModelCatalog::default();
+        let providers =
+            ["a", "b"].map(|id| (id.to_owned(), id.to_uppercase(), ProviderHelp::default()));
+        catalog.reset(1, providers.into_iter());
+        assert!(catalog.first_model().is_none());
+        catalog.set_models(1, "b", Ok(vec![info("b-1")]));
+        catalog.set_models(1, "a", Err("not signed in".into()));
+        let choice = catalog.first_model().unwrap();
+        assert_eq!(
+            (choice.provider.as_str(), choice.model.as_str()),
+            ("b", "b-1")
+        );
+    }
+    #[test]
     fn stale_results_are_ignored() {
         let mut catalog = ModelCatalog::default();
-        catalog.reset(2, [("a".to_owned(), "A".to_owned())].into_iter());
+        catalog.reset(
+            2,
+            [("a".to_owned(), "A".to_owned(), ProviderHelp::default())].into_iter(),
+        );
         catalog.set_models(1, "a", Ok(vec![info("old")]));
         assert_eq!(catalog.entries[0].models, Models::Loading);
         catalog.set_models(2, "a", Ok(vec![info("new")]));
@@ -254,7 +357,10 @@ mod tests {
     #[test]
     fn missing_provider_is_not_loading() {
         let mut catalog = ModelCatalog::default();
-        catalog.reset(1, [("a".to_owned(), "A".to_owned())].into_iter());
+        catalog.reset(
+            1,
+            [("a".to_owned(), "A".to_owned(), ProviderHelp::default())].into_iter(),
+        );
         catalog.set_status(
             1,
             "a",
@@ -269,17 +375,24 @@ mod tests {
     fn tool_events_update_the_latest_running_step() {
         let mut conversation = Conversation::default();
         conversation.begin(CancellationToken::new());
-        conversation.apply(RunEvent::ToolStarted("Click".into()));
+        conversation.apply(RunEvent::ToolStarted {
+            summary: "Click".into(),
+            intent: None,
+        });
         conversation.apply(RunEvent::ToolFinished {
             ok: false,
             detail: "Declined".into(),
         });
-        conversation.apply(RunEvent::ToolStarted("Type".into()));
-        assert_eq!(
-            conversation.steps[0].state,
-            StepState::Failed("Declined".into())
-        );
-        assert_eq!(conversation.steps[1].state, StepState::Running);
+        conversation.apply(RunEvent::ToolStarted {
+            summary: "Type".into(),
+            intent: Some("Typing the name".into()),
+        });
+        let steps: Vec<&Step> = conversation.steps().collect();
+        assert_eq!(steps[0].state, StepState::Failed("Declined".into()));
+        assert_eq!(steps[1].state, StepState::Running);
+        assert_eq!(steps[1].label(), "Typing the name");
+        assert_eq!(steps[0].label(), "Click");
+        assert!(conversation.acting());
     }
 
     #[test]
@@ -310,5 +423,43 @@ mod tests {
         conversation.begin(CancellationToken::new());
         conversation.finish(Ok("All done".into()));
         assert_eq!(conversation.reply, "All done");
+        assert_eq!(conversation.feed, vec![FeedItem::Said("All done".into())]);
+    }
+
+    #[test]
+    fn streamed_text_joins_until_a_step_breaks_it() {
+        let mut conversation = Conversation::default();
+        conversation.begin(CancellationToken::new());
+        conversation.apply(RunEvent::Text("Opening ".into()));
+        conversation.apply(RunEvent::Text("Notepad".into()));
+        conversation.apply(RunEvent::ToolStarted {
+            summary: "Click".into(),
+            intent: None,
+        });
+        conversation.apply(RunEvent::Text("Done".into()));
+        assert_eq!(conversation.feed.len(), 3);
+        assert_eq!(
+            conversation.feed[0],
+            FeedItem::Said("Opening Notepad".into())
+        );
+        assert_eq!(conversation.feed[2], FeedItem::Said("Done".into()));
+        conversation.finish(Ok("ignored because text streamed".into()));
+        assert_eq!(conversation.feed.len(), 3);
+        assert!(!conversation.acting());
+    }
+
+    #[test]
+    fn a_new_look_replaces_the_glimpse_and_bumps_its_version() {
+        let mut conversation = Conversation::default();
+        let glimpse = Glimpse {
+            width: 1,
+            height: 1,
+            rgba: std::sync::Arc::from(vec![0_u8; 4]),
+        };
+        conversation.apply(RunEvent::Looked(glimpse.clone()));
+        conversation.apply(RunEvent::Looked(glimpse));
+        assert_eq!(conversation.glimpse_version, 2);
+        conversation.begin(CancellationToken::new());
+        assert!(conversation.glimpse.is_none());
     }
 }

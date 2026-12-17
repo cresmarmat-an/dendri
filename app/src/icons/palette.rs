@@ -1,7 +1,7 @@
 // A paint palette whose color dots orbit while hovered.
 use std::f32::consts::TAU;
 
-use crate::icon::{Icon, IconFrame};
+use crate::icon::{soft_circle, Icon, IconFrame};
 use egui::{Painter, Vec2};
 
 pub fn register() -> Icon {
@@ -13,6 +13,7 @@ pub fn register() -> Icon {
 
 fn paint(painter: &Painter, frame: &IconFrame) {
     let center = frame.center();
+    soft_circle(painter, frame, center, 8.5 * frame.unit());
     painter.circle_stroke(center, 8.5 * frame.unit(), frame.stroke());
     let spin = frame.hover * frame.time * 1.6;
     for index in 0..3 {

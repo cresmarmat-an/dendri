@@ -23,27 +23,5 @@ pub fn register() -> ToolSpec {
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let display = usize::try_from(integer_or(args, "display", -1)).ok();
-    let pointer = context.desktop.pointer()?;
-    let shot = axon_desktop::capture(display, pointer, context.control.screenshot_max_edge)?;
-    let format = context.control.image_format;
-    let bytes = shot.encode(format, context.control.jpeg_quality)?;
-    let mut text = format!(
-        "Screenshot of display {} ({}), {}x{} pixels.",
-        shot.display.index,
-        shot.display.name,
-        shot.image.width(),
-        shot.image.height()
-    );
-    if let Some((x, y)) = shot.from_screen(pointer.0, pointer.1) {
-        text.push_str(&format!(
-            " The pointer is at ({}, {}).",
-            x.round(),
-            y.round()
-        ));
-    }
-    context.last_screenshot = Some(shot);
-    Ok(ToolOutput {
-        text,
-        image: Some((bytes, format.mime())),
-    })
+    context.look(display)
 }

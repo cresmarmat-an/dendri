@@ -6,8 +6,8 @@
 
 use axon_core::Rgba;
 use egui::{
-    Color32, CursorIcon, FontId, InnerResponse, Margin, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, WidgetText,
+    Color32, CursorIcon, FontId, InnerResponse, Margin, Pos2, Rect, Response, ScrollArea, Sense,
+    Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText,
 };
 
 use crate::icon::{self, IconFrame};
@@ -87,6 +87,162 @@ fn keep_alive(ui: &Ui, look: &Look, live: bool) {
         ui.ctx().request_repaint();
     }
 }
+
+/// How a feed bubble is tinted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BubbleTint {
+    /// Plain white, for what Axon says and does.
+    Plain,
+    /// A soft accent edge, for a question waiting on the user.
+    Ask,
+    /// A soft warning edge, for problems.
+    Problem,
+    /// A soft orange edge, while Axon drives without asking.
+    Driving,
+}
+
+/** An opaque, rounded speech bubble that sizes to its content, at most
+`max_width` wide, and floats on a small shadow. It hugs the side the layout
+aligns to. `appear` runs 0 to 1 as the bubble arrives: it rises into place and
+fades in. */
+pub fn bubble<R>(
+    ui: &mut Ui,
+    look: &Look,
+    tint: BubbleTint,
+    appear: f32,
+    max_width: f32,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    let appear = appear.clamp(0.0, 1.0);
+    let rise = (1.0 - appear) * look.theme.spacing.normal;
+    let padding = Margin::symmetric(
+        (look.theme.spacing.normal + 4.0) as i8,
+        (look.theme.spacing.tight + 2.0) as i8,
+    );
+    let full = ui.available_rect_before_wrap();
+    let width = max_width.min(full.width());
+    let left = if ui.layout().horizontal_align() == egui::Align::Max {
+        full.right() - width
+    } else {
+        full.left()
+    };
+    let room = Rect::from_min_max(
+        Pos2::new(left, full.top()),
+        Pos2::new(left + width, full.bottom()),
+    )
+    .translate(Vec2::new(0.0, rise));
+    let mut scope = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(*ui.layout()));
+    scope.multiply_opacity(appear);
+    let background = scope.painter().add(Shape::Noop);
+    let inner = egui::Frame::NONE
+        .inner_margin(padding)
+        .show(&mut scope, add_contents);
+    let rect = inner.response.rect;
+    let corner = (rect.height() / 2.0).min(look.theme.radius.card + 2.0);
+    let palette = &look.theme.palette;
+    let edge = match tint {
+        BubbleTint::Plain => color(palette.outline),
+        BubbleTint::Ask => look.accent().gamma_multiply(0.55),
+        BubbleTint::Problem => color(palette.danger).gamma_multiply(0.5),
+        BubbleTint::Driving => color(palette.driving).gamma_multiply(0.6),
+    };
+    let (top, bottom) = paint::card_colors(look);
+    let shadow = paint::raised_shadow(look, 0.5);
+    let shapes = vec![
+        shadow.as_shape(rect, radius(corner)).into(),
+        paint::gradient_shape(rect, corner, top, bottom, paint::pixel(scope.painter())),
+        Shape::rect_stroke(
+            rect,
+            radius(corner),
+            Stroke::new(1.0, edge),
+            StrokeKind::Inside,
+        ),
+    ];
+    scope.painter().set(background, Shape::Vec(shapes));
+    // The bubble takes its settled place in the layout, so bubbles below it do not jump.
+    ui.advance_cursor_after_rect(rect.translate(Vec2::new(0.0, -rise)));
+    inner
+}
+
+/** A single-line text field drawn as a raised pill, `height` tall, for the
+prompt bar. Its outline glows while focused. */
+pub fn field_pill(ui: &mut Ui, look: &Look, height: f32, edit: egui::TextEdit<'_>) -> Response {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let background = ui.painter().add(Shape::Noop);
+    let inset = Vec2::new(look.theme.spacing.loose, 0.0);
+    let text_rect = rect.shrink2(inset);
+    let field = ui
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(text_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.add(
+                    edit.frame(egui::Frame::NONE)
+                        .text_color(look.ink())
+                        .desired_width(text_rect.width())
+                        .align(egui::Align2::LEFT_CENTER),
+                )
+            },
+        )
+        .inner;
+    let focus = look.ease(
+        ui.ctx(),
+        field.id.with("focus"),
+        field.has_focus(),
+        look.theme.motion.fast,
+    );
+    let hover = look.ease(
+        ui.ctx(),
+        field.id.with("hover"),
+        field.hovered(),
+        look.theme.motion.fast,
+    );
+    let palette = &look.theme.palette;
+    let corner = height / 2.0;
+    let (top, bottom) = paint::card_colors(look);
+    let shadow = paint::raised_shadow(look, hover + focus);
+    let ring = Stroke::new(
+        1.0 + focus,
+        color(palette.outline.mix(palette.accent_bright, focus)),
+    );
+    let shapes = vec![
+        shadow.as_shape(rect, radius(corner)).into(),
+        Shape::rect_filled(
+            rect.expand(3.0 * focus),
+            radius(corner + 3.0),
+            color(palette.glow).gamma_multiply(0.45 * focus),
+        ),
+        paint::gradient_shape(rect, corner, top, bottom, paint::pixel(ui.painter())),
+        Shape::rect_stroke(rect, radius(corner), ring, StrokeKind::Inside),
+    ];
+    ui.painter().set(background, Shape::Vec(shapes));
+    field
+}
+
+/** Expanding rings around a round control while it is live, such as the voice
+button while Axon listens. */
+pub fn ripples(ui: &Ui, look: &Look, center: Pos2, radius_at_rest: f32, live: f32) {
+    if live <= 0.01 {
+        return;
+    }
+    let time = look.clock(ui.ctx());
+    let tint = look.accent();
+    for ring in 0..RIPPLE_RINGS {
+        let phase = (time * RIPPLE_SPEED + ring as f32 / RIPPLE_RINGS as f32).fract();
+        let reach = radius_at_rest * (1.0 + RIPPLE_REACH * phase);
+        let alpha = live * (1.0 - phase) * 0.5;
+        ui.painter()
+            .circle_stroke(center, reach, Stroke::new(1.5, tint.gamma_multiply(alpha)));
+    }
+    keep_alive(ui, look, true);
+}
+
+/// Rings around a live control, how fast they travel and how far they reach.
+const RIPPLE_RINGS: usize = 2;
+const RIPPLE_SPEED: f32 = 0.9;
+const RIPPLE_REACH: f32 = 0.55;
 
 /// A round button with an animated icon.
 pub fn icon_button(
@@ -354,10 +510,16 @@ pub fn segmented<T: PartialEq + Copy>(
 }
 
 /// A compact raised chip with text and a chevron that flips while `open`.
-pub fn chip(ui: &mut Ui, look: &Look, leading_icon: &str, text: &str, open: bool) -> Response {
+pub fn chip(
+    ui: &mut Ui,
+    look: &Look,
+    leading_icon: &str,
+    text: &str,
+    open: bool,
+    height: f32,
+) -> Response {
     let size = look.theme.type_scale.small + 1.0;
     let label = galley(ui, text, size, look.ink());
-    let height = (size * 2.4).round();
     let icon_size = height * 0.6;
     let width = label.size().x + icon_size * 2.0 + height * 0.8;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
@@ -430,7 +592,7 @@ pub fn chip(ui: &mut Ui, look: &Look, leading_icon: &str, text: &str, open: bool
     response
 }
 
-/// Lays out content on a frosted card that fills the available width.
+/// Lays out content on an opaque raised card that fills the available width.
 pub fn card<R>(
     ui: &mut Ui,
     look: &Look,
@@ -549,4 +711,86 @@ pub fn status_dot(ui: &mut Ui, tint: Color32, text: impl Into<WidgetText>) -> Re
         ui.label(text);
     })
     .response
+}
+
+/// How a scrolling list sits in its parent.
+pub struct ScrollSpec<'a> {
+    /// Keeps each list's scroll position apart.
+    pub id_salt: &'a str,
+    /// The list grows to this height before it scrolls.
+    pub max_height: f32,
+    /// Follows new content as it arrives, for streaming text.
+    pub stick_to_bottom: bool,
+    /// The color behind the list at a screen height, so its edges fade into it.
+    pub backdrop: &'a dyn Fn(f32) -> Color32,
+}
+
+/** A vertical scroll area that never cuts off the shadows inside it.
+
+The content is inset by the room a raised control's shadow needs, and the
+area itself reaches out by the same amount on the sides, so content lines up
+where it would without the inset. Where content runs past the top or bottom,
+the edge fades into the backdrop instead of ending in a hard line. */
+pub fn scroll<R>(
+    ui: &mut Ui,
+    look: &Look,
+    spec: &ScrollSpec<'_>,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let room = paint::controls_room(look);
+    let side = f32::from(room.left);
+    let outer = Rect::from_min_max(
+        Pos2::new(ui.max_rect().left() - side, ui.cursor().top()),
+        Pos2::new(ui.max_rect().right() + side, ui.max_rect().bottom()),
+    );
+    /* A child outside the parent's layout, so reaching into the padding does not
+    widen the parent; the parent then advances past the rows the list used. */
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(outer)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let output = ScrollArea::vertical()
+        .id_salt(spec.id_salt)
+        .max_height(spec.max_height + room.sum().y)
+        .auto_shrink([false, true])
+        .stick_to_bottom(spec.stick_to_bottom)
+        .show(&mut child, |ui| {
+            egui::Frame::NONE
+                .inner_margin(room)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    add_contents(ui)
+                })
+                .inner
+        });
+    let used = child.min_rect();
+    ui.advance_cursor_after_rect(Rect::from_min_max(
+        Pos2::new(ui.max_rect().left(), used.top()),
+        Pos2::new(ui.max_rect().right(), used.bottom()),
+    ));
+    let view = output.inner_rect;
+    let offset = output.state.clamped_offset().y;
+    let hidden_below = output.content_size.y - view.height() - offset;
+    let fade = f32::from(room.bottom).max(look.theme.spacing.loose);
+    let painter = ui.painter();
+    let strip = |top: f32| {
+        Rect::from_min_max(
+            Pos2::new(view.left(), top),
+            Pos2::new(view.right(), top + fade),
+        )
+    };
+    /* The fade grows in with the distance scrolled, so a list resting at its top
+    or bottom shows no veil at all. */
+    let top_amount = (offset / fade).clamp(0.0, 1.0);
+    if top_amount > 0.0 {
+        let edge = (spec.backdrop)(view.top()).gamma_multiply(top_amount);
+        paint::edge_fade(painter, strip(view.top()), edge, true);
+    }
+    let bottom_amount = (hidden_below / fade).clamp(0.0, 1.0);
+    if bottom_amount > 0.0 {
+        let edge = (spec.backdrop)(view.bottom()).gamma_multiply(bottom_amount);
+        paint::edge_fade(painter, strip(view.bottom() - fade), edge, false);
+    }
+    output.inner
 }

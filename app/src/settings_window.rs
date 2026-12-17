@@ -1,5 +1,5 @@
 /*!
-    The settings window: a frameless glass panel over the sky gradient, a
+    The settings window: a frameless panel over the sky gradient, a
     left column listing every page from the page catalog and the chosen page
     on the right. Pages are found by the build step, so adding one is adding
     one file under src/pages.
@@ -8,7 +8,7 @@
 use axon_core::{AppPaths, SettingsStore};
 use axon_mascot::{Mood, Point, Pose};
 use egui::{
-    Align, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
+    Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
     ViewportCommand, ViewportId,
 };
 
@@ -111,9 +111,11 @@ impl SettingsWindow {
             body.max,
         );
         self.nav(ui, look, nav);
-        self.page(ui, view, content);
+        let backdrop = sky_backdrop(look, full);
+        self.page(ui, view, content, &backdrop);
         if !look.reduce_motion {
-            ui.ctx().request_repaint_after_secs(1.0 / 30.0);
+            // The sky drifts; repaint every frame so the display's refresh paces it.
+            ui.ctx().request_repaint();
         }
     }
 
@@ -139,6 +141,7 @@ impl SettingsWindow {
             hover: 0.0,
             press: 0.0,
             tuck: 0.0,
+            edge: 0.0,
         };
         let palette = axon_mascot::theme::palette(&look.theme.mascot);
         paint::mascot(
@@ -244,7 +247,13 @@ impl SettingsWindow {
         }
     }
 
-    fn page(&mut self, ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) {
+    fn page(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut SettingsView<'_>,
+        rect: Rect,
+        backdrop: &dyn Fn(f32) -> Color32,
+    ) {
         let look = view.look;
         let Some(entry) = page::all().get(self.current) else {
             return;
@@ -261,23 +270,25 @@ impl SettingsWindow {
             |ui| {
                 widgets::heading(ui, look, entry.title);
                 ui.add_space(look.theme.spacing.normal);
-                ScrollArea::vertical()
-                    .id_salt(("page", entry.id))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width() - look.theme.spacing.normal);
-                        let mut context = PageContext {
-                            look,
-                            settings: view.settings,
-                            catalog: view.catalog,
-                            paths: view.paths,
-                            hotkey_problems: view.hotkey_problems,
-                            bridge_error: view.bridge_error,
-                            commands: view.commands,
-                            notice: &mut self.notice,
-                        };
-                        (entry.show)(ui, &mut context);
-                    });
+                let spec = widgets::ScrollSpec {
+                    id_salt: entry.id,
+                    max_height: f32::INFINITY,
+                    stick_to_bottom: false,
+                    backdrop,
+                };
+                widgets::scroll(ui, look, &spec, |ui| {
+                    let mut context = PageContext {
+                        look,
+                        settings: view.settings,
+                        catalog: view.catalog,
+                        paths: view.paths,
+                        hotkey_problems: view.hotkey_problems,
+                        bridge_error: view.bridge_error,
+                        commands: view.commands,
+                        notice: &mut self.notice,
+                    };
+                    (entry.show)(ui, &mut context);
+                });
             },
         );
         let Some(notice) = self.notice.clone() else {
@@ -302,4 +313,14 @@ impl SettingsWindow {
 pub fn window_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../assets/brand/icon.png"))
         .unwrap_or_default()
+}
+
+/// The sky gradient's color at a screen height, so page edges fade into it.
+fn sky_backdrop(look: &Look, window: Rect) -> impl Fn(f32) -> Color32 {
+    let top = color(look.theme.palette.sky_top);
+    let bottom = color(look.theme.palette.sky_bottom);
+    move |y: f32| {
+        let t = ((y - window.top()) / window.height().max(1.0)).clamp(0.0, 1.0);
+        top.lerp_to_gamma(bottom, t)
+    }
 }

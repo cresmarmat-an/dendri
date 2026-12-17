@@ -12,48 +12,20 @@
 mod imp {
     use std::time::Duration;
 
-    use windows::core::BOOL;
     use windows::Wdk::System::SystemServices::RtlGetVersion;
-    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-    use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        SetWindowDisplayAffinity, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
+        GetWindowRect, IsWindowVisible, SetWindowDisplayAffinity, ShowWindow, SW_HIDE,
+        SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
     };
+
+    use crate::own::own_windows;
 
     /// First build where `WDA_EXCLUDEFROMCAPTURE` exists.
     const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
     /// Time for the compositor to drop hidden windows before a capture.
     const HIDE_SETTLE: Duration = Duration::from_millis(90);
-
-    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: `lparam` is the `&mut Vec<HWND>` passed by `own_windows`, alive for the whole enumeration.
-        let windows = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
-        let mut process = 0u32;
-        // SAFETY: `hwnd` comes from EnumWindows and `process` is a valid out pointer.
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
-        // SAFETY: plain query with no pointers.
-        if process == unsafe { GetCurrentProcessId() } {
-            windows.push(hwnd);
-        }
-        BOOL(1)
-    }
-
-    fn own_windows() -> Vec<HWND> {
-        let mut windows: Vec<HWND> = Vec::new();
-        // SAFETY: the callback only touches `windows`, which outlives the call.
-        let result = unsafe {
-            EnumWindows(
-                Some(collect),
-                LPARAM(&mut windows as *mut Vec<HWND> as isize),
-            )
-        };
-        if let Err(error) = result {
-            tracing::warn!("listing Axon's windows failed: {error}");
-        }
-        windows
-    }
 
     pub fn exclusion_supported() -> bool {
         let mut info = OSVERSIONINFOW {

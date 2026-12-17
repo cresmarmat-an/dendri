@@ -49,5 +49,7 @@
   <Capabilities>
     <!-- Axon is a regular desktop program: it reads the screen and drives the mouse and keyboard. -->
     <rescap:Capability Name="runFullTrust" />
+    <!-- Push-to-talk listens through the microphone with Windows' own speech recognizer. -->
+    <DeviceCapability Name="microphone" />
   </Capabilities>
 </Package>

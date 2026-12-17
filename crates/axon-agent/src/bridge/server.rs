@@ -144,7 +144,7 @@ fn tool_entries(executor: &Executor) -> Vec<ToolEntry> {
         .map(|tool| ToolEntry {
             name: tool.name.to_owned(),
             description: tool.description.to_owned(),
-            schema: (tool.schema)(),
+            schema: tool.input_schema(),
         })
         .collect()
 }

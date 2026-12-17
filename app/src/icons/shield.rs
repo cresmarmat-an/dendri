@@ -1,5 +1,5 @@
 // A shield whose check mark draws in on hover or while active.
-use crate::icon::{polyline, Icon, IconFrame};
+use crate::icon::{polyline, soft_fill, Icon, IconFrame};
 use egui::{Painter, Shape};
 
 pub fn register() -> Icon {
@@ -18,6 +18,7 @@ fn paint(painter: &Painter, frame: &IconFrame) {
         frame.at(5.0, 13.0),
         frame.at(4.5, 6.0),
     ];
+    soft_fill(painter, frame, &outline);
     painter.add(Shape::closed_line(outline, frame.stroke()));
     let progress = frame.hover.max(frame.active);
     if progress <= 0.01 {

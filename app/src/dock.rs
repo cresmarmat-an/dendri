@@ -12,7 +12,7 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
 
 use crate::look::{color, Look};
 use crate::paint;
-use crate::state::{Conversation, Outcome, StepState};
+use crate::state::{Conversation, Outcome, VoiceState};
 use crate::ui_settings::{DockSide, UiSettings};
 
 /// Share of the window still showing when Ion is tucked in.
@@ -21,9 +21,14 @@ const PEEK_SHOWING: f32 = 0.42;
 const EDGE_GAP: f32 = 6.0;
 /// How long Ion celebrates a finished task or frowns at an error.
 const OUTCOME_SECONDS: f32 = 2.8;
-/// Frame pacing for the idle animation.
-const ANIMATION_FRAME: Duration = Duration::from_millis(33);
-const TUCKED_FRAME: Duration = Duration::from_millis(250);
+/** Frame pacing once Ion has dozed off in the edge: its slow sway reads as smooth
+at this rate, and the app stops waking the processor at the display's full
+refresh while nobody is using it. Everything else repaints every frame. */
+const RESTING_FRAME: Duration = Duration::from_millis(33);
+/// With reduced motion nothing loops, so a few frames a second are enough.
+const STILL_FRAME: Duration = Duration::from_millis(250);
+/// Below this reveal Ion counts as fully tucked away.
+const TUCKED: f32 = 0.01;
 
 /// What a click on Ion asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +55,8 @@ pub struct DockView<'a> {
 pub struct Dock {
     position: Option<Pos2>,
     sent: Option<Pos2>,
+    /// The window size last asked of the system, so a size change resizes it.
+    sent_size: Option<f32>,
     screen: Vec2,
     grab: Option<Vec2>,
     last_used: Instant,
@@ -62,6 +69,7 @@ impl Dock {
         Self {
             position: None,
             sent: None,
+            sent_size: None,
             screen: Vec2::from(settings.last_screen),
             grab: None,
             last_used: Instant::now(),
@@ -109,7 +117,12 @@ impl Dock {
             }
         }
         let size = view.settings.dock_window();
-        let window = Rect::from_min_size(Pos2::ZERO, Vec2::splat(size));
+        /* Draw into the window the system actually gave us. Right after the size
+        setting changes the old window is still up, and drawing at the new size
+        would cut Ion off until the resize lands. */
+        let given = ui.max_rect().size().min_elem();
+        let side = if given > 1.0 { given.min(size) } else { size };
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::splat(side));
         let response = ui
             .interact(window, ui.scope_id().with("ion"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -140,15 +153,18 @@ impl Dock {
             let position = tucked + (rest - tucked) * reveal;
             self.position = Some(position);
         }
+        self.send_size(&ctx, size);
         self.send_position(&ctx);
 
         self.paint(ui, view, window, &response, reveal);
-        let frame = if look.reduce_motion || reveal < 0.05 {
-            TUCKED_FRAME
+        if look.reduce_motion {
+            ctx.request_repaint_after(STILL_FRAME);
+        } else if reveal < TUCKED && !engaged && !response.hovered() {
+            ctx.request_repaint_after(RESTING_FRAME);
         } else {
-            ANIMATION_FRAME
-        };
-        ctx.request_repaint_after(frame);
+            // The display's refresh paces every frame through vsync.
+            ctx.request_repaint();
+        }
         (action, moved)
     }
 
@@ -187,6 +203,15 @@ impl Dock {
         let y = (center.y / self.screen.y.max(1.0)).clamp(0.05, 0.95);
         ctx.request_repaint();
         Some(Moved { side, y })
+    }
+
+    /// Resizes the window when the mascot size setting changes, so Ion is never cut off.
+    fn send_size(&mut self, ctx: &egui::Context, size: f32) {
+        let rounded = size.round();
+        if self.sent_size != Some(rounded) {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::splat(rounded)));
+            self.sent_size = Some(rounded);
+        }
     }
 
     fn send_position(&mut self, ctx: &egui::Context) {
@@ -248,8 +273,12 @@ impl Dock {
             look: gaze,
             hover,
             press,
-            // Ion dozes as it slides into the screen edge.
+            // As Ion slides into the screen edge it leans out of it to peek.
             tuck: 1.0 - reveal,
+            edge: match view.settings.dock_side {
+                DockSide::Left => -1.0,
+                DockSide::Right => 1.0,
+            },
         };
         let painter = ui.painter();
         let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();
@@ -294,12 +323,11 @@ fn mood_for(view: &DockView<'_>) -> Mood {
     if conversation.approval.is_some() {
         return Mood::Paused;
     }
+    if conversation.voice == VoiceState::Listening {
+        return Mood::Listening;
+    }
     if conversation.is_running() {
-        let acting = conversation
-            .steps
-            .last()
-            .is_some_and(|step| step.state == StepState::Running);
-        return if acting {
+        return if conversation.acting() {
             Mood::Working
         } else {
             Mood::Thinking

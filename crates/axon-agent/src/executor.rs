@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::provider::RunEvent;
 
 use crate::settings::{ControlMode, ControlSettings};
-use crate::tool::{ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
 /// A tool call waiting for the user's answer.
@@ -74,9 +74,13 @@ impl Executor {
             Arc::new(tools.into_iter().map(|tool| (tool.name, tool)).collect());
         let thread_tools = Arc::clone(&tool_table);
         let initial = control.clone();
+        let events = broadcast::channel(EVENT_BACKLOG).0;
+        let thread_events = events.clone();
         thread::Builder::new()
             .name("axon-tools".into())
-            .spawn(move || tool_thread(thread_tools, receiver, initial, ready_sender))?;
+            .spawn(move || {
+                tool_thread(thread_tools, receiver, initial, ready_sender, thread_events)
+            })?;
         ready_receiver
             .recv()
             .map_err(|_| AgentError::Protocol("the tool thread stopped while starting".into()))??;
@@ -86,7 +90,7 @@ impl Executor {
             approval,
             control: Arc::new(Mutex::new(control)),
             serial: Arc::new(Mutex::new(())),
-            events: broadcast::channel(EVENT_BACKLOG).0,
+            events,
             run: Arc::new(std::sync::Mutex::new(CancellationToken::new())),
         })
     }
@@ -138,7 +142,8 @@ impl Executor {
     */
     pub async fn call(&self, name: &str, args: Value) -> Result<ToolOutput, AgentError> {
         let summary = self.summarize(name, &args);
-        let _ = self.events.send(RunEvent::ToolStarted(summary));
+        let intent = tool::intent(&args);
+        let _ = self.events.send(RunEvent::ToolStarted { summary, intent });
         let result = self.call_quietly(name, args).await;
         let detail = match &result {
             Ok(output) => output.text.clone(),
@@ -203,6 +208,7 @@ fn tool_thread(
     mut receiver: mpsc::UnboundedReceiver<Message>,
     control: ControlSettings,
     ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
+    events: broadcast::Sender<RunEvent>,
 ) {
     let desktop = match Desktop::new() {
         Ok(desktop) => desktop,
@@ -217,6 +223,7 @@ fn tool_thread(
         control,
         last_screenshot: None,
         pointer_left_at: None,
+        glimpse: None,
     };
     while let Some(message) = receiver.blocking_recv() {
         match message {
@@ -233,6 +240,9 @@ fn tool_thread(
                     &job.args,
                     job.check_takeover,
                 );
+                if let Some(glimpse) = context.glimpse.take() {
+                    let _ = events.send(RunEvent::Looked(glimpse));
+                }
                 let _ = job.reply.send(result);
             }
         }
@@ -254,10 +264,32 @@ fn run_job(
         return Err(AgentError::UserTookOver);
     }
     let output = (tool.run)(context, args)?;
-    if tool.kind == ToolKind::Act {
-        context.pointer_left_at = Some(context.desktop.pointer()?);
+    if tool.kind != ToolKind::Act {
+        return Ok(output);
     }
-    Ok(output)
+    context.pointer_left_at = Some(context.desktop.pointer()?);
+    if !context.control.look_after_action {
+        return Ok(output);
+    }
+    check_result(context, output)
+}
+
+/** Looks again after an action so the model sees what it changed, the way a
+person glances at the screen after clicking. A failed look keeps the action's result. */
+fn check_result(context: &mut ToolContext, output: ToolOutput) -> Result<ToolOutput, AgentError> {
+    thread::sleep(std::time::Duration::from_millis(u64::from(
+        context.control.settle_ms,
+    )));
+    match context.look(None) {
+        Ok(look) => Ok(ToolOutput {
+            text: format!("{} The screen now: {}", output.text, look.text),
+            image: look.image,
+        }),
+        Err(error) => {
+            tracing::debug!(%error, "could not look after the action");
+            Ok(output)
+        }
+    }
 }
 
 fn user_took_over(context: &ToolContext) -> Result<bool, AgentError> {

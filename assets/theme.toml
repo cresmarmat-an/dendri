@@ -4,7 +4,7 @@
 [palette]
 sky_top = "#DCF4F1"
 sky_bottom = "#ECE7FB"
-surface = "#FFFFFFE8"
+surface = "#F8FAFC"
 surface_raised = "#FFFFFF"
 surface_sunken = "#EEF3F6"
 ink = "#101B2B"

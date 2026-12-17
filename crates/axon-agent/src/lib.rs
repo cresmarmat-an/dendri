@@ -14,6 +14,7 @@ mod cli;
 mod error;
 pub mod executor;
 pub mod keys;
+mod mcp_config;
 mod prompt;
 pub mod provider;
 pub mod settings;
@@ -32,7 +33,8 @@ mod tool_catalog {
 pub use error::AgentError;
 pub use executor::{Approval, ApprovalRequest, Executor};
 pub use provider::{
-    build_providers, ModelInfo, Provider, ProviderContext, ProviderStatus, RunEvent, RunRequest,
+    build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,
+    RunEvent, RunRequest, SignIn,
 };
 pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};

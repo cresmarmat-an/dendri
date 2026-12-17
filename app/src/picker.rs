@@ -15,6 +15,13 @@ pub struct Choice {
     pub model: String,
 }
 
+/// What the user did in the list.
+pub enum Picked {
+    Model(Choice),
+    /// Asks every provider again, such as after installing a CLI or signing in.
+    LookAgain,
+}
+
 /** Lists every provider with its status and the models it reported. Only
 models a CLI or API listed are shown; nothing is filled in from a built-in list. */
 pub fn model_list(
@@ -22,8 +29,8 @@ pub fn model_list(
     look: &Look,
     catalog: &ModelCatalog,
     agent: &AgentSettings,
-) -> Option<Choice> {
-    let mut choice = None;
+) -> Option<Picked> {
+    let mut picked = None;
     if catalog.entries.is_empty() {
         widgets::caption(
             ui,
@@ -34,6 +41,9 @@ pub fn model_list(
     for entry in &catalog.entries {
         ui.add_space(look.theme.spacing.tight);
         provider_header(ui, look, entry);
+        if setup_buttons(ui, look, entry) {
+            picked = Some(Picked::LookAgain);
+        }
         match &entry.models {
             Models::Loading => {
                 ui.horizontal(|ui| {
@@ -56,16 +66,65 @@ pub fn model_list(
                 for model in models {
                     let selected = agent.provider == entry.id && agent.model == model.id;
                     if model_row(ui, look, model, selected).clicked() {
-                        choice = Some(Choice {
+                        picked = Some(Picked::Model(Choice {
                             provider: entry.id.clone(),
                             model: model.id.clone(),
-                        });
+                        }));
                     }
                 }
             }
         }
     }
-    choice
+    picked
+}
+
+/** One-click fixes for a provider that is missing or could not list its
+models: open its install page, or start its sign-in in a console window. The
+user does those steps; Axon only opens the right place. Returns true when the
+user asks Axon to look again. */
+fn setup_buttons(ui: &mut Ui, look: &Look, entry: &ProviderEntry) -> bool {
+    let missing = matches!(entry.status, Some(ProviderStatus::Missing { .. }));
+    let failed = matches!(entry.models, Models::Failed(_));
+    let install = entry.help.install_page.as_deref().filter(|_| missing);
+    let sign_in = entry.help.sign_in.as_ref().filter(|_| failed && !missing);
+    if install.is_none() && sign_in.is_none() {
+        return false;
+    }
+    let problem_id = ui.scope_id().with(("setup-problem", &entry.id));
+    let mut look_again = false;
+    ui.horizontal(|ui| {
+        ui.add_space(INDENT);
+        let mut result = None;
+        if let Some(page) = install {
+            if widgets::pill_button(ui, look, "Install", Some("plus"), Tone::Accent).clicked() {
+                result = Some(axon_desktop::launch::open(page));
+            }
+        }
+        if let Some(sign_in) = sign_in {
+            if widgets::pill_button(ui, look, "Sign in", Some("key"), Tone::Accent).clicked() {
+                result = Some(axon_desktop::launch::console(
+                    &sign_in.program,
+                    &sign_in.args,
+                ));
+            }
+        }
+        if widgets::pill_button(ui, look, "Look again", Some("refresh"), Tone::Ghost).clicked() {
+            look_again = true;
+        }
+        match result {
+            Some(Err(error)) => {
+                ui.data_mut(|data| {
+                    data.insert_temp(problem_id, error.to_string());
+                });
+            }
+            Some(Ok(())) => ui.data_mut(|data| data.remove::<String>(problem_id)),
+            None => {}
+        }
+    });
+    if let Some(problem) = ui.data(|data| data.get_temp::<String>(problem_id)) {
+        widgets::caption(ui, look, problem);
+    }
+    look_again
 }
 
 fn provider_header(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {

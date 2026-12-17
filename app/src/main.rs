@@ -9,6 +9,7 @@
 mod app;
 mod dock;
 mod events;
+mod feed;
 mod hotkeys;
 mod icon;
 mod look;
@@ -20,6 +21,7 @@ mod services;
 mod settings_window;
 mod state;
 mod ui_settings;
+mod voice;
 mod widgets;
 
 use std::fs::File;

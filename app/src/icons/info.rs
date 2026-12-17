@@ -1,5 +1,5 @@
 // An "i" in a circle; the dot hops on hover.
-use crate::icon::{polyline, Icon, IconFrame};
+use crate::icon::{polyline, soft_circle, Icon, IconFrame};
 use egui::Painter;
 
 pub fn register() -> Icon {
@@ -8,6 +8,7 @@ pub fn register() -> Icon {
 
 fn paint(painter: &Painter, frame: &IconFrame) {
     let stroke = frame.stroke();
+    soft_circle(painter, frame, frame.center(), 9.0 * frame.unit());
     painter.circle_stroke(frame.center(), 9.0 * frame.unit(), stroke);
     polyline(
         painter,

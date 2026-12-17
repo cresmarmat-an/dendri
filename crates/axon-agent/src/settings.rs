@@ -63,6 +63,12 @@ pub struct ControlSettings {
     pub take_back_distance: u32,
     /// Most tool calls in one request before Axon stops.
     pub max_steps: u32,
+    /// After every click, keystroke or drag, take a fresh look and hand it back with the result.
+    pub look_after_action: bool,
+    /// How long the screen gets to settle before that look, in milliseconds.
+    pub settle_ms: u32,
+    /// Longest side of the live view shown beside Ion, in pixels.
+    pub live_view_edge: u32,
 }
 
 impl Default for ControlSettings {
@@ -75,6 +81,9 @@ impl Default for ControlSettings {
             glide_pointer: true,
             take_back_distance: 24,
             max_steps: 80,
+            look_after_action: true,
+            settle_ms: 400,
+            live_view_edge: 360,
         }
     }
 }

@@ -118,7 +118,7 @@ impl Provider for Byok {
             .map(|tool| ToolDefinition {
                 name: tool.name.to_owned(),
                 description: tool.description.to_owned(),
-                schema: (tool.schema)(),
+                schema: tool.input_schema(),
             })
             .collect();
         let system = system_prompt(&self.settings.custom_instructions);

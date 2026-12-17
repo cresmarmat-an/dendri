@@ -1,6 +1,60 @@
 use axon_core::{Rgba, Theme};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Id, Stroke, TextStyle, Vec2};
 
+/// Longest frame a spring steps over at once, so a stall does not make it jump.
+const MAX_FRAME_STEP: f32 = 1.0 / 20.0;
+/// A smoothing time this many times shorter than the requested time settles in about that time.
+const GLIDE_SETTLE_RATIO: f32 = 3.0;
+/// Closer than this to the target, a glide snaps to it and stops asking for frames.
+const GLIDE_REST: f32 = 1e-3;
+
+/// One value following its target on a critically damped spring.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    pub value: f32,
+    velocity: f32,
+}
+
+impl Glide {
+    pub fn at(value: f32) -> Self {
+        Self {
+            value,
+            velocity: 0.0,
+        }
+    }
+
+    /** Advances by `dt` seconds toward `target`. `smoothing` is the spring's time
+    constant. Uses the closed-form step, so it stays stable at any frame rate and
+    never overshoots. */
+    pub fn step(&mut self, target: f32, smoothing: f32, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        let omega = 2.0 / smoothing.max(1e-4);
+        let x = omega * dt;
+        let decay = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+        let change = self.value - target;
+        let pull = (self.velocity + omega * change) * dt;
+        self.velocity = (self.velocity - omega * pull) * decay;
+        let next = target + (change + pull) * decay;
+        // A spring that would cross the target lands on it instead.
+        if (target - self.value > 0.0) == (next > target) {
+            self.value = target;
+            self.velocity = 0.0;
+        } else {
+            self.value = next;
+        }
+        if self.settled(target) {
+            self.value = target;
+            self.velocity = 0.0;
+        }
+    }
+
+    pub fn settled(&self, target: f32) -> bool {
+        (self.value - target).abs() < GLIDE_REST && self.velocity.abs() < GLIDE_REST
+    }
+}
+
 /// Theme tokens plus the motion preference, handed to everything that draws.
 pub struct Look {
     pub theme: Theme,
@@ -41,14 +95,55 @@ impl Look {
         color(self.theme.palette.accent)
     }
 
-    /// Eases toward 1 while `on` holds and back to 0 after, over `seconds`.
+    /** Eases toward 1 while `on` holds and back to 0 after, over `seconds`, with a
+    slow start and a soft landing rather than a constant speed. */
     pub fn ease(&self, ctx: &egui::Context, id: Id, on: bool, seconds: f32) -> f32 {
-        ctx.animate_bool_with_time(id, on, self.seconds(seconds))
+        ctx.animate_bool_with_time_and_easing(
+            id,
+            on,
+            self.seconds(seconds),
+            egui::emath::easing::cubic_in_out,
+        )
     }
 
-    /// Moves a value toward `target` over `seconds`.
+    /** Moves a value toward `target`, settling in about `seconds`. It follows a
+    critically damped spring, so a target that changes mid-move bends the path
+    smoothly instead of restarting it. */
     pub fn glide(&self, ctx: &egui::Context, id: Id, target: f32, seconds: f32) -> f32 {
-        ctx.animate_value_with_time(id, target, self.seconds(seconds))
+        let seconds = self.seconds(seconds);
+        if seconds <= 0.0 {
+            ctx.data_mut(|data| data.insert_temp(id, Glide::at(target)));
+            return target;
+        }
+        let dt = ctx
+            .input(|input| input.stable_dt)
+            .clamp(0.0, MAX_FRAME_STEP);
+        let (value, moving) = ctx.data_mut(|data| {
+            let glide = data.get_temp_mut_or_insert_with(id, || Glide::at(target));
+            glide.step(target, seconds / GLIDE_SETTLE_RATIO, dt);
+            (glide.value, !glide.settled(target))
+        });
+        if moving {
+            ctx.request_repaint();
+        }
+        value
+    }
+
+    /** Runs from 0 to 1 over `seconds` starting the first frame `id` is asked
+    about, landing softly. For things arriving, such as a new bubble; unlike
+    `ease`, it animates on the very first frame. */
+    pub fn arrival(&self, ctx: &egui::Context, id: Id, seconds: f32) -> f32 {
+        let seconds = self.seconds(seconds);
+        if seconds <= 0.0 {
+            return 1.0;
+        }
+        let now = ctx.input(|input| input.time);
+        let born = ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(id, || now));
+        let progress = ((now - born) as f32 / seconds).clamp(0.0, 1.0);
+        if progress < 1.0 {
+            ctx.request_repaint();
+        }
+        egui::emath::easing::cubic_out(progress)
     }
 
     /// Looping animations run on this clock; it stands still when motion is reduced.
@@ -140,5 +235,45 @@ impl Look {
                 self.theme.motion.fast
             };
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(seconds: f32, target: f32, fps: f32) -> (Glide, f32) {
+        let mut glide = Glide::at(0.0);
+        let mut elapsed = 0.0;
+        while !glide.settled(target) && elapsed < 10.0 {
+            glide.step(target, seconds / GLIDE_SETTLE_RATIO, 1.0 / fps);
+            elapsed += 1.0 / fps;
+        }
+        (glide, elapsed)
+    }
+
+    #[test]
+    fn glide_settles_near_the_requested_time_at_any_frame_rate() {
+        for fps in [30.0, 60.0, 144.0, 240.0] {
+            let (glide, elapsed) = run(0.45, 100.0, fps);
+            assert_eq!(glide.value, 100.0);
+            assert!(elapsed < 2.0, "{fps} fps took {elapsed}s");
+        }
+    }
+
+    #[test]
+    fn glide_never_overshoots() {
+        let mut glide = Glide::at(0.0);
+        for _ in 0..600 {
+            glide.step(1.0, 0.1, 1.0 / 144.0);
+            assert!(glide.value <= 1.0);
+        }
+    }
+
+    #[test]
+    fn glide_ignores_empty_steps() {
+        let mut glide = Glide::at(3.0);
+        glide.step(9.0, 0.1, 0.0);
+        assert_eq!(glide, Glide::at(3.0));
     }
 }

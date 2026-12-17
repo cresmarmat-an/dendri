@@ -245,13 +245,7 @@ body, a lit top edge and a hairline outline. */
 pub fn raised(painter: &Painter, look: &Look, surface: &Raised) {
     let tokens = &look.theme.shadow;
     let rect = surface.rect.translate(Vec2::new(0.0, -surface.lift));
-    let elevation = (surface.lift.max(0.0) + 1.0).min(6.0);
-    let shadow = Shadow {
-        offset: [0, to_i8(2.0 + elevation * 1.5)],
-        blur: to_u8(6.0 + elevation * 4.0),
-        spread: 0,
-        color: color(look.theme.palette.shadow).gamma_multiply(0.55 + elevation * 0.06),
-    };
+    let shadow = raised_shadow(look, surface.lift);
     painter.add(shadow.as_shape(rect, radius(surface.corner)));
     vertical_gradient(painter, rect, surface.corner, surface.top, surface.bottom);
     let highlight = color(tokens.inner_highlight);
@@ -266,6 +260,69 @@ pub fn raised(painter: &Painter, look: &Look, surface: &Raised) {
         Stroke::new(1.0, color(look.theme.palette.outline)),
         egui::StrokeKind::Inside,
     );
+}
+
+/// The highest a raised control floats, in shadow steps.
+const MAX_ELEVATION: f32 = 6.0;
+
+/// The shadow under a raised control; it deepens and softens as the control lifts.
+pub fn raised_shadow(look: &Look, lift: f32) -> Shadow {
+    let elevation = (lift.max(0.0) + 1.0).min(MAX_ELEVATION);
+    Shadow {
+        offset: [0, to_i8(2.0 + elevation * 1.5)],
+        blur: to_u8(6.0 + elevation * 4.0),
+        spread: 0,
+        color: color(look.theme.palette.shadow).gamma_multiply(0.55 + elevation * 0.06),
+    }
+}
+
+/// The soft shadow under a card, from the theme's shadow tokens.
+pub fn card_shadow(look: &Look) -> Shadow {
+    let tokens = &look.theme.shadow;
+    Shadow {
+        offset: [0, to_i8(tokens.offset_y)],
+        blur: to_u8(tokens.blur),
+        spread: to_u8(tokens.spread),
+        color: color(look.theme.palette.shadow),
+    }
+}
+
+/** Room a shadow needs around its surface on every side, so a window edge or a
+scroll area never cuts it off. Rounded up to whole points. */
+pub fn shadow_room(shadow: &Shadow) -> f32 {
+    let margin = shadow.margin();
+    margin
+        .left
+        .max(margin.right)
+        .max(margin.top)
+        .max(margin.bottom)
+        .max(0.0)
+        .ceil()
+}
+
+/** Room around content holding raised controls at their highest lift, per side
+and rounded up. The sides match so content stays centered. */
+pub fn controls_room(look: &Look) -> egui::Margin {
+    let margin = raised_shadow(look, MAX_ELEVATION).margin();
+    let whole = |value: f32| value.max(0.0).ceil().min(f32::from(i8::MAX)) as i8;
+    let side = whole(margin.left.max(margin.right));
+    egui::Margin {
+        left: side,
+        right: side,
+        top: whole(margin.top),
+        bottom: whole(margin.bottom),
+    }
+}
+
+/** A strip that fades from `edge` at one end to transparent at the other, used
+to soften where a scroll area cuts its content off. `edge_at_top` picks the end. */
+pub fn edge_fade(painter: &Painter, rect: Rect, edge: Color32, edge_at_top: bool) {
+    let (top, bottom) = if edge_at_top {
+        (edge, Color32::TRANSPARENT)
+    } else {
+        (Color32::TRANSPARENT, edge)
+    };
+    painter.add(gradient_shape(rect, 0.0, top, bottom, 0.0));
 }
 
 /// The upper half of a rounded rectangle's outline, for the lit edge.
@@ -285,19 +342,36 @@ fn top_arc(rect: Rect, corner: f32) -> Vec<Pos2> {
     points
 }
 
+/// A card's fill at its top and bottom edge. Both are opaque so nothing shows through.
+pub fn card_colors(look: &Look) -> (Color32, Color32) {
+    let palette = &look.theme.palette;
+    (
+        opaque(color(palette.surface_raised)),
+        opaque(color(palette.surface)),
+    )
+}
+
+/// Drops any transparency, so a theme override cannot turn cards back into glass.
+fn opaque(value: Color32) -> Color32 {
+    let [r, g, b, a] = value.to_srgba_unmultiplied();
+    if a == u8::MAX {
+        return value;
+    }
+    // Blend onto white, which is what a translucent card over a light page looked like.
+    let mix = |channel: u8| {
+        let alpha = f32::from(a) / 255.0;
+        (f32::from(channel) * alpha + 255.0 * (1.0 - alpha)).round() as u8
+    };
+    Color32::from_rgb(mix(r), mix(g), mix(b))
+}
+
 /// The card's shapes, for callers that paint the card after laying out its content.
 pub fn card_shapes(look: &Look, rect: Rect, feather: f32) -> Vec<Shape> {
     let palette = &look.theme.palette;
     let shadow_tokens = &look.theme.shadow;
-    let shadow = Shadow {
-        offset: [0, to_i8(shadow_tokens.offset_y)],
-        blur: to_u8(shadow_tokens.blur),
-        spread: to_u8(shadow_tokens.spread),
-        color: color(palette.shadow),
-    };
+    let shadow = card_shadow(look);
     let corner = look.theme.radius.card;
-    let top = color(palette.surface_raised).gamma_multiply(0.96);
-    let bottom = color(palette.surface);
+    let (top, bottom) = card_colors(look);
     vec![
         shadow.as_shape(rect, radius(corner)).into(),
         gradient_shape(rect, corner, top, bottom, feather),

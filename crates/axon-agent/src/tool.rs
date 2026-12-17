@@ -1,8 +1,14 @@
-use axon_desktop::{Desktop, Screenshot};
-use serde_json::Value;
+use std::sync::Arc;
 
+use axon_desktop::{Desktop, Screenshot};
+use serde_json::{json, Value};
+
+use crate::provider::Glimpse;
 use crate::settings::ControlSettings;
 use crate::AgentError;
+
+/// Argument every acting tool takes: the model's reason, shown to the user live.
+pub const INTENT: &str = "intent";
 
 /// Whether a tool only looks or changes something on the computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +44,8 @@ pub struct ToolContext {
     pub last_screenshot: Option<Screenshot>,
     /// Where Axon last left the pointer, to notice the user taking it back.
     pub pointer_left_at: Option<(i32, i32)>,
+    /// A small copy of the last look, waiting to be shown in the live view.
+    pub glimpse: Option<Glimpse>,
 }
 
 impl ToolContext {
@@ -52,11 +60,57 @@ impl ToolContext {
         }
     }
 
+    /**
+        Captures the display under the pointer (or `display`), remembers it for
+        coordinate mapping and the live view, and returns it for the model.
+    */
+    pub fn look(&mut self, display: Option<usize>) -> Result<ToolOutput, AgentError> {
+        let pointer = self.desktop.pointer()?;
+        let shot = axon_desktop::capture(display, pointer, self.control.screenshot_max_edge)?;
+        let format = self.control.image_format;
+        let bytes = shot.encode(format, self.control.jpeg_quality)?;
+        let mut text = format!(
+            "Screenshot of display {} ({}), {}x{} pixels.",
+            shot.display.index,
+            shot.display.name,
+            shot.image.width(),
+            shot.image.height()
+        );
+        if let Some((x, y)) = shot.from_screen(pointer.0, pointer.1) {
+            text.push_str(&format!(
+                " The pointer is at ({}, {}).",
+                x.round(),
+                y.round()
+            ));
+        }
+        self.glimpse = Some(glimpse(&shot, self.control.live_view_edge));
+        self.last_screenshot = Some(shot);
+        Ok(ToolOutput {
+            text,
+            image: Some((bytes, format.mime())),
+        })
+    }
+
     /// Moves the pointer the way the user configured.
     pub fn move_pointer(&mut self, x: i32, y: i32) -> Result<(), AgentError> {
         let glide = self.control.glide_pointer;
         self.desktop.move_to(x, y, glide)?;
         Ok(())
+    }
+}
+
+/// Shrinks a screenshot for the live view, keeping its shape.
+fn glimpse(shot: &Screenshot, edge: u32) -> Glimpse {
+    let (width, height) = shot.image.dimensions();
+    let longest = width.max(height).max(1);
+    let scale = (edge.max(1) as f32 / longest as f32).min(1.0);
+    let small_width = ((width as f32 * scale).round() as u32).max(1);
+    let small_height = ((height as f32 * scale).round() as u32).max(1);
+    let small = image::imageops::thumbnail(&shot.image, small_width, small_height);
+    Glimpse {
+        width: small.width(),
+        height: small.height(),
+        rgba: Arc::from(small.into_raw()),
     }
 }
 
@@ -70,6 +124,36 @@ pub struct ToolSpec {
     /// One line for permission prompts and the activity list.
     pub summarize: fn(&Value) -> String,
     pub run: fn(&mut ToolContext, &Value) -> Result<ToolOutput, AgentError>,
+}
+
+impl ToolSpec {
+    /** The arguments schema the model sees. Acting tools also take an `intent`,
+    so the user can follow along in Axon's own words. */
+    pub fn input_schema(&self) -> Value {
+        let mut schema = (self.schema)();
+        if self.kind != ToolKind::Act {
+            return schema;
+        }
+        if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            properties.insert(
+                INTENT.to_owned(),
+                json!({
+                    "type": "string",
+                    "description": "What you are doing and why, in a few plain words the user reads live, such as \"Opening the Start menu to find Notepad\"."
+                }),
+            );
+        }
+        schema
+    }
+}
+
+/// The model's reason for a call, when it gave one.
+pub fn intent(args: &Value) -> Option<String> {
+    args.get(INTENT)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 /// Reads a required number argument.

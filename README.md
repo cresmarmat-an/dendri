@@ -12,10 +12,12 @@
 <p align="center">A desktop AI companion that sees your screen and uses your mouse and keyboard to get things done.</p>
 
 Axon lives at the edge of your screen as Ion, a little violet vinyl toy with a glowing antenna. Click Ion, or press
-`Ctrl+Alt+Space`, and a prompt bar opens beside it. Ask for something, and the model you
-picked looks at the screen, then clicks, types and scrolls until the task is done. Axon's own
-windows are hidden from every screenshot it takes, so the model only sees your apps.
-Right-click Ion to open Settings. Windows comes first; Linux, macOS, Android and iOS follow
+`Ctrl+Alt+Space`, and a prompt bar opens beside it. Type or say what you want, and the model
+you picked looks at the screen, then clicks, types and scrolls until the task is done. After
+every action it looks again, so it can tell whether the click landed and correct course, and
+the bubbles under the bar show what it is doing and what it sees. Axon's own windows are
+hidden from every screenshot it takes, so the model only sees your apps. Right-click Ion to
+open Settings. Windows comes first; Linux, macOS, Android and iOS follow
 once the Windows version is stable.
 
 ## Installing
@@ -39,17 +41,31 @@ as soon as your CLI or API offers it.
 | --- | --- |
 | Claude | The [Claude Code](https://code.claude.com/docs) CLI (`claude`), signed in |
 | OpenAI | The [Codex](https://github.com/openai/codex) CLI (`codex`), signed in |
-| Gemini | The Antigravity CLI (`agy`), signed in. Settings, Models shows a one-time setup line to copy into its MCP config |
+| Gemini | The Antigravity CLI (`agy`), signed in. Axon adds its own tools to the CLI's MCP config the first time, after backing the file up |
 | Your own API key | An Anthropic key, or a key for any OpenAI-compatible API. Keys are kept in Windows Credential Manager |
 
-If a CLI is not on your `PATH`, set its location in Settings, Models.
+On first launch Axon finds the CLIs you have installed and picks the first model one of them
+reports. A CLI that is missing gets an **Install** button that opens its download page, and
+one that is not signed in gets a **Sign in** button that opens it in a console. If a CLI is
+not on your `PATH`, set its location in Settings, Models.
 
 ## Control
 
 By default Axon asks before every click, keystroke or drag; looking at the screen never needs
 a yes. Settings, Control has **Act without asking** for when you want it to work alone. While
 it drives, a banner says so, and moving your mouse or pressing `Ctrl+Alt+Escape` stops it at
-once. Both shortcuts can be changed in Settings, General.
+once. Settings, Control also decides whether Axon looks at the screen after every action and
+how long it waits for the screen to settle first.
+
+## Voice
+
+Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Axon uses the speech
+recognition built into Windows, so there is no key or download. When you stop talking the
+words land in the prompt and are sent; turn that off in Settings, General to review them
+first. If Windows' online speech recognition is off, or the microphone is blocked, Axon says
+which one and opens the right Windows settings page with one click.
+
+All three shortcuts can be changed in Settings, General.
 
 ## Building from source
 

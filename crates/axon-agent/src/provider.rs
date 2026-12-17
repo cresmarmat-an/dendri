@@ -34,13 +34,53 @@ pub enum ProviderStatus {
     },
 }
 
+/// How a user gets a provider working, offered in the app as one click each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderHelp {
+    /// The official page for installing it, when it is missing.
+    pub install_page: Option<String>,
+    /// The command that signs in, run in a console window of its own.
+    pub sign_in: Option<SignIn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+}
+
+/// A small copy of what Axon last saw, for the live view.
+#[derive(Clone, PartialEq)]
+pub struct Glimpse {
+    pub width: u32,
+    pub height: u32,
+    /// Row-major RGBA pixels, `width * height * 4` bytes.
+    pub rgba: std::sync::Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Glimpse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Glimpse")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Progress of a run, sent to the UI as it happens.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunEvent {
     /// Text from the model, appended to the reply.
     Text(String),
-    /// A tool call started, with its one-line summary.
-    ToolStarted(String),
+    /** A tool call started. `summary` says what it does; `intent` is the model's
+    own words for why, when it gave them. */
+    ToolStarted {
+        summary: String,
+        intent: Option<String>,
+    },
+    /// Axon looked at the screen; a small copy for the live view.
+    Looked(Glimpse),
     /// The last tool call finished; `false` when it failed or was declined.
     ToolFinished { ok: bool, detail: String },
     /// A note about the run itself, such as which model answered.
@@ -63,6 +103,10 @@ pub trait Provider: Send + Sync {
     /// Name shown in the picker.
     fn name(&self) -> String;
     async fn status(&self) -> ProviderStatus;
+    /// Where to install it and how to sign in, for the app's setup buttons.
+    fn help(&self) -> ProviderHelp {
+        ProviderHelp::default()
+    }
     /// Models as reported live by the CLI or API. Never a built-in list.
     async fn models(&self) -> Result<Vec<ModelInfo>, AgentError>;
     /// Runs one request to completion and returns the final reply.

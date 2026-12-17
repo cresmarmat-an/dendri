@@ -19,7 +19,8 @@ use crate::cli;
 use crate::executor::Executor;
 use crate::prompt::system_prompt;
 use crate::provider::{
-    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderStatus, RunEvent, RunRequest,
+    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
+    RunRequest, SignIn,
 };
 use crate::settings::AgentSettings;
 use crate::AgentError;
@@ -27,6 +28,10 @@ use crate::AgentError;
 const ID: &str = "codex-cli";
 const PROGRAM: &str = "codex";
 const INSTALL_HINT: &str = "Install the Codex CLI (`npm install -g @openai/codex`) and sign in with `codex`, or set its path in Settings > Models.";
+/// The official install page, opened by the app's Install button.
+const INSTALL_PAGE: &str = "https://github.com/openai/codex";
+/// `codex login` opens the sign-in page.
+const SIGN_IN_ARGS: &[&str] = &["login"];
 /// Codex's own visibility value for models meant to be offered to users.
 const LISTED: &str = "list";
 
@@ -76,6 +81,16 @@ impl Provider for CodexCli {
             Err(_) => ProviderStatus::Missing {
                 detail: INSTALL_HINT.to_owned(),
             },
+        }
+    }
+
+    fn help(&self) -> ProviderHelp {
+        ProviderHelp {
+            install_page: Some(INSTALL_PAGE.to_owned()),
+            sign_in: self.program().ok().map(|program| SignIn {
+                program,
+                args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
+            }),
         }
     }
 

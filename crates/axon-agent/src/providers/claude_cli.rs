@@ -17,7 +17,8 @@ use crate::cli::{self, LIST_TIMEOUT};
 use crate::executor::Executor;
 use crate::prompt::system_prompt;
 use crate::provider::{
-    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderStatus, RunEvent, RunRequest,
+    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
+    RunRequest, SignIn,
 };
 use crate::settings::AgentSettings;
 use crate::AgentError;
@@ -26,6 +27,10 @@ const ID: &str = "claude-cli";
 const PROGRAM: &str = "claude";
 const INSTALL_HINT: &str =
     "Install Claude Code and sign in with `claude`, or set its path in Settings > Models.";
+/// The official install page, opened by the app's Install button.
+const INSTALL_PAGE: &str = "https://code.claude.com/docs/en/setup";
+/// Claude Code signs in the first time it runs.
+const SIGN_IN_ARGS: &[&str] = &[];
 
 pub fn register() -> ProviderFactory {
     ProviderFactory {
@@ -84,6 +89,16 @@ impl Provider for ClaudeCli {
             Err(_) => ProviderStatus::Missing {
                 detail: INSTALL_HINT.to_owned(),
             },
+        }
+    }
+
+    fn help(&self) -> ProviderHelp {
+        ProviderHelp {
+            install_page: Some(INSTALL_PAGE.to_owned()),
+            sign_in: self.program().ok().map(|program| SignIn {
+                program,
+                args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
+            }),
         }
     }
 

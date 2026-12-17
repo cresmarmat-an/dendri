@@ -37,6 +37,10 @@ pub struct UiSettings {
     pub summon_hotkey: String,
     /// Shortcut that stops whatever Axon is doing.
     pub stop_hotkey: String,
+    /// Shortcut held down to talk to Axon; letting go ends listening.
+    pub voice_hotkey: String,
+    /// Sends what was said as soon as listening ends, instead of leaving it to edit.
+    pub voice_sends: bool,
     pub renderer: RendererChoice,
     pub reduce_motion: bool,
     /// Width of the prompt bar in points.
@@ -54,6 +58,8 @@ impl Default for UiSettings {
             peek_after_secs: 8.0,
             summon_hotkey: "Ctrl+Alt+Space".into(),
             stop_hotkey: "Ctrl+Alt+Escape".into(),
+            voice_hotkey: "Ctrl+Alt+V".into(),
+            voice_sends: true,
             renderer: RendererChoice::Glow,
             reduce_motion: false,
             prompt_width: 560.0,

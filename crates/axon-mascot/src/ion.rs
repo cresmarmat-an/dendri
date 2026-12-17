@@ -20,6 +20,12 @@ const WAVE_PERIOD: f32 = 9.0;
 const WAVE_LENGTH: f32 = 1.4;
 const ARM_REST: f32 = 0.42;
 const ARM_RAISED: f32 = 2.35;
+/// How far Ion leans out of the screen edge to peek, in radians, when fully tucked.
+const PEEK_TILT: f32 = 0.38;
+/// Ion leans from the bottom of its body, like ducking out from behind a wall.
+const PEEK_PIVOT: Point = Point::new(128.0, 214.0);
+/// The small rocking while it peeks, in radians.
+const PEEK_ROCK: f32 = 0.035;
 
 /// What Ion is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -48,8 +54,11 @@ pub struct Pose {
     pub hover: f32,
     /// 0..=1, how far the mascot is pressed in.
     pub press: f32,
-    /// 0..=1, how far Ion has tucked into the screen edge to rest.
+    /// 0..=1, how far Ion has tucked into the screen edge.
     pub tuck: f32,
+    /** Which screen edge Ion tucks into: -1 left, 1 right, 0 none. A tucked Ion
+    leans out from that edge toward the middle of the screen to peek. */
+    pub edge: f32,
 }
 
 impl Pose {
@@ -62,6 +71,7 @@ impl Pose {
             hover: 0.0,
             press: 0.0,
             tuck: 0.0,
+            edge: 0.0,
         }
     }
 }
@@ -108,6 +118,8 @@ struct Motion {
     /// Antenna length (1 at rest) and lean (radians, positive leans right).
     reach: f32,
     lean: f32,
+    /// Whole-body lean out of the screen edge, clockwise in radians.
+    peek: f32,
 }
 
 /// Draws Ion for one frame, back to front, in `DESIGN_SIZE` units.
@@ -115,6 +127,7 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     let motion = motion(pose, palette);
     let mut shapes = Vec::with_capacity(64);
     ground_shadow(&mut shapes, &motion, palette);
+    let body_start = shapes.len();
     rings(&mut shapes, pose, &motion, palette);
     feet(&mut shapes, &motion, palette);
     arms(&mut shapes, &motion, palette);
@@ -122,6 +135,12 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     body(&mut shapes, &motion, palette);
     face(&mut shapes, pose, &motion, palette);
     effects(&mut shapes, pose, &motion, palette);
+    // The ground shadow stays on the ground; everything above it leans.
+    if motion.peek.abs() > f32::EPSILON {
+        shapes[body_start..]
+            .iter_mut()
+            .for_each(|shape| rotate_shape(shape, PEEK_PIVOT, motion.peek));
+    }
     let zoom = 1.0 + 0.045 * pose.hover.clamp(0.0, 1.0);
     if (zoom - 1.0).abs() > f32::EPSILON {
         let pivot = Point::new(DESIGN_SIZE / 2.0, DESIGN_SIZE / 2.0);
@@ -163,8 +182,10 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Error => shake = 7.0 * (age * 42.0).sin() * (-age * 4.0).exp(),
         _ => {}
     }
-    // Resting in the edge, Ion sways slowly instead of bobbing.
-    let sway = tuck * 3.0 * (time * 0.8).sin();
+    // Peeking from the edge, Ion rocks gently instead of bobbing.
+    let edge = pose.edge.clamp(-1.0, 1.0);
+    // `rotated` turns clockwise, so a right edge leans the head left, into the screen.
+    let peek = -edge * tuck * (PEEK_TILT + PEEK_ROCK * (time * 1.1).sin());
     let tint = match pose.mood {
         Mood::Paused => Some((palette.paused, 0.3)),
         Mood::Error => Some((palette.error, 0.15 + 0.4 * (-age * 1.5).exp())),
@@ -198,12 +219,13 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Listening => (1.08, -0.1),
         Mood::Error | Mood::Paused => (0.85, 0.55),
         _ => (
-            1.0 + 0.05 * hover - 0.12 * tuck,
-            0.08 * (time * 1.5).sin() + 0.45 * tuck,
+            1.0 + 0.05 * hover - 0.06 * tuck,
+            // The antenna trails behind the lean, so the peek reads as motion.
+            0.08 * (time * 1.5).sin() + 0.25 * edge * tuck,
         ),
     };
     Motion {
-        center: BODY_CENTER.offset(shake + sway, -lift - 1.5 * breath + 6.0 * press),
+        center: BODY_CENTER.offset(shake, -lift - 1.5 * breath + 6.0 * press),
         squash_x: 1.0 - 0.012 * breath + 0.07 * press,
         squash_y: 1.0 + 0.02 * breath - 0.09 * press,
         lift,
@@ -213,6 +235,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         arm_right,
         reach,
         lean,
+        peek,
     }
 }
 
@@ -315,7 +338,7 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
         Mood::Listening => {
             for phase in [0.0, 0.5] {
                 let t = (pose.time * 0.9 + phase).fract();
-                let radius = BODY_RADIUS_X + 6.0 + 18.0 * t;
+                let radius = BODY_RADIUS_X + 6.0 + 15.0 * t;
                 shapes.push(Shape::Stroke {
                     points: ellipse(motion.center, radius, radius, 0.0, ELLIPSE_SEGMENTS),
                     width: 3.0 * (1.0 - t) + 0.5,
@@ -502,12 +525,12 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
         Mood::Thinking => Point::new(0.7, -0.8),
         _ => Point::new(pose.look.x.clamp(-1.0, 1.0), pose.look.y.clamp(-1.0, 1.0)),
     };
-    // Tucked into the edge, Ion dozes with half-closed eyes.
-    let drowsy = 1.0 - 0.55 * pose.tuck.clamp(0.0, 1.0);
+    // Peeking from the edge, Ion's eyes go a little wider, curious.
+    let curious = 1.0 + 0.12 * pose.tuck.clamp(0.0, 1.0);
     let openness = match pose.mood {
         Mood::Paused => 0.35,
         Mood::Error => 0.6,
-        _ => blink_openness(pose.time) * drowsy,
+        _ => blink_openness(pose.time) * curious,
     };
     let gaze = Point::new(look.x * 5.0, look.y * 4.0);
     for side in [-1.0_f32, 1.0] {
@@ -666,6 +689,31 @@ fn scale_paint(paint: &mut Paint, pivot: Point, factor: f32) {
     }
 }
 
+fn rotate_paint(paint: &mut Paint, pivot: Point, radians: f32) {
+    match paint {
+        Paint::Solid(_) => {}
+        Paint::Radial { center, .. } => *center = center.rotated(pivot, radians),
+        Paint::Linear { from, to, .. } => {
+            *from = from.rotated(pivot, radians);
+            *to = to.rotated(pivot, radians);
+        }
+    }
+}
+
+fn rotate_shape(shape: &mut Shape, pivot: Point, radians: f32) {
+    match shape {
+        Shape::Fill { outline, paint } => {
+            outline
+                .iter_mut()
+                .for_each(|point| *point = point.rotated(pivot, radians));
+            rotate_paint(paint, pivot, radians);
+        }
+        Shape::Stroke { points, .. } => points
+            .iter_mut()
+            .for_each(|point| *point = point.rotated(pivot, radians)),
+    }
+}
+
 fn scale_shape(shape: &mut Shape, pivot: Point, factor: f32) {
     match shape {
         Shape::Fill { outline, paint } => {
@@ -740,8 +788,16 @@ mod tests {
 
     #[test]
     fn every_mood_stays_inside_the_design_square() {
+        let poses = [
+            (1.0, 1.0, 0.0, 0.0),
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 1.0),
+            (0.0, 0.0, 1.0, -1.0),
+            (1.0, 0.0, 1.0, 1.0),
+            (1.0, 1.0, 0.5, -1.0),
+        ];
         for mood in ALL {
-            for (hover, press, tuck) in [(1.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)] {
+            for (hover, press, tuck, edge) in poses {
                 for step in 0..200 {
                     let time = step as f32 * 0.05;
                     let pose = Pose {
@@ -752,15 +808,16 @@ mod tests {
                         hover,
                         press,
                         tuck,
+                        edge,
                     };
                     let (min, max) = bounds(&draw(&pose, &palette()));
                     assert!(
                         min.x >= 0.0 && min.y >= 0.0,
-                        "{mood:?} at {time} leaves the square: {min:?}"
+                        "{mood:?} at {time} (tuck {tuck}, edge {edge}) leaves the square: {min:?}"
                     );
                     assert!(
                         max.x <= DESIGN_SIZE && max.y <= DESIGN_SIZE,
-                        "{mood:?} at {time} leaves the square: {max:?}"
+                        "{mood:?} at {time} (tuck {tuck}, edge {edge}) leaves the square: {max:?}"
                     );
                 }
             }
@@ -803,12 +860,39 @@ mod tests {
     }
 
     #[test]
-    fn tucked_ion_looks_drowsy_and_stops_waving() {
+    fn tucked_ion_peeks_toward_the_middle_of_the_screen() {
+        let head = |pose: &Pose| {
+            let shapes = draw(pose, &palette());
+            let (min, max) = bounds(&shapes[1..]);
+            (min.x + max.x) / 2.0
+        };
+        let standing = Pose {
+            edge: 1.0,
+            ..Pose::still(Mood::Idle)
+        };
+        let peeking_left = Pose {
+            tuck: 1.0,
+            ..standing
+        };
+        let peeking_right = Pose {
+            edge: -1.0,
+            ..peeking_left
+        };
+        assert!(head(&peeking_left) < head(&standing) - 10.0);
+        assert!(head(&peeking_right) > head(&standing) + 10.0);
+    }
+
+    #[test]
+    fn tucked_ion_stays_awake_and_stops_waving() {
         let awake = Pose {
             hover: 1.0,
             ..Pose::still(Mood::Idle)
         };
-        let resting = Pose { tuck: 1.0, ..awake };
+        let peeking = Pose {
+            tuck: 1.0,
+            edge: 1.0,
+            ..awake
+        };
         let eye_height = |pose: &Pose| {
             let mut shapes = Vec::new();
             face(&mut shapes, pose, &motion(pose, &palette()), &palette());
@@ -816,7 +900,7 @@ mod tests {
             let (min, max) = bounds(&shapes[1..2]);
             max.y - min.y
         };
-        assert!(eye_height(&resting) < eye_height(&awake));
-        assert!(motion(&resting, &palette()).arm_right < ARM_REST);
+        assert!(eye_height(&peeking) >= eye_height(&awake));
+        assert!(motion(&peeking, &palette()).arm_right < ARM_REST);
     }
 }

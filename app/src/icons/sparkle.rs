@@ -1,7 +1,7 @@
 // A four-point star that twirls on hover, with a smaller one that twinkles.
 use std::f32::consts::FRAC_PI_4;
 
-use crate::icon::{rotate, Icon, IconFrame};
+use crate::icon::{rotate, soft_fill, Icon, IconFrame};
 use egui::{Painter, Pos2, Shape};
 
 pub fn register() -> Icon {
@@ -25,6 +25,7 @@ fn paint(painter: &Painter, frame: &IconFrame) {
     let turn = frame.hover * FRAC_PI_4;
     let grow = 1.0 + 0.12 * frame.hover - 0.1 * frame.press;
     let main = star(frame, frame.at(10.5, 13.0), 8.0 * grow, 2.4 * grow, turn);
+    soft_fill(painter, frame, &main);
     painter.add(Shape::closed_line(main, frame.stroke()));
     let twinkle = 0.75 + 0.25 * (frame.time * 3.0).sin() * frame.hover;
     let small = star(

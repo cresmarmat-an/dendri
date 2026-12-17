@@ -2,6 +2,7 @@ use std::sync::mpsc;
 
 use async_trait::async_trait;
 use axon_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
+use axon_desktop::speech::Heard;
 use tokio::sync::oneshot;
 
 /// Everything background work reports to the UI thread.
@@ -22,7 +23,16 @@ pub enum UiEvent {
         request: ApprovalRequest,
         reply: oneshot::Sender<bool>,
     },
-    Hotkey(u32),
+    /// A global shortcut went down or came back up.
+    Hotkey {
+        id: u32,
+        pressed: bool,
+    },
+    /// Voice from one listening session, numbered so a late word from an old one is ignored.
+    Heard {
+        session: u64,
+        heard: Heard,
+    },
 }
 
 /// Sends events to the UI and wakes it so they are handled at once.
