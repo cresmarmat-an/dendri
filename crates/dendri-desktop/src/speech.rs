@@ -16,6 +16,8 @@ use std::thread;
 pub enum Heard {
     /// Words so far; later ones may still change.
     Partial(String),
+    /// Everything said so far, after a pause; these words will not change.
+    Settled(String),
     /// Everything said, once listening stops.
     Final(String),
     /// Listening could not start or ended early.
@@ -267,7 +269,7 @@ mod imp {
             let text = result.Text()?.to_string_lossy();
             if let Ok(mut shared) = result_shared.lock() {
                 shared.phrases.push(text);
-                result_sink(Heard::Partial(join(&shared.phrases, None)));
+                result_sink(Heard::Settled(join(&shared.phrases, None)));
             }
             Ok(())
         });

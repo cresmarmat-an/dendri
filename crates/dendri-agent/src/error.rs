@@ -30,6 +30,10 @@ pub enum AgentError {
     BadArguments { tool: String, detail: String },
     #[error("you declined {0}")]
     Declined(String),
+    #[error(
+        "not done: the user kept talking and added \"{0}\"; decide again with their whole request"
+    )]
+    HeardMore(String),
     #[error("stopped because you moved the mouse")]
     UserTookOver,
     #[error("stopped")]

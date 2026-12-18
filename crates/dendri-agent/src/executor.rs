@@ -5,7 +5,7 @@ use std::thread;
 use async_trait::async_trait;
 use dendri_desktop::Desktop;
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::mark::MarkStage;
@@ -62,6 +62,10 @@ pub struct Executor {
     events: broadcast::Sender<RunEvent>,
     /// The run tool calls belong to; cancelling it refuses further calls.
     run: Arc<std::sync::Mutex<CancellationToken>>,
+    /// The user is still speaking, so actions wait for the rest of the request.
+    talking: Arc<watch::Sender<bool>>,
+    /// Words the user said after the run started, not yet passed to the model.
+    heard: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// Room for tool events a slow listener has not read yet.
@@ -106,6 +110,8 @@ impl Executor {
             serial: Arc::new(Mutex::new(())),
             events,
             run: Arc::new(std::sync::Mutex::new(CancellationToken::new())),
+            talking: Arc::new(watch::channel(false).0),
+            heard: Arc::new(std::sync::Mutex::new(Vec::new())),
         })
     }
 
@@ -131,6 +137,48 @@ impl Executor {
         let _ = self.sender.send(Message::Reset);
         if let Ok(mut run) = self.run.lock() {
             *run = cancel;
+        }
+        self.take_heard();
+    }
+
+    /** Says whether the user is still speaking. While they are, the model may
+    look and point but every action waits until they stop. */
+    pub fn set_talking(&self, talking: bool) {
+        self.talking.send_if_modified(|now| {
+            let changed = *now != talking;
+            *now = talking;
+            changed
+        });
+    }
+
+    /// Words the user added during the run, handed to the model with its next tool result.
+    pub fn hear_more(&self, words: &str) {
+        let words = words.trim();
+        if words.is_empty() {
+            return;
+        }
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push(words.to_owned());
+        }
+    }
+
+    /// Takes the words the model has not been given yet, joined into one line.
+    pub fn take_heard(&self) -> Option<String> {
+        let mut heard = self.heard.lock().ok()?;
+        if heard.is_empty() {
+            return None;
+        }
+        Some(std::mem::take(&mut *heard).join(" "))
+    }
+
+    /// Holds an action until the user stops speaking, or the run ends.
+    async fn wait_until_quiet(&self, run: &CancellationToken) -> Result<(), AgentError> {
+        let mut talking = self.talking.subscribe();
+        tokio::select! {
+            quiet = talking.wait_for(|talking| !*talking) => quiet
+                .map(|_| ())
+                .map_err(|_| AgentError::Protocol("the talking signal closed".into())),
+            () = run.cancelled() => Err(AgentError::Cancelled),
         }
     }
 
@@ -158,7 +206,10 @@ impl Executor {
         let summary = self.summarize(name, &args);
         let intent = tool::intent(&args);
         let _ = self.events.send(RunEvent::ToolStarted { summary, intent });
-        let result = self.call_quietly(name, args).await;
+        let mut result = self.call_quietly(name, args).await;
+        if let (Ok(output), Some(words)) = (&mut result, self.take_heard()) {
+            output.text = format!("{} {}", output.text, heard_note(&words));
+        }
         let detail = match &result {
             Ok(output) => output.text.clone(),
             Err(error) => error.to_string(),
@@ -182,9 +233,17 @@ impl Executor {
         if run.is_cancelled() {
             return Err(AgentError::Cancelled);
         }
+        let acting = tool.kind == ToolKind::Act;
+        if acting {
+            self.wait_until_quiet(&run).await?;
+            /* Words that came after the model chose this action may change it, so
+            the model hears them before anything is done. */
+            if let Some(words) = self.take_heard() {
+                return Err(AgentError::HeardMore(words));
+            }
+        }
         let _turn = self.serial.lock().await;
         let control = self.control().await;
-        let acting = tool.kind == ToolKind::Act;
         if acting && control.mode == ControlMode::Ask {
             let summary = (tool.summarize)(&args);
             let request = ApprovalRequest {
@@ -219,6 +278,11 @@ impl Executor {
             .await
             .map_err(|_| AgentError::Protocol("the tool thread dropped a call".into()))?
     }
+}
+
+/// How words the user added mid-run reach the model, after a tool's own result.
+fn heard_note(words: &str) -> String {
+    format!("Meanwhile the user added: \"{words}\". Fold it into the task.")
 }
 
 fn tool_thread(

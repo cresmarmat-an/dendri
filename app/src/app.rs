@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use dendri_agent::{AgentSettings, ControlSettings};
 use dendri_core::{AppPaths, SettingsStore, Theme};
+use dendri_desktop::speech::Heard;
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
@@ -22,9 +23,9 @@ use crate::pointer_layer::{LayerView, PointerLayer};
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
-use crate::state::{Conversation, ModelCatalog, VoiceState};
+use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
 use crate::ui_settings::UiSettings;
-use crate::voice::{AfterHeard, Voice};
+use crate::voice::{follow_up, AfterHeard, Voice, VoicePolicy};
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -154,7 +155,7 @@ impl DendriApp {
                 self.pick_first_model();
             }
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
-            UiEvent::RunFinished(result) => self.conversation.finish(result),
+            UiEvent::RunFinished(result) => self.finished(result),
             UiEvent::Approval { request, reply } => {
                 self.conversation.ask(request, reply);
                 self.prompt.show_bar();
@@ -169,21 +170,60 @@ impl DendriApp {
                     self.prompt.toggle();
                     self.dock.wake();
                 }
-                (Some(HotkeyAction::Stop), true) => self.conversation.stop(),
+                (Some(HotkeyAction::Stop), true) => self.stop_run(),
                 (Some(HotkeyAction::Voice), true) => self.start_voice(),
                 (Some(HotkeyAction::Voice), false) => self.voice.finish(),
                 _ => {}
             },
-            UiEvent::EscapeTwice => self.conversation.stop(),
-            UiEvent::Heard { session, heard } => {
-                let sends = self.ui_settings.voice_sends;
-                let after = self
-                    .voice
-                    .hear(session, heard, &mut self.conversation, sends);
-                if after == AfterHeard::Send {
-                    self.send();
-                }
+            UiEvent::EscapeTwice => self.stop_run(),
+            UiEvent::Heard { session, heard } => self.heard(session, heard),
+        }
+    }
+
+    /// Stops the run and any listening, so nothing said mid-sentence starts it again.
+    fn stop_run(&mut self) {
+        self.voice.cancel(&mut self.conversation);
+        self.conversation.stop();
+    }
+
+    /// Puts heard words in the draft, and into a run when they should go there now.
+    fn heard(&mut self, session: u64, heard: Heard) {
+        let policy = VoicePolicy {
+            sends: self.ui_settings.voice_sends,
+            act_while_talking: self.ui_settings.act_while_talking,
+        };
+        match self
+            .voice
+            .hear(session, heard, &mut self.conversation, policy)
+        {
+            AfterHeard::Nothing => {}
+            AfterHeard::Send => {
+                self.send();
+                self.voice.handed(self.conversation.is_running());
             }
+            AfterHeard::Add(words) => {
+                self.services.hear_more(&words);
+                self.conversation.draft.clear();
+                self.voice.handed(true);
+            }
+        }
+    }
+
+    /** Ends the run. Words said during it that the model never got, because it
+    finished first, become a follow-up: sent on, unless the user stopped the run. */
+    fn finished(&mut self, result: Result<String, String>) {
+        self.conversation.finish(result);
+        let Some(words) = self.services.unheard() else {
+            return;
+        };
+        if self.voice.is_listening() {
+            self.voice.keep(&words);
+            return;
+        }
+        self.conversation.draft = follow_up(&words);
+        let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
+        if self.ui_settings.voice_sends && !stopped {
+            self.send();
         }
     }
 
@@ -348,7 +388,7 @@ impl DendriApp {
         for action in actions {
             match action {
                 PromptAction::Send => self.send(),
-                PromptAction::Stop => self.conversation.stop(),
+                PromptAction::Stop => self.stop_run(),
                 PromptAction::OpenSettings => self.settings_window.show_window(),
                 PromptAction::Close => self.prompt.close(),
                 PromptAction::OpenModels => self.settings_window.show_page("models"),
@@ -384,6 +424,8 @@ impl eframe::App for DendriApp {
         }
         self.run_commands(ctx);
         self.watch_escape();
+        self.services
+            .set_talking(self.ui_settings.act_while_talking && self.voice.is_listening());
         self.save_soon();
         self.shield(false);
         if self.settings.is_dirty() {

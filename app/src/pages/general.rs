@@ -148,6 +148,18 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui_settings.voice_sends = sends;
             page.update::<UiSettings>(|settings| settings.voice_sends = sends);
         }
+        let mut early = ui_settings.act_while_talking;
+        widgets::setting_row(
+            ui,
+            look,
+            "Start while I'm talking",
+            "Dendri starts planning at your first pause and hears the rest as you go. It only clicks or types once you stop talking.",
+            |ui| widgets::toggle(ui, look, &mut early),
+        );
+        if early != ui_settings.act_while_talking {
+            ui_settings.act_while_talking = early;
+            page.update::<UiSettings>(|settings| settings.act_while_talking = early);
+        }
         for problem in page.hotkey_problems {
             ui.add_space(look.theme.spacing.tight);
             ui.colored_label(

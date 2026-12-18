@@ -73,6 +73,12 @@ words land in the prompt and are sent; turn that off in Settings, General to rev
 first. If Windows' online speech recognition is off, or the microphone is blocked, Dendri says
 which one and opens the right Windows settings page with one click.
 
+Dendri does not wait for you to finish. At your first pause it starts on what you said so far,
+looking at the screen and planning, and every later phrase is handed to it as you speak. It
+only clicks, types or drags once you stop talking, so half a sentence never turns into an
+action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
+with **Start while I'm talking** in Settings, General.
+
 All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
 that is still running, already owns one, Settings says which and offers a free shortcut you can
 switch to with one click. Only one Dendri runs at a time: opening it again brings the running

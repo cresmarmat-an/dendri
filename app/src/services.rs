@@ -161,6 +161,21 @@ impl Services {
             .spawn(async move { executor.set_control(control).await });
     }
 
+    /// Tells tool calls whether the user is still speaking, so actions wait for the rest.
+    pub fn set_talking(&self, talking: bool) {
+        self.executor.set_talking(talking);
+    }
+
+    /// Passes words said during a run to the model with its next tool result.
+    pub fn hear_more(&self, words: &str) {
+        self.executor.hear_more(words);
+    }
+
+    /// Words said during the last run that the model never got, because it finished first.
+    pub fn unheard(&self) -> Option<String> {
+        self.executor.take_heard()
+    }
+
     /// Starts a run. The returned token stops it.
     pub fn run(&self, spec: RunSpec) -> Result<CancellationToken, String> {
         let provider = self

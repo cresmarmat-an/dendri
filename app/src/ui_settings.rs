@@ -45,6 +45,8 @@ pub struct UiSettings {
     pub voice_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
     pub voice_sends: bool,
+    /// Starts working at the first pause while talking and hands it the rest as it comes.
+    pub act_while_talking: bool,
     /// Draws Dendri's pointer, clicks and highlights over other apps while it works.
     pub show_pointer: bool,
     /// Seconds a box Dendri draws around something stays on screen.
@@ -81,6 +83,7 @@ impl Default for UiSettings {
             escape_twice_ms: 450,
             voice_hotkey: "Ctrl+Alt+V".into(),
             voice_sends: true,
+            act_while_talking: true,
             show_pointer: true,
             highlight_secs: 8.0,
             renderer: RendererChoice::Glow,
