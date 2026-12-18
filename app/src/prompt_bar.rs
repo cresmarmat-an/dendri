@@ -257,15 +257,17 @@ impl PromptBar {
         let holding = ctx.input(|input| input.pointer.any_down());
         // Without a system cursor reading the window keeps every click, as before.
         let passthrough = over_content == Some(false) && !holding;
-        /* Set every pass while clicks fall through: the windowing library may reset
-        the window's style, and setting a style it already has changes nothing. */
-        if passthrough != self.passthrough || passthrough {
-            if !dendri_desktop::set_click_through(TITLE, passthrough)
-                && passthrough != self.passthrough
-            {
+        /* Set only on a change: the window keeps it even when the windowing library
+        restyles it. On Windows the library's own switch blanks the window, so a window
+        that is not ready yet is simply tried again on the next pass. */
+        if passthrough != self.passthrough {
+            let applied = dendri_desktop::set_click_through(TITLE, passthrough);
+            if !applied && !cfg!(windows) {
                 ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
             }
-            self.passthrough = passthrough;
+            if applied || !cfg!(windows) {
+                self.passthrough = passthrough;
+            }
         }
         if self.passthrough {
             ctx.request_repaint_after(PASSTHROUGH_POLL);

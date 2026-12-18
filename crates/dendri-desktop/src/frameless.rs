@@ -1,0 +1,502 @@
+/*!
+    Keeps Dendri's frameless windows truly frameless, and lets clicks fall
+    through the clear parts of a window that asks for it.
+
+    winit never makes a plain popup window. Even a window without decorations
+    keeps a caption, a system menu and minimize and maximize boxes; winit only
+    hides them by shrinking the frame to nothing, and it writes that full style
+    back every time one of its window flags changes. Whenever Windows paints the
+    frame itself (on every focus change, title change or frame recalculation)
+    those buttons can flash over the window. On top of that, winit's click-through
+    switch adds and removes the layered style without setting layered attributes,
+    which blanks the window on every switch.
+
+    So each frameless Dendri window gets a window procedure in front of winit's
+    that rewrites every style change into a caption-less popup, keeps the
+    click-through bits it was asked for, and never lets Windows paint a frame.
+    winit still sees every message it needs. This is the Windows counterpart of a
+    borderless panel that is never resized or restyled after it is made.
+*/
+
+#[cfg(windows)]
+mod imp {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMSBT_NONE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
+        IsWindowVisible, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
+        GWL_EXSTYLE, GWL_STYLE, LWA_COLORKEY, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_LONG_PTR_INDEX,
+        WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION,
+        WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_STATICEDGE,
+        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+        WS_THICKFRAME,
+    };
+
+    use crate::own::{own_window_titled, own_windows};
+
+    /// Magenta as COLORREF (0x00BBGGRR): a color Dendri never paints.
+    const UNUSED_KEY: u32 = 0x00FF_00FF;
+    const OPAQUE: u8 = 255;
+    /// Pixels a frameless window's client area may differ from its outer size.
+    const FRAMELESS_SLACK: i32 = 2;
+    /// Tells the default handling of `WM_NCACTIVATE` not to repaint the frame.
+    const NO_FRAME_REPAINT: isize = -1;
+
+    /// Style bits that make a frame, a caption or its buttons.
+    const FRAME_BITS: u32 = WS_CAPTION.0
+        | WS_BORDER.0
+        | WS_DLGFRAME.0
+        | WS_THICKFRAME.0
+        | WS_SYSMENU.0
+        | WS_MINIMIZEBOX.0
+        | WS_MAXIMIZEBOX.0;
+    /// Extended style bits that draw an edge around the window.
+    const EDGE_BITS: u32 =
+        WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0 | WS_EX_DLGMODALFRAME.0 | WS_EX_STATICEDGE.0;
+
+    #[derive(Clone, Copy)]
+    struct Guarded {
+        /// winit's window procedure, which still gets every message.
+        original: isize,
+        /// Whether clicks fall through; `None` until the app asks.
+        click_through: Option<bool>,
+    }
+
+    static GUARDED: LazyLock<Mutex<HashMap<isize, Guarded>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    fn guarded() -> MutexGuard<'static, HashMap<isize, Guarded>> {
+        // The map holds plain numbers, so a panic elsewhere cannot leave it broken.
+        GUARDED.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn key(hwnd: HWND) -> isize {
+        hwnd.0 as isize
+    }
+
+    pub(super) fn frameless_style(style: u32) -> u32 {
+        (style & !FRAME_BITS) | WS_POPUP.0
+    }
+
+    pub(super) fn frameless_ex_style(style: u32, click_through: Option<bool>) -> u32 {
+        let mut style = style & !EDGE_BITS;
+        if let Some(through) = click_through {
+            style |= WS_EX_LAYERED.0;
+            if through {
+                style |= WS_EX_TRANSPARENT.0;
+            } else {
+                style &= !WS_EX_TRANSPARENT.0;
+            }
+        }
+        style
+    }
+
+    unsafe extern "system" fn guard_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // Copied out so the lock is not held while winit handles the message.
+        let Some(entry) = guarded().get(&key(hwnd)).copied() else {
+            // SAFETY: default handling for a window whose guard is already gone.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        };
+        // SAFETY: `original` was read from this window's GWLP_WNDPROC before it was replaced.
+        let original: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(entry.original) };
+        let mut lparam = lparam;
+        match message {
+            // There is no frame to paint, and painting one is what flashes the buttons.
+            WM_NCPAINT => return LRESULT(0),
+            // winit tracks focus here; the default handling must not repaint the frame.
+            WM_NCACTIVATE => lparam = LPARAM(NO_FRAME_REPAINT),
+            WM_STYLECHANGING => {
+                // SAFETY: for WM_STYLECHANGING, lParam points to a STYLESTRUCT the system owns for this call.
+                let change = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
+                let which = wparam.0 as i32;
+                if which == GWL_STYLE.0 {
+                    change.styleNew = frameless_style(change.styleNew);
+                } else if which == GWL_EXSTYLE.0 {
+                    change.styleNew = frameless_ex_style(change.styleNew, entry.click_through);
+                }
+            }
+            WM_NCDESTROY => {
+                guarded().remove(&key(hwnd));
+            }
+            _ => {}
+        }
+        // SAFETY: forwarding to the procedure this window had before the guard.
+        unsafe { CallWindowProcW(original, hwnd, message, wparam, lparam) }
+    }
+
+    fn read(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> isize {
+        // SAFETY: reading a long of a window this process owns.
+        unsafe { GetWindowLongPtrW(hwnd, index) }
+    }
+
+    /// Writes a style back as it is, so the guard rewrites it, and redraws nothing else.
+    fn restyle(hwnd: HWND) {
+        for index in [GWL_STYLE, GWL_EXSTYLE] {
+            let current = read(hwnd, index);
+            // SAFETY: the guard filters the value; the window belongs to this process.
+            unsafe { SetWindowLongPtrW(hwnd, index, current) };
+        }
+        // SAFETY: recalculates the (now empty) frame without moving, sizing or activating.
+        let result = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED
+                    | SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOOWNERZORDER
+                    | SWP_NOACTIVATE,
+            )
+        };
+        if let Err(error) = result {
+            tracing::debug!("frame recalculation skipped: {error}");
+        }
+    }
+
+    fn set_attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) {
+        // SAFETY: `value` lives across the call and its size is passed alongside it.
+        let result = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                &value as *const T as *const c_void,
+                std::mem::size_of::<T>() as u32,
+            )
+        };
+        // Windows 10 lacks the corner, border and backdrop attributes; that is fine.
+        if let Err(error) = result {
+            tracing::debug!("window attribute {} not applied: {error}", attribute.0);
+        }
+    }
+
+    /// Puts the guard in front of a window's procedure. Returns false when it already has one.
+    pub(super) fn guard(hwnd: HWND) -> bool {
+        let original = read(hwnd, GWLP_WNDPROC);
+        if original == guard_proc as *const () as isize {
+            return false;
+        }
+        {
+            let mut map = guarded();
+            if map.contains_key(&key(hwnd)) {
+                return false;
+            }
+            // Stored before the switch, so the first message through the guard finds it.
+            map.insert(
+                key(hwnd),
+                Guarded {
+                    original,
+                    click_through: None,
+                },
+            );
+        }
+        // SAFETY: replaces the procedure of a window this process owns, on its own thread.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, guard_proc as *const () as isize) };
+        restyle(hwnd);
+        set_attribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            windows::core::BOOL(1),
+        );
+        set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
+        set_attribute(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+        set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+        true
+    }
+
+    /// Sets click-through on a guarded window. Returns false when it has no guard.
+    pub(super) fn set_through(hwnd: HWND, through: bool) -> bool {
+        let before = {
+            let mut map = guarded();
+            let Some(entry) = map.get_mut(&key(hwnd)) else {
+                return false;
+            };
+            entry.click_through.replace(through)
+        };
+        if before == Some(through) {
+            return true;
+        }
+        let was_layered = read(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0;
+        let current = read(hwnd, GWL_EXSTYLE);
+        // SAFETY: the guard turns this into the wanted click-through bits.
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current) };
+        if !was_layered {
+            /* A layered window is not drawn until its attributes are set, so they are
+            set the moment it becomes layered. A color key nothing draws keeps the
+            per-pixel transparency the window already has. */
+            // SAFETY: `hwnd` is a live window of this process that is now layered.
+            let result = unsafe {
+                SetLayeredWindowAttributes(hwnd, COLORREF(UNUSED_KEY), OPAQUE, LWA_COLORKEY)
+            };
+            if let Err(error) = result {
+                tracing::warn!("could not keep a click-through window visible: {error}");
+            }
+        }
+        true
+    }
+
+    fn size(rect: &RECT) -> (i32, i32) {
+        (rect.right - rect.left, rect.bottom - rect.top)
+    }
+
+    /// A window counts as frameless when its client area fills its outer rectangle.
+    fn is_frameless(hwnd: HWND) -> bool {
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        // SAFETY: both rects are valid out pointers and `hwnd` belongs to this process.
+        let measured = unsafe { GetWindowRect(hwnd, &mut outer).is_ok() }
+            && unsafe { GetClientRect(hwnd, &mut client).is_ok() };
+        if !measured {
+            return false;
+        }
+        let ((outer_w, outer_h), (client_w, client_h)) = (size(&outer), size(&client));
+        (outer_w - client_w).abs() <= FRAMELESS_SLACK
+            && (outer_h - client_h).abs() <= FRAMELESS_SLACK
+    }
+
+    fn eligible(hwnd: HWND) -> bool {
+        // SAFETY: query on a window handle from this process.
+        unsafe { IsWindowVisible(hwnd) }.as_bool() && is_frameless(hwnd)
+    }
+
+    pub fn guard_all() -> usize {
+        let mut newly = 0;
+        for hwnd in own_windows() {
+            let known = guarded().contains_key(&key(hwnd));
+            if !known && eligible(hwnd) && guard(hwnd) {
+                newly += 1;
+            }
+        }
+        newly
+    }
+
+    pub fn click_through(title: &str, through: bool) -> bool {
+        let Some(hwnd) = own_window_titled(title) else {
+            return false;
+        };
+        if !guarded().contains_key(&key(hwnd)) && (!eligible(hwnd) || !guard(hwnd)) {
+            return false;
+        }
+        set_through(hwnd, through)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_guarded(hwnd: HWND) -> bool {
+        guarded().contains_key(&key(hwnd))
+    }
+
+    #[cfg(test)]
+    pub(super) fn style_of(
+        hwnd: HWND,
+    ) -> (
+        windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
+        windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE,
+    ) {
+        use windows::Win32::UI::WindowsAndMessaging::{WINDOW_EX_STYLE, WINDOW_STYLE};
+        (
+            WINDOW_STYLE(read(hwnd, GWL_STYLE) as u32),
+            WINDOW_EX_STYLE(read(hwnd, GWL_EXSTYLE) as u32),
+        )
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub fn guard_all() -> usize {
+        0
+    }
+
+    pub fn click_through(_title: &str, _through: bool) -> bool {
+        false
+    }
+}
+
+/**
+    Makes every visible frameless Dendri window a caption-less popup that stays
+    that way, and returns how many were newly guarded. Each window is guarded
+    once; calling again only reaches windows opened since.
+*/
+pub fn guard_frameless_windows() -> usize {
+    imp::guard_all()
+}
+
+/**
+    Makes the Dendri window with this title let clicks through, or catch them
+    again. Returns false when there is no such window or this system needs the
+    windowing library's own switch instead.
+*/
+pub fn set_click_through(title: &str, through: bool) -> bool {
+    imp::click_through(title, through)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+
+    use windows::core::w;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SendMessageW,
+        SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_NCACTIVATE, WM_NCPAINT,
+        WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+    };
+
+    use super::imp;
+
+    /// Frame paints that got past the guard to the window's own procedure.
+    static FRAME_PAINTS: AtomicUsize = AtomicUsize::new(0);
+    /// The lParam the window's own procedure last saw with WM_NCACTIVATE.
+    static ACTIVATE_LPARAM: AtomicIsize = AtomicIsize::new(0);
+    /// Rounds of churn that winit and the system put a window through.
+    const CHURN_ROUNDS: usize = 200;
+
+    unsafe extern "system" fn counting_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match message {
+            WM_NCPAINT => {
+                FRAME_PAINTS.fetch_add(1, Ordering::SeqCst);
+            }
+            WM_NCACTIVATE => ACTIVATE_LPARAM.store(lparam.0, Ordering::SeqCst),
+            _ => {}
+        }
+        // SAFETY: default handling for the test window.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    /// A window styled the way winit styles an undecorated one.
+    fn winit_like_window() -> HWND {
+        let class = w!("DendriFramelessTest");
+        let description = WNDCLASSW {
+            lpfnWndProc: Some(counting_proc),
+            lpszClassName: class,
+            ..Default::default()
+        };
+        // SAFETY: the class struct is valid; registering twice only fails harmlessly.
+        unsafe { RegisterClassW(&description) };
+        // SAFETY: plain window creation with a registered class and no parent.
+        unsafe {
+            CreateWindowExW(
+                WS_EX_WINDOWEDGE,
+                class,
+                w!("Dendri frameless test"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                -3000,
+                -3000,
+                120,
+                80,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("the test window opens")
+    }
+
+    fn frame_bits(hwnd: HWND) -> u32 {
+        let (style, _) = imp::style_of(hwnd);
+        style.0 & (WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)
+    }
+
+    #[test]
+    fn a_guarded_window_never_gets_its_frame_back() {
+        let hwnd = winit_like_window();
+        assert!(imp::guard(hwnd));
+        assert!(!imp::guard(hwnd), "a window is guarded once");
+        assert_eq!(frame_bits(hwnd), 0);
+        assert_ne!(imp::style_of(hwnd).0 .0 & WS_POPUP.0, 0);
+
+        assert!(imp::set_through(hwnd, true));
+        FRAME_PAINTS.store(0, Ordering::SeqCst);
+        for round in 0..CHURN_ROUNDS {
+            // What winit does whenever one of its window flags changes.
+            let caption = (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize;
+            // SAFETY: test window owned by this thread.
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, caption);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_WINDOWEDGE.0 as isize);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                // Focus changes and title changes, which paint the frame by default.
+                SendMessageW(
+                    hwnd,
+                    WM_NCACTIVATE,
+                    Some(WPARAM(round % 2)),
+                    Some(LPARAM(0)),
+                );
+                SendMessageW(hwnd, WM_NCPAINT, Some(WPARAM(1)), Some(LPARAM(0)));
+                SendMessageW(
+                    hwnd,
+                    WM_SETTEXT,
+                    None,
+                    Some(LPARAM(w!("Dendri frameless test").as_ptr() as isize)),
+                );
+            }
+            assert_eq!(frame_bits(hwnd), 0, "frame came back in round {round}");
+            let WINDOW_EX_STYLE(extended) = imp::style_of(hwnd).1;
+            assert_eq!(extended & WS_EX_WINDOWEDGE.0, 0);
+            assert_ne!(
+                extended & WS_EX_LAYERED.0,
+                0,
+                "layered was dropped in round {round}"
+            );
+            assert_ne!(extended & WS_EX_TRANSPARENT.0, 0);
+        }
+        assert_eq!(
+            FRAME_PAINTS.load(Ordering::SeqCst),
+            0,
+            "Windows painted a frame over the window"
+        );
+        assert_eq!(ACTIVATE_LPARAM.load(Ordering::SeqCst), -1);
+
+        assert!(imp::set_through(hwnd, false));
+        assert_eq!(imp::style_of(hwnd).1 .0 & WS_EX_TRANSPARENT.0, 0);
+
+        // SAFETY: destroying the test window on its own thread.
+        unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
+        assert!(!imp::is_guarded(hwnd), "a closed window's guard is dropped");
+    }
+
+    #[test]
+    fn frameless_styles_drop_every_frame_bit() {
+        let caption = (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0;
+        let style = imp::frameless_style(caption);
+        assert_eq!(style & WS_CAPTION.0, 0);
+        assert_eq!(style & WS_SYSMENU.0, 0);
+        assert_ne!(style & WS_POPUP.0, 0);
+        assert_ne!(style & WS_VISIBLE.0, 0);
+        let untouched = imp::frameless_ex_style(WS_EX_WINDOWEDGE.0 | WS_EX_LAYERED.0, None);
+        assert_eq!(untouched, WS_EX_LAYERED.0);
+    }
+}

@@ -5,6 +5,7 @@
 - Dendri, a violet vinyl toy, peeks out from the screen edge with a tilt, waves on hover, dozes when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.
 - The prompt bar is one clean row beside Dendri: the prompt, send, voice and settings, with Dendri's progress as bubbles underneath and no window behind any of it. You pick the model in Settings, where the list shows only the models each CLI or API reports.
 - Memory: Dendri keeps one-line notes about how you work, on your computer only, and sends the ones that fit each request. Settings, Memory shows every note to edit or delete, forgets everything on request and can be switched off. Anything that looks like a password, key, code or account number is never kept.
+- Dendri's windows are plain borderless popups from the first frame and stay that way, so no title bar, frame or window buttons ever flash over Dendri or the bar. A Windows test restyles a window 200 times the way the windowing library does and fails if a frame comes back or gets painted.
 - Only one Dendri runs at a time, and a shortcut another app already owns comes with a free one to switch to in one click.
 - A run that ends without a reply now says why, with what the CLI printed, instead of doing nothing.
 - Providers for the Claude Code, Codex and Antigravity CLIs, and for your own Anthropic or OpenAI-compatible API keys, kept in Windows Credential Manager.

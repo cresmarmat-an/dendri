@@ -296,7 +296,7 @@ impl DendriApp {
             .is_none_or(|last| last.elapsed() >= SHIELD_INTERVAL);
         if force || due {
             dendri_desktop::exclude_own_windows_from_capture();
-            dendri_desktop::flatten_frameless_windows();
+            dendri_desktop::guard_frameless_windows();
             self.last_shield = Some(Instant::now());
         }
     }
