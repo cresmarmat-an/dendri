@@ -25,7 +25,7 @@ mod ui_settings;
 mod voice;
 mod widgets;
 
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,19 +45,35 @@ const FAILURE_TITLE: &str = "Dendri could not keep running";
 /// Per user session, so two people signed in to one PC each get their own Dendri.
 const SINGLE_INSTANCE_LOCK: &str = "Local\\Dendri.SingleInstance";
 const DEFAULT_LOG_FILTER: &str = "info,wgpu=warn,naga=warn,eframe=warn";
+/** Forces a renderer (`glow` or `wgpu`) for one run. Dendri sets it itself when
+it starts again with the other renderer, and a forced run never falls back. */
+const RENDERER_ENV: &str = "DENDRI_RENDERER";
 
 /// Where this run writes its log, once the file is open.
 static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 /// Only the first crash gets a message box; a second one while it shows would bury it.
 static CRASH_SHOWN: AtomicBool = AtomicBool::new(false);
+/// Set once the renderer works and the app is built, so a later error is not blamed on the renderer.
+static WINDOW_UP: AtomicBool = AtomicBool::new(false);
+
+/// How a run ended without an error.
+enum Ended {
+    Closed,
+    /// The renderer could not start on this PC; start again with this one.
+    Retry(RendererChoice),
+}
 
 fn main() -> ExitCode {
     install_crash_report();
-    match run() {
-        Ok(()) => {
+    let outcome = run().and_then(|ended| match ended {
+        Ended::Closed => {
             tracing::info!("Dendri closed");
-            ExitCode::SUCCESS
+            Ok(())
         }
+        Ended::Retry(renderer) => relaunch(renderer),
+    });
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("Dendri could not start: {error:#}");
             tell_user(&format!("Dendri could not start.\n\n{error:#}"));
@@ -66,7 +82,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> anyhow::Result<()> {
+fn run() -> anyhow::Result<Ended> {
     let paths = AppPaths::resolve().context("could not find the app data folders")?;
     paths
         .ensure()
@@ -82,7 +98,7 @@ fn run() -> anyhow::Result<()> {
         dendri_desktop::Instance::First(guard) => guard,
         dendri_desktop::Instance::AlreadyRunning => {
             tracing::info!("Dendri is already running; brought it forward and quit");
-            return Ok(());
+            return Ok(Ended::Closed);
         }
     };
 
@@ -92,7 +108,12 @@ fn run() -> anyhow::Result<()> {
         tracing::warn!(%error, "theme file has a problem; using the built-in look");
         Theme::built_in()
     });
-    let ui_settings: UiSettings = settings.get();
+    let forced = forced_renderer();
+    let mut ui_settings: UiSettings = settings.get();
+    if let Some(renderer) = forced {
+        ui_settings.renderer = renderer;
+    }
+    let renderer = ui_settings.renderer;
     let options = native_options(&ui_settings);
     tracing::info!(
         renderer = ?ui_settings.renderer,
@@ -100,22 +121,84 @@ fn run() -> anyhow::Result<()> {
         size = ?options.viewport.inner_size,
         "opening the window"
     );
-    let startup = Startup {
+    let mut startup = Startup {
         paths,
         settings,
         theme,
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         WINDOW_TITLE,
         options,
         Box::new(move |creation| {
+            // eframe builds the renderer before the app, so reaching here means it works.
+            if forced.is_some() {
+                remember_renderer(&mut startup.settings, renderer);
+            }
             let app = DendriApp::new(&creation.egui_ctx, startup)?;
+            WINDOW_UP.store(true, Ordering::SeqCst);
             tracing::info!("window is up");
             Ok(Box::new(app))
         }),
-    )
-    .map_err(|error| anyhow::anyhow!("the window could not start: {error}"))
+    );
+    match result {
+        Ok(()) => Ok(Ended::Closed),
+        Err(error) if forced.is_none() && !WINDOW_UP.load(Ordering::SeqCst) => {
+            tracing::warn!(
+                failed = renderer.name(),
+                next = renderer.other().name(),
+                "the renderer could not start: {error}"
+            );
+            Ok(Ended::Retry(renderer.other()))
+        }
+        Err(error) => Err(anyhow::anyhow!(
+            "the window could not start with the {} renderer: {error}",
+            renderer.name()
+        )),
+    }
+}
+
+/// The renderer `DENDRI_RENDERER` asks for, if it names one.
+fn forced_renderer() -> Option<RendererChoice> {
+    let value = std::env::var(RENDERER_ENV).ok()?;
+    let renderer = RendererChoice::from_name(&value);
+    if renderer.is_none() {
+        tracing::warn!("{RENDERER_ENV}={value} is not a renderer; using the setting");
+    }
+    renderer
+}
+
+/// Keeps a renderer that just worked, so the next start goes straight to it.
+fn remember_renderer(settings: &mut SettingsStore, renderer: RendererChoice) {
+    let saved = settings
+        .update::<UiSettings>(|ui| ui.renderer = renderer)
+        .and_then(|()| settings.save());
+    match saved {
+        Ok(()) => tracing::info!(renderer = renderer.name(), "renderer saved for next time"),
+        Err(error) => tracing::warn!(%error, "could not save the renderer that worked"),
+    }
+}
+
+/** Starts Dendri again with `renderer`. A process can open only one event loop,
+so the other renderer needs a fresh process. This one has already let go of the
+single-instance lock, so the new one starts normally. */
+fn relaunch(renderer: RendererChoice) -> anyhow::Result<()> {
+    let exe = std::env::current_exe().context("could not find dendri.exe to start it again")?;
+    std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env(RENDERER_ENV, renderer.name())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "could not start Dendri again with the {} renderer",
+                renderer.name()
+            )
+        })?;
+    tracing::info!(
+        renderer = renderer.name(),
+        "started again with the other renderer"
+    );
+    Ok(())
 }
 
 /** Logs any panic with where it happened, then tells the user, so a crash is
@@ -184,7 +267,16 @@ fn start_logging(paths: &AppPaths) {
         .with_ansi(false);
     let log_dir = paths.log_dir();
     let log_path = log_dir.join(LOG_FILE);
-    let opened = std::fs::create_dir_all(&log_dir).and_then(|()| File::create(&log_path));
+    // A forced run is usually the relaunch, which keeps the first attempt's lines.
+    let append = std::env::var_os(RENDERER_ENV).is_some();
+    let opened = std::fs::create_dir_all(&log_dir).and_then(|()| {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(append)
+            .truncate(!append)
+            .open(&log_path)
+    });
     let result = match opened {
         Ok(file) => {
             // Logging starts once per process, so this is the only write.

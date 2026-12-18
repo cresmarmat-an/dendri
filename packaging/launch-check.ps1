@@ -19,9 +19,12 @@ $process = Start-Process -FilePath $exe -PassThru
 # Reading the handle now keeps the exit code readable after the process ends.
 $null = $process.Handle
 
+# Dendri may start itself again with another renderer, so any dendri process counts.
+function Get-Dendri { Get-Process -Name "dendri" -ErrorAction SilentlyContinue }
+
 $deadline = (Get-Date).AddSeconds($StartSeconds)
 $up = $false
-while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+while ((Get-Date) -lt $deadline -and (Get-Dendri)) {
     Start-Sleep -Seconds 1
     if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch $upLine -Quiet)) {
         $up = $true
@@ -30,7 +33,7 @@ while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
 }
 if ($up) { Start-Sleep -Seconds $StaySeconds }
 
-$alive = -not $process.HasExited
+$alive = [bool](Get-Dendri)
 $failed = (Test-Path $log) -and (Select-String -Path $log -SimpleMatch $failLines -Quiet)
 
 Write-Host "----- dendri.log -----"
@@ -38,9 +41,9 @@ if (Test-Path $log) { Get-Content $log | Write-Host } else { Write-Host "No log 
 Write-Host "----------------------"
 
 if ($alive) {
-    Stop-Process -Id $process.Id -Force
+    Get-Dendri | Stop-Process -Force
 } else {
-    Write-Host ("dendri.exe exited with code 0x{0:X8}" -f $process.ExitCode)
+    Write-Host ("The first dendri.exe exited with code 0x{0:X8}" -f $process.ExitCode)
 }
 
 if (-not $up) { throw "Dendri's window never came up." }

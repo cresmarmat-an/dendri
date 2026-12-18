@@ -31,6 +31,13 @@ The `.msix` file on each release is the Microsoft Store upload. It stays unsigne
 Store signs it, so Windows refuses to install it from a double-click with a certificate error
 such as `0x800B010A`. Use the zip until Dendri is in the Store.
 
+### If Dendri does not start
+
+Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`, and a
+failed start or a crash shows a message that points to it. When the graphics driver cannot run
+Dendri's default renderer (OpenGL), Dendri starts again with Direct3D or Vulkan and keeps that
+choice. To try a renderer yourself, set `DENDRI_RENDERER` to `glow` or `wgpu` before starting it.
+
 ## Models
 
 Dendri talks to the AI tools you already use. You pick the model in Settings, Models, and the

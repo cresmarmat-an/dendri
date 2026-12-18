@@ -22,6 +22,33 @@ pub enum RendererChoice {
     Wgpu,
 }
 
+impl RendererChoice {
+    const ALL: [Self; 2] = [Self::Glow, Self::Wgpu];
+
+    /// The one to try when this one cannot start on this PC.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Glow => Self::Wgpu,
+            Self::Wgpu => Self::Glow,
+        }
+    }
+
+    /// The name used in settings and in the `DENDRI_RENDERER` override.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Glow => "glow",
+            Self::Wgpu => "wgpu",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|choice| choice.name().eq_ignore_ascii_case(name))
+    }
+}
+
 /// How the app's own windows look and behave.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -136,6 +163,23 @@ impl UiSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_names_match_settings_and_fall_back_to_each_other() {
+        for choice in RendererChoice::ALL {
+            let stored = toml::Value::try_from(choice).expect("renderer encodes");
+            assert_eq!(stored.as_str(), Some(choice.name()));
+            assert_eq!(RendererChoice::from_name(choice.name()), Some(choice));
+            assert_ne!(choice.other(), choice);
+            assert_eq!(choice.other().other(), choice);
+        }
+        assert_eq!(
+            RendererChoice::from_name(" WGPU "),
+            Some(RendererChoice::Wgpu)
+        );
+        assert_eq!(RendererChoice::from_name("vulkan"), None);
+        assert_eq!(RendererChoice::from_name(""), None);
+    }
 
     #[test]
     fn defaults_round_trip_through_toml() {
