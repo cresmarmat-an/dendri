@@ -21,8 +21,9 @@ pub fn register() -> Page {
 fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     let mut control: ControlSettings = page.get();
-    let ui_settings: UiSettings = page.get();
+    let mut ui_settings: UiSettings = page.get();
     let before = control.clone();
+    let ui_before = ui_settings.clone();
 
     widgets::card(ui, look, |ui| {
         widgets::heading(ui, look, "Permission");
@@ -156,7 +157,33 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             "Dendri stops after this many actions.",
             |ui| ui.add(Slider::new(&mut control.max_steps, 5..=300)),
         );
+        widgets::setting_row(
+            ui,
+            look,
+            "Show where Dendri points",
+            "Draws its pointer, each click and the boxes it puts around things over your other apps. Clicks pass through, and screenshots leave it out.",
+            |ui| widgets::toggle(ui, look, &mut ui_settings.show_pointer),
+        );
+        if ui_settings.show_pointer {
+            widgets::setting_row(
+                ui,
+                look,
+                "Keep boxes on screen",
+                "How long a box around something Dendri points out stays.",
+                |ui| {
+                    ui.add(
+                        Slider::new(&mut ui_settings.highlight_secs, 2.0..=30.0)
+                            .suffix(" s")
+                            .step_by(1.0),
+                    )
+                },
+            );
+        }
     });
+
+    if ui_settings != ui_before {
+        page.update::<UiSettings>(|stored| *stored = ui_settings);
+    }
 
     if control != before {
         let saved = control.clone();

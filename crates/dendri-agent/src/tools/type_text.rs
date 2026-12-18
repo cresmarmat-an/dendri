@@ -24,6 +24,7 @@ pub fn register() -> ToolSpec {
             let cut = if text.chars().count() > PREVIEW_CHARS { "..." } else { "" };
             format!("Type \"{preview}{cut}\"")
         },
+        mark: None,
         run,
     }
 }

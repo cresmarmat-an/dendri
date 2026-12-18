@@ -1,7 +1,8 @@
 use dendri_desktop::{Button, HiddenOwnWindows};
 use serde_json::{json, Value};
 
-use crate::tool::{integer_or, number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::mark::{point_arg, Mark};
+use crate::tool::{integer_or, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
 pub fn register() -> ToolSpec {
@@ -39,6 +40,12 @@ pub fn register() -> ToolSpec {
                 short(args.get("y"))
             )
         },
+        mark: Some(|context, args| {
+            Ok(Mark::Click {
+                at: point_arg("click", context, args)?,
+                count: count(args),
+            })
+        }),
         run,
     }
 }
@@ -55,10 +62,14 @@ pub fn button(args: &Value) -> Result<Button, AgentError> {
     }
 }
 
+fn count(args: &Value) -> u32 {
+    u32::try_from(integer_or(args, "count", 1)).unwrap_or(1)
+}
+
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
-    let (x, y) = context.to_screen(number("click", args, "x")?, number("click", args, "y")?);
+    let (x, y) = point_arg("click", context, args)?;
     let button = button(args)?;
-    let count = u32::try_from(integer_or(args, "count", 1)).unwrap_or(1);
+    let count = count(args);
     // A click on Dendri's own window would land on Dendri, so step it aside for the click.
     let _aside = dendri_desktop::own_window_at(x, y).then(HiddenOwnWindows::hide);
     context.move_pointer(x, y)?;

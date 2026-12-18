@@ -8,6 +8,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::mark::MarkStage;
 use crate::memory::Memory;
 use crate::provider::RunEvent;
 use crate::settings::{ControlMode, ControlSettings};
@@ -37,6 +38,11 @@ struct Job {
 
 enum Message {
     Run(Job),
+    /// Shows where a call would land while the user decides whether to allow it.
+    Preview {
+        name: &'static str,
+        args: Value,
+    },
     Reset,
 }
 
@@ -185,6 +191,10 @@ impl Executor {
                 tool: tool.name.to_owned(),
                 summary: summary.clone(),
             };
+            let _ = self.sender.send(Message::Preview {
+                name: tool.name,
+                args: args.clone(),
+            });
             let approved = tokio::select! {
                 approved = self.approval.approve(request) => approved,
                 () = run.cancelled() => return Err(AgentError::Cancelled),
@@ -241,15 +251,12 @@ fn tool_thread(
                 context.last_screenshot = None;
                 context.pointer_left_at = None;
             }
+            Message::Preview { name, args } => {
+                send_mark(&tools, &context, name, &args, MarkStage::Planned, &events);
+            }
             Message::Run(job) => {
-                context.control = job.control;
-                let result = run_job(
-                    &tools,
-                    &mut context,
-                    job.name,
-                    &job.args,
-                    job.check_takeover,
-                );
+                context.control = job.control.clone();
+                let result = run_job(&tools, &mut context, &job, &events);
                 if let Some(glimpse) = context.glimpse.take() {
                     let _ = events.send(RunEvent::Looked(glimpse));
                 }
@@ -259,20 +266,49 @@ fn tool_thread(
     }
 }
 
+/** Tells the app where a call lands. A call whose arguments do not map to the
+screen shows nothing here; running it reports the problem to the model. */
+fn send_mark(
+    tools: &HashMap<&'static str, ToolSpec>,
+    context: &ToolContext,
+    name: &str,
+    args: &Value,
+    stage: MarkStage,
+    events: &broadcast::Sender<RunEvent>,
+) {
+    let Some(locate) = tools.get(name).and_then(|tool| tool.mark) else {
+        return;
+    };
+    match locate(context, args) {
+        Ok(mark) => {
+            let _ = events.send(RunEvent::Mark { mark, stage });
+        }
+        Err(error) => tracing::debug!(%error, "no mark for this call"),
+    }
+}
+
 fn run_job(
     tools: &HashMap<&'static str, ToolSpec>,
     context: &mut ToolContext,
-    name: &str,
-    args: &Value,
-    check_takeover: bool,
+    job: &Job,
+    events: &broadcast::Sender<RunEvent>,
 ) -> Result<ToolOutput, AgentError> {
     let tool = tools
-        .get(name)
-        .ok_or_else(|| AgentError::UnknownTool(name.to_owned()))?;
-    if check_takeover && user_took_over(context)? {
+        .get(job.name)
+        .ok_or_else(|| AgentError::UnknownTool(job.name.to_owned()))?;
+    if job.check_takeover && user_took_over(context)? {
         context.pointer_left_at = None;
         return Err(AgentError::UserTookOver);
     }
+    send_mark(
+        tools,
+        context,
+        job.name,
+        &job.args,
+        MarkStage::Doing,
+        events,
+    );
+    let args = &job.args;
     let output = (tool.run)(context, args)?;
     if tool.kind != ToolKind::Act {
         return Ok(output);

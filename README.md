@@ -57,6 +57,12 @@ it drives, a banner says so, and moving your mouse or pressing `Ctrl+Alt+Escape`
 once. Settings, Control also decides whether Dendri looks at the screen after every action and
 how long it waits for the screen to settle first.
 
+While it works, Dendri shows you where it is going on top of your other apps: a glowing
+pointer with the step it is on, a ripple for each click, a trail for each drag, and boxes with
+a label around what it points out. A planned click pulses while it waits for your yes. Clicks
+pass straight through all of it, it never takes focus, and screenshots leave it out. Turn it
+off or change how long boxes stay under **Show where Dendri points** in Settings, Control.
+
 ## Voice
 
 Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri uses the speech

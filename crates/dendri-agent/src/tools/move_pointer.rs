@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use crate::tool::{number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::mark::{point_arg, Mark};
+use crate::tool::{short, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
 pub fn register() -> ToolSpec {
@@ -16,15 +17,13 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| format!("Move the pointer to ({}, {})", short(args.get("x")), short(args.get("y"))),
+        mark: Some(|context, args| Ok(Mark::Point(point_arg("move_pointer", context, args)?))),
         run,
     }
 }
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
-    let (x, y) = context.to_screen(
-        number("move_pointer", args, "x")?,
-        number("move_pointer", args, "y")?,
-    );
+    let (x, y) = point_arg("move_pointer", context, args)?;
     context.move_pointer(x, y)?;
     Ok(ToolOutput::text("Moved the pointer."))
 }

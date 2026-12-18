@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use crate::tool::{integer_or, number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::mark::{point_arg, Mark};
+use crate::tool::{integer_or, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
 /// Most notches in one call, so one call cannot fling a page.
@@ -26,14 +27,25 @@ pub fn register() -> ToolSpec {
             let direction = if down >= 0 { "down" } else { "up" };
             format!("Scroll {direction} at ({}, {})", short(args.get("x")), short(args.get("y")))
         },
+        mark: Some(|context, args| {
+            Ok(Mark::Scroll {
+                at: point_arg("scroll", context, args)?,
+                down: notches(args, "down"),
+            })
+        }),
         run,
     }
 }
 
+/// Wheel notches along one axis, held to what one call may scroll.
+fn notches(args: &Value, key: &str) -> i32 {
+    integer_or(args, key, 0).clamp(-MAX_NOTCHES, MAX_NOTCHES) as i32
+}
+
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
-    let (x, y) = context.to_screen(number("scroll", args, "x")?, number("scroll", args, "y")?);
-    let down = integer_or(args, "down", 0).clamp(-MAX_NOTCHES, MAX_NOTCHES) as i32;
-    let right = integer_or(args, "right", 0).clamp(-MAX_NOTCHES, MAX_NOTCHES) as i32;
+    let (x, y) = point_arg("scroll", context, args)?;
+    let down = notches(args, "down");
+    let right = notches(args, "right");
     context.move_pointer(x, y)?;
     context.desktop.scroll(down, right)?;
     Ok(ToolOutput::text("Scrolled."))

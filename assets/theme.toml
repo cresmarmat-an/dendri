@@ -59,6 +59,25 @@ normal = 10.0
 loose = 16.0
 window_padding = 18.0
 
+# What Dendri draws over your apps while it works: its pointer ring, the ripple
+# of a click, drag and scroll trails, and labeled boxes around what it points
+# out. Sizes are points, times are seconds. Colors come from the palette and
+# the mascot: the cyan bead for the pointer, the violet body for boxes.
+[pointer]
+ring_radius = 13.0
+ring_width = 2.5
+glow_radius = 34.0
+ripple_radius = 38.0
+ripple_seconds = 0.6
+trail_seconds = 1.1
+glide_seconds = 0.32
+linger_seconds = 1.4
+box_width = 2.5
+box_padding = 4.0
+box_fill = 0.10
+label_max_width = 280.0
+label_gap = 10.0
+
 # The Dendri mascot: a matte vinyl toy with one antenna ending in a glowing bead.
 # Colors per part, plus the tints its moods use.
 [mascot]

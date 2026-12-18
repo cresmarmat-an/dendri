@@ -17,6 +17,7 @@ use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
 use crate::page::Command;
 use crate::picker::Choice;
+use crate::pointer_layer::{LayerView, PointerLayer};
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
@@ -44,6 +45,7 @@ pub struct DendriApp {
     voice: Voice,
     dock: Dock,
     prompt: PromptBar,
+    pointer: PointerLayer,
     settings_window: SettingsWindow,
     commands: Vec<Command>,
     changed_at: Option<Instant>,
@@ -91,6 +93,7 @@ impl DendriApp {
             voice,
             dock,
             prompt: PromptBar::default(),
+            pointer: PointerLayer::default(),
             settings_window: SettingsWindow::default(),
             commands: Vec::new(),
             changed_at: None,
@@ -349,7 +352,11 @@ impl eframe::App for DendriApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let was_open = (self.prompt.open, self.settings_window.open);
+        let was_open = (
+            self.prompt.open,
+            self.settings_window.open,
+            self.pointer.open,
+        );
 
         let view = DockView {
             look: &self.look,
@@ -384,6 +391,14 @@ impl eframe::App for DendriApp {
         let actions = self.prompt.show(&ctx, prompt_view);
         self.handle_prompt(actions);
 
+        let layer_view = LayerView {
+            look: &self.look,
+            conversation: &self.conversation,
+            enabled: self.ui_settings.show_pointer,
+            highlight_secs: self.ui_settings.highlight_secs,
+        };
+        self.pointer.show(&ctx, layer_view);
+
         if self.settings_window.open {
             let settings_view = SettingsView {
                 look: &self.look,
@@ -402,7 +417,11 @@ impl eframe::App for DendriApp {
             }
         }
 
-        let now_open = (self.prompt.open, self.settings_window.open);
+        let now_open = (
+            self.prompt.open,
+            self.settings_window.open,
+            self.pointer.open,
+        );
         if now_open != was_open {
             // A window that opened this frame needs its capture exclusion as soon as it exists.
             ctx.request_repaint();

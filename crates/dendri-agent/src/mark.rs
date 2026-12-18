@@ -1,0 +1,74 @@
+/*!
+    What Dendri points at on the screen while it works, so the user can follow
+    along. The app draws these on a click-through layer over every other window;
+    they never reach the model, because Dendri's windows are left out of its
+    screenshots.
+*/
+
+use serde_json::Value;
+
+use crate::tool::{number, ToolContext};
+use crate::AgentError;
+
+/// A point on the screen in physical pixels.
+pub type ScreenPoint = (i32, i32);
+
+/// One thing to show, in physical screen pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mark {
+    /// The pointer goes here without pressing anything.
+    Point(ScreenPoint),
+    /// A click, `count` times, at this point.
+    Click { at: ScreenPoint, count: u32 },
+    /// The left button is pressed at `from` and released at `to`.
+    Drag { from: ScreenPoint, to: ScreenPoint },
+    /// The wheel turns here; positive `down` scrolls down.
+    Scroll { at: ScreenPoint, down: i32 },
+    /// A box drawn around something on screen, with a short label.
+    Area {
+        top_left: ScreenPoint,
+        bottom_right: ScreenPoint,
+        label: String,
+    },
+}
+
+impl Mark {
+    /// Where Dendri's pointer ends up for this mark; `None` for a box.
+    pub fn pointer(&self) -> Option<ScreenPoint> {
+        match self {
+            Mark::Point(at) | Mark::Click { at, .. } | Mark::Scroll { at, .. } => Some(*at),
+            Mark::Drag { to, .. } => Some(*to),
+            Mark::Area { .. } => None,
+        }
+    }
+
+    /// A point inside the mark, to tell which display it is on.
+    pub fn anchor(&self) -> ScreenPoint {
+        match self {
+            Mark::Point(at) | Mark::Click { at, .. } | Mark::Scroll { at, .. } => *at,
+            Mark::Drag { from, .. } => *from,
+            Mark::Area { top_left, .. } => *top_left,
+        }
+    }
+}
+
+/// When a mark is shown: before Dendri asks to act, or as it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkStage {
+    /// Waiting for the user's answer; nothing has happened yet.
+    Planned,
+    /// The action is happening now.
+    Doing,
+}
+
+/// Works out where a call lands from its arguments, without running it.
+pub type Locate = fn(&ToolContext, &Value) -> Result<Mark, AgentError>;
+
+/// Maps a tool's `x` and `y` arguments from screenshot pixels to the screen.
+pub fn point_arg(
+    tool: &str,
+    context: &ToolContext,
+    args: &Value,
+) -> Result<ScreenPoint, AgentError> {
+    Ok(context.to_screen(number(tool, args, "x")?, number(tool, args, "y")?))
+}

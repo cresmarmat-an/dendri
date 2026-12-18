@@ -165,6 +165,29 @@ pub struct Spacing {
     pub window_padding: f32,
 }
 
+/// How the pointer layer draws over other apps. Sizes in points, times in seconds.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PointerStyle {
+    pub ring_radius: f32,
+    pub ring_width: f32,
+    pub glow_radius: f32,
+    pub ripple_radius: f32,
+    pub ripple_seconds: f32,
+    /// How long a drag or scroll trail stays.
+    pub trail_seconds: f32,
+    /// How long the pointer takes to reach a new spot.
+    pub glide_seconds: f32,
+    /// How long the pointer stays after the last action.
+    pub linger_seconds: f32,
+    pub box_width: f32,
+    pub box_padding: f32,
+    /// Opacity of a box's tint, 0 to 1.
+    pub box_fill: f32,
+    pub label_max_width: f32,
+    /// Space between the pointer and its label.
+    pub label_gap: f32,
+}
+
 /// Colors for the Dendri mascot.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MascotColors {
@@ -196,6 +219,7 @@ pub struct Theme {
     #[serde(rename = "type")]
     pub type_scale: TypeScale,
     pub spacing: Spacing,
+    pub pointer: PointerStyle,
     pub mascot: MascotColors,
 }
 

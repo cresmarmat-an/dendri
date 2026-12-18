@@ -16,8 +16,9 @@ mod imp {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, IsWindowVisible, SetWindowDisplayAffinity, ShowWindow, SW_HIDE,
-        SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
+        GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowDisplayAffinity, ShowWindow,
+        GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE,
+        WS_EX_TRANSPARENT,
     };
 
     use crate::own::{own_windows, Applied};
@@ -61,6 +62,15 @@ mod imp {
         own_windows().into_iter().any(|hwnd| {
             // SAFETY: query on a window handle from this process.
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return false;
+            }
+            /* The pointer layer never catches a click, so it never stands in the way.
+            The prompt bar only lets clicks through while the pointer is off its
+            controls, so it still counts. */
+            let layer = WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
+            // SAFETY: reading the style of a window this process owns.
+            let extended = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+            if extended & layer == layer {
                 return false;
             }
             let mut rect = RECT::default();

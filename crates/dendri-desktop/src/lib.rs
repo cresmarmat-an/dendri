@@ -19,13 +19,39 @@ mod single_instance;
 pub mod speech;
 
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
-pub use frameless::{guard_frameless_windows, set_click_through};
+pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through};
 pub use input::{Button, Desktop, Key};
 pub use pointer::global_cursor;
 pub use shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at, HiddenOwnWindows,
 };
 pub use single_instance::{claim_single_instance, Guard as InstanceGuard, Instance};
+
+/// A rectangle on the screen in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl ScreenRect {
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+}
+
+impl From<&DisplayInfo> for ScreenRect {
+    fn from(display: &DisplayInfo) -> Self {
+        Self {
+            x: display.x,
+            y: display.y,
+            width: i32::try_from(display.width).unwrap_or(i32::MAX),
+            height: i32::try_from(display.height).unwrap_or(i32::MAX),
+        }
+    }
+}
 
 /// Errors from desktop access.
 #[derive(Debug, thiserror::Error)]

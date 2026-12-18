@@ -26,6 +26,7 @@ pub fn register() -> ToolSpec {
                 args.get("seconds").and_then(Value::as_f64).unwrap_or(1.0)
             )
         },
+        mark: None,
         run,
     }
 }

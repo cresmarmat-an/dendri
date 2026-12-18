@@ -1,6 +1,8 @@
 use std::time::Instant;
 
-use dendri_agent::{ApprovalRequest, Glimpse, ModelInfo, ProviderHelp, ProviderStatus, RunEvent};
+use dendri_agent::{
+    ApprovalRequest, Glimpse, Mark, MarkStage, ModelInfo, ProviderHelp, ProviderStatus, RunEvent,
+};
 use dendri_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -156,6 +158,17 @@ pub enum VoiceState {
     Problem(VoiceProblem),
 }
 
+/// Most marks kept at once; older ones have long faded.
+const MARK_BACKLOG: usize = 32;
+
+/// Where a call landed on screen, and when Dendri said so.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownMark {
+    pub mark: Mark,
+    pub stage: MarkStage,
+    pub at: Instant,
+}
+
 /// The prompt, the run in progress and what it has said and done.
 #[derive(Default)]
 pub struct Conversation {
@@ -176,6 +189,8 @@ pub struct Conversation {
     /// Counts runs, so a new run's feed animates in fresh.
     pub run: u64,
     pub voice: VoiceState,
+    /// What Dendri pointed at this run, oldest first, for the pointer layer.
+    pub marks: Vec<ShownMark>,
 }
 
 impl Conversation {
@@ -192,6 +207,7 @@ impl Conversation {
         self.error = None;
         self.outcome = None;
         self.glimpse = None;
+        self.marks.clear();
         self.run += 1;
         self.cancel = Some(cancel);
     }
@@ -259,6 +275,16 @@ impl Conversation {
             RunEvent::Looked(glimpse) => {
                 self.glimpse = Some(glimpse);
                 self.glimpse_version += 1;
+            }
+            RunEvent::Mark { mark, stage } => {
+                if self.marks.len() >= MARK_BACKLOG {
+                    self.marks.remove(0);
+                }
+                self.marks.push(ShownMark {
+                    mark,
+                    stage,
+                    at: Instant::now(),
+                });
             }
         }
     }

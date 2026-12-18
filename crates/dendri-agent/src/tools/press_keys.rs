@@ -64,6 +64,7 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| format!("Press {}", args.get("keys").and_then(Value::as_str).unwrap_or("?")),
+        mark: None,
         run,
     }
 }

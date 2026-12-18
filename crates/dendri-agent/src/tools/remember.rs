@@ -25,6 +25,7 @@ pub fn register() -> ToolSpec {
             let note = args.get("note").and_then(Value::as_str).unwrap_or_default();
             format!("Remember: {}", note.trim())
         },
+        mark: None,
         run,
     }
 }

@@ -10,6 +10,7 @@ pub fn register() -> ToolSpec {
         kind: ToolKind::Observe,
         schema: || json!({ "type": "object", "properties": {} }),
         summarize: |_| "Check where the pointer is".to_owned(),
+        mark: None,
         run,
     }
 }

@@ -16,6 +16,7 @@ mod look;
 mod page;
 mod paint;
 mod picker;
+mod pointer_layer;
 mod prompt_bar;
 mod services;
 mod settings_window;

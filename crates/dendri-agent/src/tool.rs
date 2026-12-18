@@ -3,6 +3,7 @@ use std::sync::Arc;
 use dendri_desktop::{Desktop, Screenshot};
 use serde_json::{json, Value};
 
+use crate::mark::Locate;
 use crate::memory::Memory;
 use crate::provider::Glimpse;
 use crate::settings::ControlSettings;
@@ -20,6 +21,8 @@ pub enum ToolKind {
     Act,
     /// Changes only Dendri's own notes on this computer; never needs permission.
     Local,
+    /// Draws on Dendri's own layer for the user to see; changes nothing else and never needs permission.
+    Show,
 }
 
 /// What a tool hands back to the model.
@@ -128,6 +131,8 @@ pub struct ToolSpec {
     pub schema: fn() -> Value,
     /// One line for permission prompts and the activity list.
     pub summarize: fn(&Value) -> String,
+    /// Where the call lands on screen, shown to the user before and while it runs.
+    pub mark: Option<Locate>,
     pub run: fn(&mut ToolContext, &Value) -> Result<ToolOutput, AgentError>,
 }
 

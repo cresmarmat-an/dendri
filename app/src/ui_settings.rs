@@ -41,6 +41,10 @@ pub struct UiSettings {
     pub voice_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
     pub voice_sends: bool,
+    /// Draws Dendri's pointer, clicks and highlights over other apps while it works.
+    pub show_pointer: bool,
+    /// Seconds a box Dendri draws around something stays on screen.
+    pub highlight_secs: f32,
     pub renderer: RendererChoice,
     pub reduce_motion: bool,
     /// Width of the prompt bar in points.
@@ -60,6 +64,8 @@ impl Default for UiSettings {
             stop_hotkey: "Ctrl+Alt+Escape".into(),
             voice_hotkey: "Ctrl+Alt+V".into(),
             voice_sends: true,
+            show_pointer: true,
+            highlight_secs: 8.0,
             renderer: RendererChoice::Glow,
             reduce_motion: false,
             prompt_width: 560.0,

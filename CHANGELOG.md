@@ -10,6 +10,7 @@
 - A run that ends without a reply now says why, with what the CLI printed, instead of doing nothing.
 - Providers for the Claude Code, Codex and Antigravity CLIs, and for your own Anthropic or OpenAI-compatible API keys, kept in Windows Credential Manager.
 - Screen, mouse and keyboard tools for the model. Dendri looks at the screen after every action, tells the model what each step was for, shows what it sees in the bar, and hides its own windows from every screenshot.
+- Dendri shows where it points on top of your other apps: its pointer with the current step, click ripples, drag trails, scroll arrows and labeled boxes around what it points out. Clicks pass through, it never takes focus, screenshots leave it out, and Settings, Control can turn it off.
 - Ask-first control by default, with an Act without asking mode, a driving banner, mouse take-over and a `Ctrl+Alt+Escape` stop.
 - Voice: hold `Ctrl+Alt+V` or tap the mic to talk, using the speech recognition built into Windows.
 - Works out of the box: Antigravity connects to Dendri's tools on its own after backing up its MCP config, missing or signed-out CLIs get Install and Sign in buttons, and the first reported model is picked on first launch.

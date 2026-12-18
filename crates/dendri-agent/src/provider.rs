@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::ApiFormatEntry;
 use crate::executor::Executor;
+use crate::mark::{Mark, MarkStage};
 use crate::settings::{AgentSettings, ControlMode};
 use crate::AgentError;
 
@@ -81,6 +82,8 @@ pub enum RunEvent {
     },
     /// Dendri looked at the screen; a small copy for the live view.
     Looked(Glimpse),
+    /// Where the current call lands on screen, for the pointer layer.
+    Mark { mark: Mark, stage: MarkStage },
     /// The last tool call finished; `false` when it failed or was declined.
     ToolFinished { ok: bool, detail: String },
     /// A note about the run itself, such as which model answered.

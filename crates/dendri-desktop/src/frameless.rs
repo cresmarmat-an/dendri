@@ -33,12 +33,12 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
         IsWindowVisible, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
-        GWL_EXSTYLE, GWL_STYLE, LWA_COLORKEY, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_LONG_PTR_INDEX,
-        WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION,
-        WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_STATICEDGE,
-        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-        WS_THICKFRAME,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LWA_COLORKEY, STYLESTRUCT, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        WINDOW_LONG_PTR_INDEX, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WNDPROC,
+        WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -69,6 +69,8 @@ mod imp {
         original: isize,
         /// Whether clicks fall through; `None` until the app asks.
         click_through: Option<bool>,
+        /// A layer that never takes focus, even when Windows would give it.
+        no_activate: bool,
     }
 
     static GUARDED: LazyLock<Mutex<HashMap<isize, Guarded>>> =
@@ -87,8 +89,15 @@ mod imp {
         (style & !FRAME_BITS) | WS_POPUP.0
     }
 
-    pub(super) fn frameless_ex_style(style: u32, click_through: Option<bool>) -> u32 {
+    pub(super) fn frameless_ex_style(
+        style: u32,
+        click_through: Option<bool>,
+        no_activate: bool,
+    ) -> u32 {
         let mut style = style & !EDGE_BITS;
+        if no_activate {
+            style |= WS_EX_NOACTIVATE.0;
+        }
         if let Some(through) = click_through {
             style |= WS_EX_LAYERED.0;
             if through {
@@ -126,7 +135,8 @@ mod imp {
                 if which == GWL_STYLE.0 {
                     change.styleNew = frameless_style(change.styleNew);
                 } else if which == GWL_EXSTYLE.0 {
-                    change.styleNew = frameless_ex_style(change.styleNew, entry.click_through);
+                    change.styleNew =
+                        frameless_ex_style(change.styleNew, entry.click_through, entry.no_activate);
                 }
             }
             WM_NCDESTROY => {
@@ -205,6 +215,7 @@ mod imp {
                 Guarded {
                     original,
                     click_through: None,
+                    no_activate: false,
                 },
             );
         }
@@ -224,14 +235,24 @@ mod imp {
 
     /// Sets click-through on a guarded window. Returns false when it has no guard.
     pub(super) fn set_through(hwnd: HWND, through: bool) -> bool {
-        let before = {
+        set_ex(hwnd, |entry| {
+            entry.click_through = Some(through);
+        })
+    }
+
+    /** Changes a guarded window's extended style through `change`, writing it
+    back only when something changed. Returns false when it has no guard. */
+    fn set_ex(hwnd: HWND, change: impl FnOnce(&mut Guarded)) -> bool {
+        let changed = {
             let mut map = guarded();
             let Some(entry) = map.get_mut(&key(hwnd)) else {
                 return false;
             };
-            entry.click_through.replace(through)
+            let before = (entry.click_through, entry.no_activate);
+            change(entry);
+            before != (entry.click_through, entry.no_activate)
         };
-        if before == Some(through) {
+        if !changed {
             return true;
         }
         let was_layered = read(hwnd, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0;
@@ -288,14 +309,65 @@ mod imp {
         newly
     }
 
+    /// The window with this title, guarded. `None` until it is shown and frameless.
+    fn guarded_titled(title: &str) -> Option<HWND> {
+        let hwnd = own_window_titled(title)?;
+        let ready = guarded().contains_key(&key(hwnd)) || (eligible(hwnd) && guard(hwnd));
+        ready.then_some(hwnd)
+    }
+
     pub fn click_through(title: &str, through: bool) -> bool {
-        let Some(hwnd) = own_window_titled(title) else {
+        guarded_titled(title).is_some_and(|hwnd| set_through(hwnd, through))
+    }
+
+    /** Turns the window with this title into a layer that clicks pass through
+    and that never takes focus, then keeps it over `area` (physical pixels). The
+    style is written once; later calls only move the window back if something
+    else moved or resized it. */
+    pub fn layer(title: &str, area: crate::ScreenRect) -> bool {
+        let Some(hwnd) = guarded_titled(title) else {
             return false;
         };
-        if !guarded().contains_key(&key(hwnd)) && (!eligible(hwnd) || !guard(hwnd)) {
-            return false;
+        let styled = set_ex(hwnd, |entry| {
+            entry.click_through = Some(true);
+            entry.no_activate = true;
+        });
+        styled && cover(hwnd, area)
+    }
+
+    /// Keeps a window over `area`, on top, without activating it.
+    fn cover(hwnd: HWND, area: crate::ScreenRect) -> bool {
+        let mut now = RECT::default();
+        // SAFETY: `now` is a valid out pointer and `hwnd` belongs to this process.
+        let measured = unsafe { GetWindowRect(hwnd, &mut now) }.is_ok();
+        let wanted = RECT {
+            left: area.x,
+            top: area.y,
+            right: area.x + area.width,
+            bottom: area.y + area.height,
+        };
+        if measured && now == wanted {
+            return true;
         }
-        set_through(hwnd, through)
+        // SAFETY: moves a window this process owns; no activation, no frame change.
+        let result = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                area.x,
+                area.y,
+                area.width,
+                area.height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        };
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!("could not place Dendri's pointer layer: {error}");
+                false
+            }
+        }
     }
 
     #[cfg(test)]
@@ -327,6 +399,10 @@ mod imp {
     pub fn click_through(_title: &str, _through: bool) -> bool {
         false
     }
+
+    pub fn layer(_title: &str, _area: crate::ScreenRect) -> bool {
+        false
+    }
 }
 
 /**
@@ -347,21 +423,32 @@ pub fn set_click_through(title: &str, through: bool) -> bool {
     imp::click_through(title, through)
 }
 
+/**
+    Makes the Dendri window with this title a layer over `area` that never takes
+    focus and lets every click through, and keeps it there. Returns false until
+    the window is shown, and always where this system has no such layer.
+*/
+pub fn cover_with_layer(title: &str, area: crate::ScreenRect) -> bool {
+    imp::layer(title, area)
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
-    use windows::core::w;
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SendMessageW,
-        SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_NCACTIVATE, WM_NCPAINT,
-        WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE,
-        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
+        SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_NCACTIVATE,
+        WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
+        WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
 
     use super::imp;
+    use crate::ScreenRect;
 
     /// Frame paints that got past the guard to the window's own procedure.
     static FRAME_PAINTS: AtomicUsize = AtomicUsize::new(0);
@@ -388,7 +475,7 @@ mod tests {
     }
 
     /// A window styled the way winit styles an undecorated one.
-    fn winit_like_window() -> HWND {
+    fn winit_like_window(title: PCWSTR) -> HWND {
         let class = w!("DendriFramelessTest");
         let description = WNDCLASSW {
             lpfnWndProc: Some(counting_proc),
@@ -402,7 +489,7 @@ mod tests {
             CreateWindowExW(
                 WS_EX_WINDOWEDGE,
                 class,
-                w!("Dendri frameless test"),
+                title,
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 -3000,
                 -3000,
@@ -424,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_guarded_window_never_gets_its_frame_back() {
-        let hwnd = winit_like_window();
+        let hwnd = winit_like_window(w!("Dendri frameless test"));
         assert!(imp::guard(hwnd));
         assert!(!imp::guard(hwnd), "a window is guarded once");
         assert_eq!(frame_bits(hwnd), 0);
@@ -489,6 +576,51 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_lets_clicks_through_never_activates_and_stays_put() {
+        const TITLE: &str = "Dendri layer test";
+        let hwnd = winit_like_window(w!("Dendri layer test"));
+        assert!(imp::guard(hwnd));
+        let area = ScreenRect {
+            x: -2600,
+            y: -2400,
+            width: 640,
+            height: 360,
+        };
+        assert!(imp::layer(TITLE, area));
+        let wanted = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
+        assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
+        assert_eq!(rect_of(hwnd), area);
+
+        // SAFETY: test window owned by this thread.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_WINDOWEDGE.0 as isize);
+            let _ = SetWindowPos(hwnd, None, -3000, -3000, 50, 40, SWP_NOACTIVATE);
+        }
+        assert_eq!(
+            imp::style_of(hwnd).1 .0 & wanted,
+            wanted,
+            "a restyle dropped the layer bits"
+        );
+        assert!(imp::layer(TITLE, area));
+        assert_eq!(rect_of(hwnd), area, "the layer went back over its area");
+
+        // SAFETY: destroying the test window on its own thread.
+        unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
+    }
+
+    fn rect_of(hwnd: HWND) -> ScreenRect {
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is a valid out pointer for the test window.
+        unsafe { GetWindowRect(hwnd, &mut rect) }.expect("the test window has a rect");
+        ScreenRect {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        }
+    }
+
+    #[test]
     fn frameless_styles_drop_every_frame_bit() {
         let caption = (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0;
         let style = imp::frameless_style(caption);
@@ -496,7 +628,7 @@ mod tests {
         assert_eq!(style & WS_SYSMENU.0, 0);
         assert_ne!(style & WS_POPUP.0, 0);
         assert_ne!(style & WS_VISIBLE.0, 0);
-        let untouched = imp::frameless_ex_style(WS_EX_WINDOWEDGE.0 | WS_EX_LAYERED.0, None);
+        let untouched = imp::frameless_ex_style(WS_EX_WINDOWEDGE.0 | WS_EX_LAYERED.0, None, false);
         assert_eq!(untouched, WS_EX_LAYERED.0);
     }
 }

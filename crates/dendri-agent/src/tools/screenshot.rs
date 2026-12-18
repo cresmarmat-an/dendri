@@ -17,6 +17,7 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |_| "Look at the screen".to_owned(),
+        mark: None,
         run,
     }
 }
