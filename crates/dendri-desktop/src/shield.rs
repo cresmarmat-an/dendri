@@ -20,7 +20,10 @@ mod imp {
         SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE,
     };
 
-    use crate::own::own_windows;
+    use crate::own::{own_windows, Applied};
+
+    /// Windows already excluded; setting it again on every pass made them redraw.
+    static EXCLUDED: Applied = Applied::new();
 
     /// First build where `WDA_EXCLUDEFROMCAPTURE` exists.
     const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
@@ -41,10 +44,13 @@ mod imp {
 
     pub fn exclude_all() -> usize {
         let mut applied = 0;
-        for hwnd in own_windows() {
+        for hwnd in EXCLUDED.pending(own_windows()) {
             // SAFETY: `hwnd` is a live top-level window owned by this process.
             match unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) } {
-                Ok(()) => applied += 1,
+                Ok(()) => {
+                    applied += 1;
+                    EXCLUDED.mark(hwnd);
+                }
                 Err(error) => tracing::debug!("capture exclusion skipped for a window: {error}"),
             }
         }
@@ -125,8 +131,9 @@ pub fn capture_exclusion_supported() -> bool {
 }
 
 /**
-    Marks every current window of this process as excluded from capture and
-    returns how many were marked. Call again after opening new windows.
+    Marks every window of this process as excluded from capture and returns how
+    many were newly marked. Each window is marked once; call again after opening
+    new windows.
 */
 pub fn exclude_own_windows_from_capture() -> usize {
     imp::exclude_all()

@@ -25,7 +25,6 @@ const SAID_HEIGHT: f32 = 220.0;
 /// Width of the live view of the screen.
 const GLIMPSE_WIDTH: f32 = 220.0;
 const LINE_ICON: f32 = 16.0;
-const THINKING_DOTS: usize = 3;
 
 /// What the feed shows this frame.
 pub struct FeedView<'a> {
@@ -36,6 +35,8 @@ pub struct FeedView<'a> {
     pub voice_hotkey: &'a str,
     /// No model is chosen yet, so the feed says how to pick one.
     pub needs_model: bool,
+    /// A setup problem that stops runs from working, such as a missing helper program.
+    pub setup_problem: Option<&'a str>,
 }
 
 /// What the feed keeps between frames: the uploaded picture of the screen.
@@ -60,21 +61,30 @@ impl FeedMemory {
         };
         let conversation = view.conversation;
         feed.items(ui);
+        // Dendri itself shows that it is thinking, so the feed draws no dots for it.
         if conversation.is_running() {
             self.live_view(ui, &mut feed);
-            if !conversation.acting() && conversation.approval.is_none() {
-                feed.thinking(ui);
-            }
             if view.mode == ControlMode::Autonomous {
                 feed.driving(ui);
             }
+        }
+        if let Some(problem) = view.setup_problem {
+            feed.problem(ui, "setup", problem);
         }
         if let Some(error) = &conversation.error {
             feed.problem(ui, "error", error);
         }
         feed.voice(ui, actions);
-        if view.needs_model {
-            feed.note(ui, "hint", "Pick a model to start. Click the model button.");
+        if view.needs_model && !conversation.is_running() {
+            feed.note(
+                ui,
+                "hint",
+                "Choose a model to start. Models live in Settings.",
+            );
+            // A lone pill takes the second place, so its click reads as false.
+            if feed.pills(ui, None, ("Choose a model", "chip")) == Some(false) {
+                actions.push(PromptAction::OpenModels);
+            }
         }
         if let Some(approval) = &conversation.approval {
             feed.ask(ui, &approval.request.summary, actions);
@@ -144,9 +154,10 @@ impl Feed<'_, '_> {
         if feed.is_empty() && conversation.notes.is_empty() {
             return;
         }
-        ui.add_space(look.theme.spacing.normal);
         if hidden > 0 {
-            widgets::caption(ui, look, format!("{hidden} earlier"));
+            self.note(ui, "earlier", &format!("{hidden} earlier"));
+        } else {
+            ui.add_space(look.theme.spacing.normal);
         }
         for (index, item) in feed.iter().enumerate().skip(hidden) {
             let appear = self.appear(ui, ("item", index));
@@ -156,8 +167,9 @@ impl Feed<'_, '_> {
             };
             self.hits.push(rect);
         }
-        for note in &conversation.notes {
-            widgets::caption(ui, look, note.as_str());
+        // Notes get their own fill too: bare text over the wallpaper would not read.
+        for (index, note) in conversation.notes.iter().enumerate() {
+            self.note(ui, &format!("note-{index}"), note);
         }
     }
 
@@ -212,31 +224,6 @@ impl Feed<'_, '_> {
             ui.ctx().request_repaint();
         }
         bubble.response.rect
-    }
-
-    /// Three soft dots while Dendri thinks between actions.
-    fn thinking(&mut self, ui: &mut Ui) {
-        let look = self.view.look;
-        let appear = self.appear(ui, ("thinking", self.view.conversation.feed.len()));
-        let bubble = widgets::bubble(ui, look, BubbleTint::Plain, appear, self.width, |ui| {
-            let dot = look.theme.type_scale.small * 0.45;
-            let gap = dot * 1.6;
-            let width = dot * 2.0 * THINKING_DOTS as f32 + gap * (THINKING_DOTS - 1) as f32;
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, dot * 4.0), Sense::hover());
-            let time = look.clock(ui.ctx());
-            for index in 0..THINKING_DOTS {
-                let phase = time * 5.0 - index as f32 * 0.7;
-                let bounce = phase.sin().max(0.0);
-                let x = rect.left() + dot + index as f32 * (dot * 2.0 + gap);
-                let center = Pos2::new(x, rect.center().y - bounce * dot);
-                let tint = look.ink_soft().gamma_multiply(0.5 + 0.5 * bounce);
-                ui.painter().circle_filled(center, dot, tint);
-            }
-            if !look.reduce_motion {
-                ui.ctx().request_repaint();
-            }
-        });
-        self.hits.push(bubble.response.rect);
     }
 
     /// A notice while Dendri moves the mouse and keyboard without asking.

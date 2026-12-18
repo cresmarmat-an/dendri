@@ -16,7 +16,7 @@ tracing.workspace = true
 xcap.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_System_WinRT", "Win32_UI_Shell", "Foundation", "Foundation_Collections", "Media", "Media_SpeechRecognition"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_System_WinRT", "Win32_UI_Shell", "Foundation", "Foundation_Collections", "Media", "Media_SpeechRecognition"] }
 
 [lints]
 workspace = true

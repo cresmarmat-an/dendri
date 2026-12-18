@@ -33,8 +33,8 @@ such as `0x800B010A`. Use the zip until Dendri is in the Store.
 
 ## Models
 
-Dendri talks to the AI tools you already use, and the model list in the prompt bar shows only
-the models each tool reports when Dendri asks it. Nothing is built in, so a new model shows up
+Dendri talks to the AI tools you already use. You pick the model in Settings, Models, and the
+list there shows only the models each tool reports when Dendri asks it. Nothing is built in, so a new model shows up
 as soon as your CLI or API offers it.
 
 | Provider | What you need |
@@ -65,7 +65,21 @@ words land in the prompt and are sent; turn that off in Settings, General to rev
 first. If Windows' online speech recognition is off, or the microphone is blocked, Dendri says
 which one and opens the right Windows settings page with one click.
 
-All three shortcuts can be changed in Settings, General.
+All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
+that is still running, already owns one, Settings says which and offers a free shortcut you can
+switch to with one click. Only one Dendri runs at a time: opening it again brings the running
+one forward.
+
+## Memory
+
+The longer you use Dendri, the better it knows how you work. When you tell it something lasting,
+such as the folder you keep invoices in or the browser you prefer, the model saves a one-line
+note. Before each request, the notes that fit it go along with it, so you don't have to say it
+again. Notes stay in `memory.json` in Dendri's data folder, on your computer only.
+
+Dendri never keeps passwords, keys, codes, card or account numbers, screenshots or the
+conversation itself; any note that looks like one is refused. Settings, Memory lists every note
+for you to edit or delete, has **Forget everything**, and has a switch to stop learning.
 
 ## Building from source
 

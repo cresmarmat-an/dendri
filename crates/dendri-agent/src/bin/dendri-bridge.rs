@@ -1,3 +1,6 @@
+// A window-less program: CLIs start it with piped stdio, so no console should ever flash up.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 /*!
     MCP server on stdio that CLI agents start to reach Dendri's computer tools.
     It only forwards calls; Dendri itself decides whether each one may run.

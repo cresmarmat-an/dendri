@@ -59,14 +59,17 @@ impl ClaudeCli {
         cli::resolve(&self.settings, ID, PROGRAM)
     }
 
-    fn write_run_files(&self) -> Result<(PathBuf, PathBuf), AgentError> {
+    fn write_run_files(&self, memory: &str) -> Result<(PathBuf, PathBuf), AgentError> {
         std::fs::create_dir_all(&self.runtime)?;
         let mcp = self.runtime.join("claude-mcp.json");
         let config =
             json!({ "mcpServers": { SERVER_NAME: { "command": self.bridge, "args": [] } } });
         std::fs::write(&mcp, serde_json::to_vec_pretty(&config)?)?;
         let prompt = self.runtime.join("system-prompt.md");
-        std::fs::write(&prompt, system_prompt(&self.settings.custom_instructions))?;
+        std::fs::write(
+            &prompt,
+            system_prompt(&self.settings.custom_instructions, memory),
+        )?;
         Ok((mcp, prompt))
     }
 }
@@ -115,7 +118,7 @@ impl Provider for ClaudeCli {
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
-        let (mcp, prompt_file) = self.write_run_files()?;
+        let (mcp, prompt_file) = self.write_run_files(&request.memory)?;
         let mcp_path = mcp.display().to_string();
         let prompt_path = prompt_file.display().to_string();
         let allowed = format!("mcp__{SERVER_NAME}");
@@ -149,11 +152,7 @@ impl Provider for ClaudeCli {
         )
         .await;
         forward.abort();
-        streamed?;
-        match failure {
-            Some(detail) => Err(cli::failure(&program, detail)),
-            None => Ok(reply),
-        }
+        cli::settle(&program, &request.events, streamed, failure, reply)
     }
 }
 

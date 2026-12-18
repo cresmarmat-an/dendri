@@ -1,8 +1,9 @@
 /*!
-    Adds Dendri's MCP server to a CLI's own `mcpServers` JSON config, so the CLI
-    can use the computer without the user editing anything. Only Dendri's entry
-    is added or updated; every other server and setting is kept as it was,
-    and the original file is copied aside before the first change.
+    Adds Dendri's MCP server to a CLI's own `mcpServers` JSON config, and a rule
+    that lets the CLI call it, so the CLI can use the computer without the user
+    editing anything. Only Dendri's entry is added or updated; every other server,
+    rule and setting is kept as it was, and the original file is copied aside
+    before the first change.
 */
 
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ use serde_json::{json, Map, Value};
 use crate::AgentError;
 
 const SERVERS: &str = "mcpServers";
+const PERMISSIONS: &str = "permissions";
+const ALLOW: &str = "allow";
 
 /// What `install` did to the config file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,12 +28,25 @@ pub enum Installed {
 
 /// Makes sure `path` lists the server `name` running `command` with no arguments.
 pub fn install(path: &Path, name: &str, command: &Path) -> Result<Installed, AgentError> {
+    update(path, |existing| merge(existing, name, command))
+}
+
+/// Makes sure `path` holds `rule` in its `permissions.allow` list.
+pub fn allow(path: &Path, rule: &str) -> Result<Installed, AgentError> {
+    update(path, |existing| merge_allow(existing, rule))
+}
+
+/// Rewrites `path` with what `merged` makes of it, backing up the old text first.
+fn update(
+    path: &Path,
+    merged: impl FnOnce(Option<&str>) -> Result<Option<String>, AgentError>,
+) -> Result<Installed, AgentError> {
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    let Some(merged) = merge(existing.as_deref(), name, command)? else {
+    let Some(text) = merged(existing.as_deref())? else {
         return Ok(Installed::AlreadyThere);
     };
     if let Some(parent) = path.parent() {
@@ -40,8 +56,58 @@ pub fn install(path: &Path, name: &str, command: &Path) -> Result<Installed, Age
         Some(text) => Some(back_up(path, text)?),
         None => None,
     };
-    write_whole(path, &merged)?;
+    write_whole(path, &text)?;
     Ok(Installed::Written { backup })
+}
+
+/// The file's JSON object, or a new one when the file is missing or empty.
+fn root_object(existing: Option<&str>) -> Result<Value, AgentError> {
+    let root = match existing.map(str::trim) {
+        None | Some("") => Value::Object(Map::new()),
+        Some(text) => serde_json::from_str::<Value>(text)?,
+    };
+    if root.is_object() {
+        Ok(root)
+    } else {
+        Err(AgentError::Protocol(
+            "the config is not a JSON object, so Dendri left it alone".into(),
+        ))
+    }
+}
+
+fn pretty(root: &Value) -> Result<String, AgentError> {
+    let mut text = serde_json::to_string_pretty(root)?;
+    text.push('\n');
+    Ok(text)
+}
+
+/** The settings text with `rule` in `permissions.allow`, or `None` when it is
+already there. Leaves `deny` and `ask` alone, since they are the user's call. */
+pub fn merge_allow(existing: Option<&str>, rule: &str) -> Result<Option<String>, AgentError> {
+    let mut root = root_object(existing)?;
+    let Some(permissions) = root
+        .as_object_mut()
+        .map(|object| object.entry(PERMISSIONS).or_insert_with(|| json!({})))
+        .and_then(Value::as_object_mut)
+    else {
+        return Err(AgentError::Protocol(format!(
+            "\"{PERMISSIONS}\" in the settings is not an object, so Dendri left it alone"
+        )));
+    };
+    let Some(allowed) = permissions
+        .entry(ALLOW)
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    else {
+        return Err(AgentError::Protocol(format!(
+            "\"{PERMISSIONS}.{ALLOW}\" in the settings is not a list, so Dendri left it alone"
+        )));
+    };
+    if allowed.iter().any(|entry| entry.as_str() == Some(rule)) {
+        return Ok(None);
+    }
+    allowed.push(Value::String(rule.to_owned()));
+    pretty(&root).map(Some)
 }
 
 /** The config text with Dendri's entry in it, or `None` when it is already
@@ -51,10 +117,7 @@ pub fn merge(
     name: &str,
     command: &Path,
 ) -> Result<Option<String>, AgentError> {
-    let mut root = match existing.map(str::trim) {
-        None | Some("") => Value::Object(Map::new()),
-        Some(text) => serde_json::from_str::<Value>(text)?,
-    };
+    let mut root = root_object(existing)?;
     let Some(object) = root.as_object_mut() else {
         return Err(AgentError::Protocol(
             "the MCP config is not a JSON object, so Dendri left it alone".into(),
@@ -73,9 +136,7 @@ pub fn merge(
         return Ok(None);
     }
     servers.insert(name.to_owned(), wanted);
-    let mut text = serde_json::to_string_pretty(&root)?;
-    text.push('\n');
-    Ok(Some(text))
+    pretty(&root).map(Some)
 }
 
 /// Copies the current file next to itself under a name that says when and why.
@@ -158,6 +219,22 @@ mod tests {
         assert!(merge(Some("{ not json"), "dendri", &bridge()).is_err());
         assert!(merge(Some("[1, 2]"), "dendri", &bridge()).is_err());
         assert!(merge(Some(r#"{"mcpServers": 3}"#), "dendri", &bridge()).is_err());
+    }
+
+    #[test]
+    fn the_allow_rule_is_added_once_and_other_rules_kept() {
+        let existing = r#"{"permissions":{"allow":["command(git)"],"deny":["mcp(dendri/click)"]}}"#;
+        let text = merge_allow(Some(existing), "mcp(dendri/*)")
+            .unwrap()
+            .unwrap();
+        let root: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(root[PERMISSIONS][ALLOW][0], "command(git)");
+        assert_eq!(root[PERMISSIONS][ALLOW][1], "mcp(dendri/*)");
+        assert_eq!(root[PERMISSIONS]["deny"][0], "mcp(dendri/click)");
+        assert_eq!(merge_allow(Some(&text), "mcp(dendri/*)").unwrap(), None);
+        let fresh = merge_allow(None, "mcp(dendri/*)").unwrap().unwrap();
+        assert!(fresh.contains("mcp(dendri/*)"));
+        assert!(merge_allow(Some(r#"{"permissions":{"allow":3}}"#), "x").is_err());
     }
 
     #[test]

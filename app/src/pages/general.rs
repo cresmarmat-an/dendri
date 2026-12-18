@@ -2,6 +2,7 @@
 use dendri_agent::AgentSettings;
 use egui::{TextEdit, Ui};
 
+use crate::hotkeys::HotkeyAction;
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::ui_settings::{DockSide, UiSettings};
 use crate::widgets::{self, Tone};
@@ -28,6 +29,26 @@ const SHORTCUTS: [ShortcutField; 3] = [
     },
 ];
 const SHORTCUT_SCRATCH: [&str; 3] = ["general.summon", "general.stop", "general.voice"];
+
+/// Saves `combo` for `action`, clears what was typed for it, and asks for the shortcuts to be set up again.
+fn use_shortcut(ui: &Ui, page: &mut PageContext<'_>, action: HotkeyAction, combo: &str) {
+    let index = match action {
+        HotkeyAction::Summon => 0,
+        HotkeyAction::Stop => 1,
+        HotkeyAction::Voice => 2,
+    };
+    set_scratch(ui, SHORTCUT_SCRATCH[index], combo.to_owned());
+    let combo = combo.to_owned();
+    page.update::<UiSettings>(move |settings| {
+        let slot = match action {
+            HotkeyAction::Summon => &mut settings.summon_hotkey,
+            HotkeyAction::Stop => &mut settings.stop_hotkey,
+            HotkeyAction::Voice => &mut settings.voice_hotkey,
+        };
+        *slot = combo;
+    });
+    page.command(Command::ApplyHotkeys);
+}
 
 pub fn register() -> Page {
     Page {
@@ -116,7 +137,19 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             page.update::<UiSettings>(|settings| settings.voice_sends = sends);
         }
         for problem in page.hotkey_problems {
-            ui.colored_label(crate::look::color(look.theme.palette.danger), problem);
+            ui.add_space(look.theme.spacing.tight);
+            ui.colored_label(
+                crate::look::color(look.theme.palette.danger),
+                &problem.message,
+            );
+            let (Some(action), Some(free)) = (problem.action, problem.free_instead.as_deref())
+            else {
+                continue;
+            };
+            let label = format!("Use {free} instead");
+            if widgets::pill_button(ui, look, &label, Some("check"), Tone::Dark).clicked() {
+                use_shortcut(ui, page, action, free);
+            }
         }
     });
 

@@ -30,8 +30,9 @@ pub struct SettingsView<'a> {
     pub settings: &'a mut SettingsStore,
     pub catalog: &'a ModelCatalog,
     pub paths: &'a AppPaths,
-    pub hotkey_problems: &'a [String],
+    pub hotkey_problems: &'a [crate::hotkeys::HotkeyProblem],
     pub bridge_error: Option<&'a str>,
+    pub memory: &'a dendri_agent::Memory,
     pub commands: &'a mut Vec<Command>,
     pub screen: Vec2,
 }
@@ -52,6 +53,14 @@ impl SettingsWindow {
     pub fn show_window(&mut self) {
         self.open = true;
         self.focus_pending = true;
+    }
+
+    /// Opens the window on the page with this id, or where it was if there is none.
+    pub fn show_page(&mut self, id: &str) {
+        if let Some(index) = page::all().iter().position(|page| page.id == id) {
+            self.current = index;
+        }
+        self.show_window();
     }
 
     pub fn show(&mut self, ctx: &egui::Context, mut view: SettingsView<'_>) {
@@ -284,6 +293,7 @@ impl SettingsWindow {
                         paths: view.paths,
                         hotkey_problems: view.hotkey_problems,
                         bridge_error: view.bridge_error,
+                        memory: view.memory,
                         commands: view.commands,
                         notice: &mut self.notice,
                     };

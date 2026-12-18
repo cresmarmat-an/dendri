@@ -19,7 +19,7 @@ use crate::paint::{self, Raised};
 pub enum Tone {
     /// White surface, dark ink.
     Raised,
-    /// The brand teal, for the main action.
+    /// Dendri's violet, for the main action.
     Accent,
     /// Navy, like freefall-style primary pills.
     Dark,
@@ -65,7 +65,11 @@ fn tone_colors(look: &Look, tone: Tone, hover: f32) -> (Color32, Color32, Color3
     let palette = &look.theme.palette;
     let (top, bottom, ink) = match tone {
         Tone::Raised | Tone::Ghost => (palette.surface_raised, palette.surface_sunken, palette.ink),
-        Tone::Accent => (palette.accent_bright, palette.accent, palette.accent_ink),
+        Tone::Accent => (
+            palette.accent.mix(WHITE, 0.16),
+            palette.accent,
+            palette.accent_ink,
+        ),
         Tone::Dark => (
             palette.button.mix(WHITE, 0.16),
             palette.button,
@@ -507,89 +511,6 @@ pub fn segmented<T: PartialEq + Copy>(
         painter.galley(area.center() - text.size() / 2.0, text, ink);
     }
     changed
-}
-
-/// A compact raised chip with text and a chevron that flips while `open`.
-pub fn chip(
-    ui: &mut Ui,
-    look: &Look,
-    leading_icon: &str,
-    text: &str,
-    open: bool,
-    height: f32,
-) -> Response {
-    let size = look.theme.type_scale.small + 1.0;
-    let label = galley(ui, text, size, look.ink());
-    let icon_size = height * 0.6;
-    let width = label.size().x + icon_size * 2.0 + height * 0.8;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let feel = feel(ui, look, &response);
-    let open_amount = look.ease(
-        ui.ctx(),
-        response.id.with("open"),
-        open,
-        look.theme.motion.normal,
-    );
-    let lift = feel.lift(look) * 0.6;
-    let (top, bottom, ink) = tone_colors(look, Tone::Raised, feel.hover);
-    let painter = ui.painter();
-    paint::raised(
-        painter,
-        look,
-        &Raised {
-            rect,
-            corner: height / 2.0,
-            top,
-            bottom,
-            lift,
-        },
-    );
-    let content = rect.translate(Vec2::new(0.0, -lift.max(0.0)));
-    let time = look.clock(ui.ctx());
-    let lead = Rect::from_min_size(
-        Pos2::new(
-            content.left() + height * 0.3,
-            content.center().y - icon_size / 2.0,
-        ),
-        Vec2::splat(icon_size),
-    );
-    let frame = IconFrame {
-        rect: lead,
-        color: ink,
-        accent: look.accent(),
-        hover: feel.hover,
-        press: feel.press,
-        active: 0.0,
-        time,
-    };
-    icon::paint(painter, leading_icon, &frame);
-    painter.galley(
-        Pos2::new(
-            lead.right() + 4.0,
-            content.center().y - label.size().y / 2.0,
-        ),
-        label,
-        ink,
-    );
-    let trail = Rect::from_min_size(
-        Pos2::new(
-            content.right() - height * 0.3 - icon_size,
-            content.center().y - icon_size / 2.0,
-        ),
-        Vec2::splat(icon_size),
-    );
-    let frame = IconFrame {
-        rect: trail,
-        active: open_amount,
-        ..frame
-    };
-    icon::paint(painter, "chevron", &frame);
-    keep_alive(ui, look, response.hovered());
-    response
 }
 
 /// Lays out content on an opaque raised card that fills the available width.

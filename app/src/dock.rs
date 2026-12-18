@@ -88,12 +88,15 @@ impl Dock {
         self.screen
     }
 
-    /// Dendri's window on screen, for placing the prompt bar beside it.
+    /** Where the prompt bar lines up: Dendri's resting spot, or where it is while
+    dragged. The slide in and out of the edge is left out, so the bar's window
+    stays put instead of moving on every frame of it. */
     pub fn window_rect(&self, settings: &UiSettings) -> Rect {
         let size = settings.dock_window();
-        let position = self
-            .position
-            .unwrap_or_else(|| rest_position(settings, self.screen, size));
+        let position = match (self.grab, self.position) {
+            (Some(_), Some(position)) => position,
+            _ => rest_position(settings, self.screen, size),
+        };
         Rect::from_min_size(position, Vec2::splat(size))
     }
 

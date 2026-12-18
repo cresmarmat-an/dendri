@@ -36,6 +36,9 @@ use crate::dock::Dock;
 use crate::ui_settings::{RendererChoice, UiSettings};
 
 const LOG_FILE: &str = "dendri.log";
+const WINDOW_TITLE: &str = "Dendri";
+/// Per user session, so two people signed in to one PC each get their own Dendri.
+const SINGLE_INSTANCE_LOCK: &str = "Local\\Dendri.SingleInstance";
 const DEFAULT_LOG_FILTER: &str = "info,wgpu=warn,naga=warn,eframe=warn";
 
 fn main() -> anyhow::Result<()> {
@@ -44,6 +47,14 @@ fn main() -> anyhow::Result<()> {
         .ensure()
         .context("could not create the app data folders")?;
     start_logging(&paths);
+    let _instance = match dendri_desktop::claim_single_instance(SINGLE_INSTANCE_LOCK, WINDOW_TITLE)
+    {
+        dendri_desktop::Instance::First(guard) => guard,
+        dendri_desktop::Instance::AlreadyRunning => {
+            tracing::info!("Dendri is already running; brought it forward and quit");
+            return Ok(());
+        }
+    };
 
     let settings =
         SettingsStore::load(&paths.settings_file()).context("could not read settings")?;
@@ -60,7 +71,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     eframe::run_native(
-        "Dendri",
+        WINDOW_TITLE,
         options,
         Box::new(move |creation| {
             let app = DendriApp::new(&creation.egui_ctx, startup)?;
@@ -74,7 +85,7 @@ fn main() -> anyhow::Result<()> {
 fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
     let size = ui_settings.dock_window();
     let viewport = egui::ViewportBuilder::default()
-        .with_title("Dendri")
+        .with_title(WINDOW_TITLE)
         .with_icon(settings_window::window_icon())
         .with_decorations(false)
         .with_transparent(true)

@@ -13,17 +13,21 @@ mod input;
 pub mod launch;
 #[cfg(windows)]
 mod own;
+mod passthrough;
 mod pointer;
 mod shield;
+mod single_instance;
 pub mod speech;
 
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
 pub use chrome::flatten_frameless_windows;
 pub use input::{Button, Desktop, Key};
+pub use passthrough::set_click_through;
 pub use pointer::global_cursor;
 pub use shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at, HiddenOwnWindows,
 };
+pub use single_instance::{claim_single_instance, Guard as InstanceGuard, Instance};
 
 /// Errors from desktop access.
 #[derive(Debug, thiserror::Error)]

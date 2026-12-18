@@ -90,18 +90,6 @@ impl ModelCatalog {
             _ => None,
         })
     }
-
-    /// The label of a model, if its provider listed it.
-    pub fn model_label(&self, provider: &str, model: &str) -> Option<String> {
-        let entry = self.entries.iter().find(|entry| entry.id == provider)?;
-        match &entry.models {
-            Models::Ready(models) => models
-                .iter()
-                .find(|info| info.id == model)
-                .map(|info| info.label.clone()),
-            _ => None,
-        }
-    }
 }
 
 /// One tool call in the activity feed.
@@ -176,6 +164,8 @@ pub struct Conversation {
     /// Everything Dendri said this run, for runs whose provider only returns the end.
     pub reply: String,
     pub notes: Vec<String>,
+    /// What the program reported on the side, shown when a run ends with nothing.
+    pub warnings: Vec<String>,
     pub feed: Vec<FeedItem>,
     pub error: Option<String>,
     pub approval: Option<PendingApproval>,
@@ -197,6 +187,7 @@ impl Conversation {
     pub fn begin(&mut self, cancel: CancellationToken) {
         self.reply.clear();
         self.notes.clear();
+        self.warnings.clear();
         self.feed.clear();
         self.error = None;
         self.outcome = None;
@@ -245,6 +236,7 @@ impl Conversation {
         match event {
             RunEvent::Text(text) => self.say(&text),
             RunEvent::Note(note) => self.notes.push(note),
+            RunEvent::Warning(warning) => self.warnings.push(warning),
             RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {
                 summary,
                 intent,
@@ -302,7 +294,13 @@ impl Conversation {
                 if self.reply.trim().is_empty() && !text.trim().is_empty() {
                     self.say(&text);
                 }
-                Outcome::Finished
+                if self.feed.is_empty() {
+                    // A run that said and did nothing failed somewhere; say where.
+                    self.error = Some(self.silent_run_message());
+                    Outcome::Failed
+                } else {
+                    Outcome::Finished
+                }
             }
             Err(_) if stopped => Outcome::Stopped,
             Err(error) => {
@@ -311,6 +309,16 @@ impl Conversation {
             }
         };
         self.outcome = Some((outcome, Instant::now()));
+    }
+
+    /// Why a run ended without a word or an action, as far as the program said.
+    fn silent_run_message(&self) -> String {
+        let reason = self.warnings.join(" / ");
+        if reason.is_empty() {
+            "The model finished without replying or doing anything. Check that its CLI is signed in, or try another model in Settings > Models.".into()
+        } else {
+            format!("The model finished without replying. It reported: {reason}")
+        }
     }
 }
 
@@ -351,7 +359,7 @@ mod tests {
         catalog.set_models(1, "a", Ok(vec![info("old")]));
         assert_eq!(catalog.entries[0].models, Models::Loading);
         catalog.set_models(2, "a", Ok(vec![info("new")]));
-        assert_eq!(catalog.model_label("a", "new").as_deref(), Some("NEW"));
+        assert_eq!(catalog.entries[0].models, Models::Ready(vec![info("new")]));
     }
 
     #[test]
@@ -424,6 +432,23 @@ mod tests {
         conversation.finish(Ok("All done".into()));
         assert_eq!(conversation.reply, "All done");
         assert_eq!(conversation.feed, vec![FeedItem::Said("All done".into())]);
+    }
+
+    #[test]
+    fn a_silent_run_is_an_error_that_carries_what_the_program_said() {
+        let mut conversation = Conversation::default();
+        conversation.begin(CancellationToken::new());
+        conversation.finish(Ok(String::new()));
+        assert!(matches!(conversation.outcome, Some((Outcome::Failed, _))));
+        assert!(conversation.error.as_deref().unwrap().contains("signed in"));
+        conversation.begin(CancellationToken::new());
+        conversation.apply(RunEvent::Warning("agy: tool click was denied".into()));
+        conversation.finish(Ok(String::new()));
+        assert!(conversation
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("click was denied"));
     }
 
     #[test]

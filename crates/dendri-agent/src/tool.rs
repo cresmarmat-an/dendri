@@ -3,6 +3,7 @@ use std::sync::Arc;
 use dendri_desktop::{Desktop, Screenshot};
 use serde_json::{json, Value};
 
+use crate::memory::Memory;
 use crate::provider::Glimpse;
 use crate::settings::ControlSettings;
 use crate::AgentError;
@@ -17,6 +18,8 @@ pub enum ToolKind {
     Observe,
     /// Moves the pointer, clicks or types; asks first unless control mode is autonomous.
     Act,
+    /// Changes only Dendri's own notes on this computer; never needs permission.
+    Local,
 }
 
 /// What a tool hands back to the model.
@@ -46,6 +49,8 @@ pub struct ToolContext {
     pub pointer_left_at: Option<(i32, i32)>,
     /// A small copy of the last look, waiting to be shown in the live view.
     pub glimpse: Option<Glimpse>,
+    /// What Dendri has learned about the user, for the `remember` tool.
+    pub memory: Memory,
 }
 
 impl ToolContext {

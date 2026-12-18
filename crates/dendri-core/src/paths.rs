@@ -61,6 +61,11 @@ impl AppPaths {
         self.data_dir.join("bridge.json")
     }
 
+    /// What Dendri has learned about the user. Stays on this computer.
+    pub fn memory_file(&self) -> PathBuf {
+        self.data_dir.join("memory.json")
+    }
+
     /// Scratch folder for files handed to provider CLIs, such as MCP configs.
     pub fn runtime_dir(&self) -> PathBuf {
         self.data_dir.join("runtime")

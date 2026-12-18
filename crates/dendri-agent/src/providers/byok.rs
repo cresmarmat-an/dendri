@@ -121,7 +121,7 @@ impl Provider for Byok {
                 schema: tool.input_schema(),
             })
             .collect();
-        let system = system_prompt(&self.settings.custom_instructions);
+        let system = system_prompt(&self.settings.custom_instructions, &request.memory);
         let max_steps = self.executor.control().await.max_steps;
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);

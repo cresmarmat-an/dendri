@@ -129,7 +129,7 @@ impl Provider for CodexCli {
         ];
         let prompt = format!(
             "{}\n\nRequest:\n{}",
-            system_prompt(&self.settings.custom_instructions),
+            system_prompt(&self.settings.custom_instructions, &request.memory),
             request.prompt
         );
         self.executor.begin_run(request.cancel.clone());
@@ -145,11 +145,7 @@ impl Provider for CodexCli {
         )
         .await;
         forward.abort();
-        streamed?;
-        match failure {
-            Some(detail) => Err(cli::failure(&program, detail)),
-            None => Ok(reply),
-        }
+        cli::settle(&program, &request.events, streamed, failure, reply)
     }
 }
 

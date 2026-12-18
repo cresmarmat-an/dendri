@@ -12,6 +12,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::provider::RunEvent;
 use crate::settings::AgentSettings;
 use crate::AgentError;
 
@@ -107,21 +110,77 @@ async fn write_stdin(child: &mut Child, stdin: Option<&str>) -> Result<(), Agent
     Ok(())
 }
 
+/// How long to keep reading output after the program exits, for lines still in the pipe.
+const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(2);
+
+/// What a line handler wants next from a running program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    Continue,
+    /// The program has said all it will say; close its stdin so it can exit.
+    EndInput,
+}
+
 /**
-    Starts a command, writes `stdin`, and hands each stdout line to `on_line`
-    until it exits. Returns the last stderr lines when it fails.
+    Starts a command, writes `stdin` and closes it, and hands each stdout line to
+    `on_line` until the program exits. On success returns the last lines it wrote
+    to stderr, which explain a run that ended without a reply.
 */
 pub async fn stream_lines(
-    mut command: Command,
+    command: Command,
     program: &Path,
     stdin: &str,
     cancel: &CancellationToken,
     mut on_line: impl FnMut(&str),
-) -> Result<(), AgentError> {
+) -> Result<String, AgentError> {
+    let session = Session {
+        input: stdin,
+        keep_input_open: false,
+    };
+    stream_session(command, program, session, cancel, |line| {
+        on_line(line);
+        Flow::Continue
+    })
+    .await
+}
+
+/// The first input of a session and whether stdin stays open after it.
+pub struct Session<'a> {
+    pub input: &'a str,
+    /** Some programs end their session as soon as stdin closes, so it stays open
+    until the line handler returns `Flow::EndInput`. */
+    pub keep_input_open: bool,
+}
+
+/**
+    Like `stream_lines`, but the line handler decides when stdin closes. Reading
+    stops when stdout closes or shortly after the program exits, whichever comes
+    first, so a helper that inherited the pipe cannot keep the run open.
+*/
+pub async fn stream_session(
+    mut command: Command,
+    program: &Path,
+    session: Session<'_>,
+    cancel: &CancellationToken,
+    mut on_line: impl FnMut(&str) -> Flow,
+) -> Result<String, AgentError> {
+    let args: Vec<String> = command
+        .as_std()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    tracing::info!(program = %program.display(), ?args, "starting a run");
     let mut child = command
         .spawn()
         .map_err(|error| failure(program, error.to_string()))?;
-    write_stdin(&mut child, Some(stdin)).await?;
+    let mut input = child.stdin.take();
+    if let Some(pipe) = input.as_mut() {
+        pipe.write_all(session.input.as_bytes()).await?;
+        pipe.flush().await?;
+    }
+    if !session.keep_input_open {
+        input = None;
+    }
     let stdout = child
         .stdout
         .take()
@@ -140,25 +199,79 @@ pub async fn stream_lines(
         collected
     });
     let mut lines = BufReader::new(stdout).lines();
+    let mut exited = None;
     loop {
-        tokio::select! {
-            () = cancel.cancelled() => {
-                let _ = child.kill().await;
-                return Err(AgentError::Cancelled);
+        let line = if exited.is_some() {
+            match tokio::time::timeout(DRAIN_AFTER_EXIT, lines.next_line()).await {
+                Ok(line) => line?,
+                Err(_) => None,
             }
-            line = lines.next_line() => match line? {
-                Some(line) => on_line(&line),
-                None => break,
-            },
+        } else {
+            tokio::select! {
+                () = cancel.cancelled() => {
+                    let _ = child.kill().await;
+                    stderr_task.abort();
+                    return Err(AgentError::Cancelled);
+                }
+                status = child.wait() => {
+                    exited = Some(status?);
+                    continue;
+                }
+                line = lines.next_line() => line?,
+            }
+        };
+        let Some(line) = line else {
+            break;
+        };
+        if on_line(&line) == Flow::EndInput {
+            input = None;
         }
     }
-    let status = child.wait().await?;
-    let stderr = stderr_task.await.unwrap_or_default();
+    drop(input);
+    let status = match exited {
+        Some(status) => status,
+        None => child.wait().await?,
+    };
+    let stderr = match tokio::time::timeout(DRAIN_AFTER_EXIT, stderr_task).await {
+        Ok(Ok(text)) => text,
+        _ => String::new(),
+    };
+    tracing::info!(program = %program.display(), %status, stderr = %stderr.trim(), "run ended");
     if status.success() {
-        Ok(())
+        Ok(tail(&stderr))
     } else {
         Err(failure(program, last_lines(&stderr)))
     }
+}
+
+/// The last few non-empty stderr lines joined, or nothing when there were none.
+fn tail(text: &str) -> String {
+    if text.trim().is_empty() {
+        String::new()
+    } else {
+        last_lines(text)
+    }
+}
+
+/**
+    Turns a finished stream into the run's result: a failure the program reported
+    in its output wins, and whatever it wrote to stderr goes to the UI as a warning.
+*/
+pub fn settle(
+    program: &Path,
+    events: &UnboundedSender<RunEvent>,
+    streamed: Result<String, AgentError>,
+    reported: Option<String>,
+    reply: String,
+) -> Result<String, AgentError> {
+    let stderr = streamed?;
+    if let Some(detail) = reported {
+        return Err(failure(program, detail));
+    }
+    if !stderr.is_empty() {
+        let _ = events.send(RunEvent::Warning(format!("{}: {stderr}", name_of(program))));
+    }
+    Ok(reply)
 }
 
 /// The last few non-empty lines of a program's error output.

@@ -3,12 +3,15 @@
 ## 0.1.0
 
 - Dendri, a violet vinyl toy, peeks out from the screen edge with a tilt, waves on hover, dozes when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.
-- The prompt bar is one clean row beside Dendri: the prompt, the model, send and voice, with Dendri's progress as bubbles underneath. The model list shows only the models each CLI or API reports.
+- The prompt bar is one clean row beside Dendri: the prompt, send, voice and settings, with Dendri's progress as bubbles underneath and no window behind any of it. You pick the model in Settings, where the list shows only the models each CLI or API reports.
+- Memory: Dendri keeps one-line notes about how you work, on your computer only, and sends the ones that fit each request. Settings, Memory shows every note to edit or delete, forgets everything on request and can be switched off. Anything that looks like a password, key, code or account number is never kept.
+- Only one Dendri runs at a time, and a shortcut another app already owns comes with a free one to switch to in one click.
+- A run that ends without a reply now says why, with what the CLI printed, instead of doing nothing.
 - Providers for the Claude Code, Codex and Antigravity CLIs, and for your own Anthropic or OpenAI-compatible API keys, kept in Windows Credential Manager.
 - Screen, mouse and keyboard tools for the model. Dendri looks at the screen after every action, tells the model what each step was for, shows what it sees in the bar, and hides its own windows from every screenshot.
 - Ask-first control by default, with an Act without asking mode, a driving banner, mouse take-over and a `Ctrl+Alt+Escape` stop.
 - Voice: hold `Ctrl+Alt+V` or tap the mic to talk, using the speech recognition built into Windows.
 - Works out of the box: Antigravity connects to Dendri's tools on its own after backing up its MCP config, missing or signed-out CLIs get Install and Sign in buttons, and the first reported model is picked on first launch.
-- Spring-based animations, soft shadows that never cut off, and premium animated icons.
-- Settings window for shortcuts, models, API keys, control, voice, appearance and the theme.
+- Spring-based animations, soft shadows that never cut off, premium animated icons, and accents in Dendri's own violet and cyan.
+- Settings window for shortcuts, models, API keys, memory, control, voice, appearance and the theme.
 - MSIX packaging for the Microsoft Store and CI on Linux and Windows.

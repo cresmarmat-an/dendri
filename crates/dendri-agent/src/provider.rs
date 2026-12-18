@@ -85,10 +85,15 @@ pub enum RunEvent {
     ToolFinished { ok: bool, detail: String },
     /// A note about the run itself, such as which model answered.
     Note(String),
+    /** Something the program reported on the side, such as a refused tool. The UI
+    shows it when the run ends without a reply, because then it is the reason. */
+    Warning(String),
 }
 
 pub struct RunRequest {
     pub prompt: String,
+    /// Notes Dendri remembers that bear on this request, one per line; empty for none.
+    pub memory: String,
     pub model: String,
     pub mode: ControlMode,
     pub events: mpsc::UnboundedSender<RunEvent>,

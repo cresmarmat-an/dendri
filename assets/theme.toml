@@ -2,6 +2,11 @@
 # config folder to override it; keys you leave out keep these values.
 
 [palette]
+# Surfaces and ink stay neutral. Only the accents come from Dendri: its violet
+# body for the send button and other accent controls, and its cyan antenna bead
+# for highlights, focus rings and on states. Every ink is at least 4.5:1 against
+# the fill it sits on, and every control has its own opaque fill, so it reads
+# the same over a white page, a dark game or a photo.
 sky_top = "#DCF4F1"
 sky_bottom = "#ECE7FB"
 surface = "#F8FAFC"
@@ -9,19 +14,19 @@ surface_raised = "#FFFFFF"
 surface_sunken = "#EEF3F6"
 ink = "#101B2B"
 ink_soft = "#4E5B6E"
-ink_faint = "#8C97A8"
-outline = "#101B2B17"
-accent = "#0E7A78"
-accent_bright = "#22C3B8"
+ink_faint = "#6A7487"
+outline = "#101B2B1F"
+accent = "#5B3FD9"
+accent_bright = "#3FE0CC"
 accent_ink = "#FFFFFF"
 button = "#121C2E"
 button_ink = "#F2F8FB"
-danger = "#E2474C"
+danger = "#D43B42"
 warning = "#E89A2C"
 success = "#20A779"
 driving = "#FF6A3D"
 shadow = "#0B142638"
-glow = "#22C3B866"
+glow = "#4FF0DA66"
 
 [radius]
 window = 22.0

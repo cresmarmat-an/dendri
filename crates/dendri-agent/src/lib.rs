@@ -15,6 +15,7 @@ mod error;
 pub mod executor;
 pub mod keys;
 mod mcp_config;
+pub mod memory;
 mod prompt;
 pub mod provider;
 pub mod settings;
@@ -32,6 +33,7 @@ mod tool_catalog {
 
 pub use error::AgentError;
 pub use executor::{Approval, ApprovalRequest, Executor};
+pub use memory::Memory;
 pub use provider::{
     build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,
     RunEvent, RunRequest, SignIn,

@@ -21,7 +21,10 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsWindowVisible};
 
-    use crate::own::own_windows;
+    use crate::own::{own_windows, Applied};
+
+    /// Windows already flattened; each is changed once, since changing it again redraws it.
+    static FLATTENED: Applied = Applied::new();
 
     /// Pixels a frameless window's client area may differ from its outer size.
     const FRAMELESS_SLACK: i32 = 2;
@@ -65,7 +68,7 @@ mod imp {
 
     pub fn flatten_frameless() -> usize {
         let mut flattened = 0;
-        for hwnd in own_windows() {
+        for hwnd in FLATTENED.pending(own_windows()) {
             // SAFETY: query on a window handle from this process.
             if !unsafe { IsWindowVisible(hwnd) }.as_bool() || !is_frameless(hwnd) {
                 continue;
@@ -82,6 +85,7 @@ mod imp {
             if shadow_off {
                 flattened += 1;
             }
+            FLATTENED.mark(hwnd);
         }
         flattened
     }
@@ -96,8 +100,8 @@ mod imp {
 
 /**
     Removes the system shadow, border, rounded corners and transitions from every
-    visible frameless Dendri window and returns how many were changed. Safe to call
-    repeatedly; call again after opening new windows.
+    visible frameless Dendri window and returns how many were changed. Each window
+    is changed once; calling again only reaches windows opened since.
 */
 pub fn flatten_frameless_windows() -> usize {
     imp::flatten_frameless()

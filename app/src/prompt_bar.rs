@@ -1,31 +1,34 @@
 /*!
     The prompt bar, beside Dendri with nothing behind it: one row with the text
-    field, the model chip, send and the voice toggle, and under it the
-    activity feed as separate bubbles. The window itself is clear, and clicks
-    on its empty parts fall through to whatever is underneath.
+    field, send, the voice toggle and settings, and the activity feed as separate
+    bubbles under the row, or above it when Dendri sits low on the screen.
+
+    The window keeps one size and place while Dendri stays put, because resizing
+    a transparent window shows a blank frame. Clicks on its empty parts fall
+    through to whatever is underneath.
 */
 
 use dendri_agent::{AgentSettings, ControlMode};
 use egui::{
-    Align, Color32, Key, Layout, Pos2, Rect, TextEdit, Ui, UiBuilder, Vec2, ViewportBuilder,
+    Align, Key, Layout, Pos2, Rect, ScrollArea, TextEdit, Ui, UiBuilder, Vec2, ViewportBuilder,
     ViewportCommand, ViewportId, WindowLevel,
 };
 
 use crate::feed::{FeedMemory, FeedView};
 use crate::look::Look;
 use crate::paint;
-use crate::picker::{self, Choice, Picked};
-use crate::state::{Conversation, ModelCatalog, VoiceState};
+use crate::state::{Conversation, VoiceState};
 use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
 
+/// The window's title. Nothing shows it; the app finds the window by it.
+const TITLE: &str = "Dendri prompt bar";
 /// Space between Dendri and the bar.
 const GAP: f32 = 2.0;
 /// Height of the row; every control in it shares this height.
 const ROW_HEIGHT: f32 = 36.0;
-const PICKER_HEIGHT: f32 = 300.0;
-/// The model chip shows at most this many characters of the model's name.
-const CHIP_CHARS: usize = 18;
+/// The most height the feed may take; longer feeds scroll.
+const FEED_ROOM: f32 = 520.0;
 /// How often the bar looks at the cursor while clicks pass through it.
 const PASSTHROUGH_POLL: std::time::Duration = std::time::Duration::from_millis(60);
 /// Points around each control that still count as the control for clicks.
@@ -36,11 +39,10 @@ pub enum PromptAction {
     Send,
     Stop,
     OpenSettings,
+    /// Opens Settings on the Models page.
+    OpenModels,
     Close,
-    Choose(Choice),
     Answer(bool),
-    /// Asks every provider for its status and models again.
-    LookAgain,
     ToggleVoice,
     /// Opens a Windows settings page that fixes voice.
     FixVoice(&'static str),
@@ -51,11 +53,12 @@ pub enum PromptAction {
 pub struct PromptView<'a> {
     pub look: &'a Look,
     pub conversation: &'a mut Conversation,
-    pub catalog: &'a ModelCatalog,
     pub agent: &'a AgentSettings,
     pub mode: ControlMode,
     pub stop_hotkey: &'a str,
     pub voice_hotkey: &'a str,
+    /// A setup problem that stops runs from working, shown until it is fixed.
+    pub setup_problem: Option<&'a str>,
     /// Dendri's window and side, to sit beside it.
     pub anchor: Rect,
     pub side: DockSide,
@@ -66,12 +69,18 @@ pub struct PromptView<'a> {
 #[derive(Default)]
 pub struct PromptBar {
     pub open: bool,
-    picker_open: bool,
-    /// The content's measured height; the window adds shadow room around it.
-    content_height: f32,
+    /// The feed's measured height, to stack it upward from the row.
+    feed_height: f32,
     focus_pending: bool,
     passthrough: bool,
     feed: FeedMemory,
+}
+
+/// Where the window goes and which way the feed grows from the row.
+struct Placement {
+    position: Pos2,
+    size: Vec2,
+    feed_above: bool,
 }
 
 /// Transparent room around everything so shadows fade out before the window edge.
@@ -100,7 +109,8 @@ impl PromptBar {
 
     pub fn close(&mut self) {
         self.open = false;
-        self.picker_open = false;
+        // A reopened window starts out catching clicks.
+        self.passthrough = false;
     }
 
     /// Shows the bar's window when open and returns what the user did.
@@ -110,20 +120,17 @@ impl PromptBar {
             return actions;
         }
         let room = shadow_room(view.look);
-        let width = view.width + room * 2.0;
-        let height = self.content_height.max(ROW_HEIGHT) + room * 2.0;
-        let position = self.position(&view, width, height, room);
+        let placement = placement(view.anchor, view.side, view.screen, view.width, room);
         let builder = ViewportBuilder::default()
-            .with_title("Dendri")
+            .with_title(TITLE)
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
             .with_has_shadow(false)
             .with_taskbar(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_mouse_passthrough(self.passthrough)
-            .with_inner_size([width, height])
-            .with_position(position);
+            .with_inner_size(placement.size)
+            .with_position(placement.position);
         let focus = std::mem::take(&mut self.focus_pending);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
             if focus {
@@ -132,39 +139,113 @@ impl PromptBar {
             if ui.ctx().input(|input| input.viewport().close_requested()) {
                 actions.push(PromptAction::Close);
             }
-            /* The content may lay out taller than the window. Its measured height
-            sizes the window on the next frame, so the feed and picker can grow. */
-            let tallest = (view.screen.y - room * 2.0).max(ROW_HEIGHT);
-            let area = Rect::from_min_size(
-                ui.max_rect().min + Vec2::splat(room),
-                Vec2::new(ui.max_rect().width() - room * 2.0, tallest),
-            );
+            let content = Rect::from_min_size(Pos2::ZERO, placement.size).shrink(room);
             let mut hits = Vec::new();
-            let used = ui
-                .scope_builder(
-                    UiBuilder::new()
-                        .max_rect(area)
-                        .layout(Layout::top_down(side_align(view.side))),
-                    |ui| self.contents(ui, &mut view, focus, &mut hits, &mut actions),
-                )
-                .response
-                .rect;
-            self.fit(ui.ctx(), width, used.height(), room);
+            self.contents(
+                ui,
+                &mut view,
+                content,
+                placement.feed_above,
+                focus,
+                &mut hits,
+                &mut actions,
+            );
             self.update_passthrough(ui.ctx(), &hits);
         });
         actions
     }
 
-    /// Resizes the window to the content's height when it changes.
-    fn fit(&mut self, ctx: &egui::Context, width: f32, used: f32, room: f32) {
-        let wanted = used.max(ROW_HEIGHT).ceil();
-        if (wanted - self.content_height).abs() > 0.5 {
-            self.content_height = wanted;
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                width,
-                wanted + room * 2.0,
-            )));
-            ctx.request_repaint();
+    #[allow(clippy::too_many_arguments)]
+    fn contents(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut PromptView<'_>,
+        content: Rect,
+        feed_above: bool,
+        focus: bool,
+        hits: &mut Vec<Rect>,
+        actions: &mut Vec<PromptAction>,
+    ) {
+        let look = view.look;
+        let gap = look.theme.spacing.normal;
+        let row_top = if feed_above {
+            content.bottom() - ROW_HEIGHT
+        } else {
+            content.top()
+        };
+        let row_rect = Rect::from_min_size(
+            Pos2::new(content.left(), row_top),
+            Vec2::new(content.width(), ROW_HEIGHT),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(row_rect), |ui| {
+            row(ui, view, focus, hits, actions);
+        });
+        let feed_area = if feed_above {
+            Rect::from_min_max(content.min, Pos2::new(content.right(), row_top - gap))
+        } else {
+            Rect::from_min_max(Pos2::new(content.left(), row_rect.bottom()), content.max)
+        };
+        self.feed_area(ui, view, feed_area, feed_above, hits, actions);
+        if ui.input(|input| input.key_pressed(Key::Escape)) {
+            actions.push(PromptAction::Close);
+        }
+    }
+
+    /** The feed in its own scrolling area. Stacked above the row, it sits on the
+    row using last frame's height, which only moves the bubbles, not the window. */
+    fn feed_area(
+        &mut self,
+        ui: &mut Ui,
+        view: &PromptView<'_>,
+        area: Rect,
+        above: bool,
+        hits: &mut Vec<Rect>,
+        actions: &mut Vec<PromptAction>,
+    ) {
+        if area.height() <= 0.0 {
+            return;
+        }
+        let height = if above {
+            self.feed_height.min(area.height())
+        } else {
+            area.height()
+        };
+        let top = if above {
+            area.bottom() - height
+        } else {
+            area.top()
+        };
+        let rect =
+            Rect::from_min_size(Pos2::new(area.left(), top), Vec2::new(area.width(), height));
+        let feed_view = FeedView {
+            look: view.look,
+            conversation: &*view.conversation,
+            mode: view.mode,
+            stop_hotkey: view.stop_hotkey,
+            voice_hotkey: view.voice_hotkey,
+            needs_model: view.agent.provider.is_empty() || view.agent.model.is_empty(),
+            setup_problem: view.setup_problem,
+        };
+        let feed = &mut self.feed;
+        let output = ui
+            .scope_builder(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(side_align(view.side))),
+                |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("dendri-feed")
+                        .max_height(rect.height())
+                        .auto_shrink([false, true])
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| feed.show(ui, &feed_view, hits, actions))
+                },
+            )
+            .inner;
+        let measured = output.content_size.y;
+        if (measured - self.feed_height).abs() > 0.5 {
+            self.feed_height = measured;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -176,187 +257,115 @@ impl PromptBar {
         let holding = ctx.input(|input| input.pointer.any_down());
         // Without a system cursor reading the window keeps every click, as before.
         let passthrough = over_content == Some(false) && !holding;
-        if passthrough != self.passthrough {
+        /* Set every pass while clicks fall through: the windowing library may reset
+        the window's style, and setting a style it already has changes nothing. */
+        if passthrough != self.passthrough || passthrough {
+            if !dendri_desktop::set_click_through(TITLE, passthrough)
+                && passthrough != self.passthrough
+            {
+                ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
+            }
             self.passthrough = passthrough;
-            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
         }
         if self.passthrough {
             ctx.request_repaint_after(PASSTHROUGH_POLL);
         }
     }
+}
 
-    /// The row lines up with Dendri's middle, on the side facing the middle of the screen.
-    fn position(&self, view: &PromptView<'_>, width: f32, height: f32, room: f32) -> Pos2 {
-        let x = match view.side {
-            DockSide::Right => view.anchor.left() - width - GAP + room,
-            DockSide::Left => view.anchor.right() + GAP - room,
-        };
-        let top = view.anchor.center().y - room - ROW_HEIGHT / 2.0;
-        let bottom_limit = (view.screen.y - height).max(0.0);
-        let x_limit = (view.screen.x - width).max(0.0);
-        Pos2::new(
-            x.clamp(0.0, x_limit).round(),
-            top.clamp(0.0, bottom_limit).round(),
-        )
+/** The bar's window: as wide as the setting, tall enough for the row and a full
+feed, beside Dendri, growing down from the row or up from it, whichever side
+of the screen has more room. It only moves when Dendri does. */
+fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f32) -> Placement {
+    let width = bar_width + room * 2.0;
+    let x = match side {
+        DockSide::Right => anchor.left() - width - GAP + room,
+        DockSide::Left => anchor.right() + GAP - room,
+    };
+    let x = x.clamp(-room, (screen.x - width + room).max(-room));
+    let row_top =
+        (anchor.center().y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
+    let wanted = ROW_HEIGHT + FEED_ROOM;
+    let below = screen.y - row_top;
+    let above = row_top + ROW_HEIGHT;
+    let feed_above = below < wanted && above > below;
+    let (top, height) = if feed_above {
+        let height = wanted.min(above);
+        (row_top + ROW_HEIGHT - height, height)
+    } else {
+        (row_top, wanted.min(below))
+    };
+    Placement {
+        position: Pos2::new(x.round(), (top - room).round()),
+        size: Vec2::new(width, height + room * 2.0).round(),
+        feed_above,
     }
+}
 
-    fn contents(
-        &mut self,
-        ui: &mut Ui,
-        view: &mut PromptView<'_>,
-        focus: bool,
-        hits: &mut Vec<Rect>,
-        actions: &mut Vec<PromptAction>,
-    ) {
-        let look = view.look;
-        self.row(ui, view, focus, hits, actions);
-        if self.picker_open {
-            ui.add_space(look.theme.spacing.normal);
-            self.picker(ui, view, hits, actions);
-        }
-        let feed_view = FeedView {
-            look,
-            conversation: &*view.conversation,
-            mode: view.mode,
-            stop_hotkey: view.stop_hotkey,
-            voice_hotkey: view.voice_hotkey,
-            needs_model: view.agent.provider.is_empty() && !self.picker_open,
-        };
-        self.feed.show(ui, &feed_view, hits, actions);
-        if ui.input(|input| input.key_pressed(Key::Escape)) {
-            if self.picker_open {
-                self.picker_open = false;
-            } else {
-                actions.push(PromptAction::Close);
-            }
-        }
-    }
-
-    /// Text field, model chip, send and voice, read from Dendri outward: voice sits nearest.
-    fn row(
-        &mut self,
-        ui: &mut Ui,
-        view: &mut PromptView<'_>,
-        focus: bool,
-        hits: &mut Vec<Rect>,
-        actions: &mut Vec<PromptAction>,
-    ) {
-        let look = view.look;
-        let running = view.conversation.is_running();
-        let listening = view.conversation.voice == VoiceState::Listening;
-        let label = chip_label(view);
-        let direction = match view.side {
-            DockSide::Right => Layout::right_to_left(Align::Center),
-            DockSide::Left => Layout::left_to_right(Align::Center),
-        };
-        let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
-        let row = ui.allocate_ui_with_layout(size, direction, |ui| {
-            let voice = widgets::icon_button(
-                ui,
-                look,
-                "mic",
-                ROW_HEIGHT,
-                voice_tone(listening),
-                listening,
-            );
-            let live = if listening { 1.0 } else { 0.0 };
-            widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
-            let voice_hint = format!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
-            if voice.on_hover_text(voice_hint).clicked() {
-                actions.push(PromptAction::ToggleVoice);
-            }
-            let (send_icon, send_tone, hint) = if running {
-                ("stop", Tone::Dark, "Stop")
-            } else {
-                ("send", Tone::Accent, "Send")
-            };
-            let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, running);
-            if send.on_hover_text(hint).clicked() {
-                actions.push(if running {
-                    PromptAction::Stop
-                } else {
-                    PromptAction::Send
-                });
-            }
-            if widgets::chip(ui, look, "chip", &label, self.picker_open, ROW_HEIGHT)
-                .on_hover_text("Choose the model")
-                .clicked()
-            {
-                self.picker_open = !self.picker_open;
-            }
-            let hint_text = if listening {
-                "Listening"
-            } else {
-                "Ask Dendri to do something"
-            };
-            let edit = TextEdit::singleline(&mut view.conversation.draft)
-                .id_salt("dendri-prompt")
-                .hint_text(hint_text);
-            let field = widgets::field_pill(ui, look, ROW_HEIGHT, edit);
-            if focus {
-                field.request_focus();
-            }
-            let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            if submitted && !running {
-                actions.push(PromptAction::Send);
-                field.request_focus();
-            }
-        });
-        hits.push(row.response.rect);
-    }
-
-    /// The model list as a dropdown card under the row, with settings at its foot.
-    fn picker(
-        &mut self,
-        ui: &mut Ui,
-        view: &PromptView<'_>,
-        hits: &mut Vec<Rect>,
-        actions: &mut Vec<PromptAction>,
-    ) {
-        let look = view.look;
-        let card = ui.scope_builder(
-            UiBuilder::new().layout(Layout::top_down(Align::Min)),
-            |ui| {
-                widgets::card(ui, look, |ui| {
-                    ui.set_width(ui.available_width());
-                    let backdrop = card_backdrop(look, ui.max_rect());
-                    let spec = widgets::ScrollSpec {
-                        id_salt: "picker",
-                        max_height: PICKER_HEIGHT,
-                        stick_to_bottom: false,
-                        backdrop: &backdrop,
-                    };
-                    let chosen = widgets::scroll(ui, look, &spec, |ui| {
-                        picker::model_list(ui, look, view.catalog, view.agent)
-                    });
-                    ui.add_space(look.theme.spacing.tight);
-                    let settings = widgets::pill_button(
-                        ui,
-                        look,
-                        "Open settings",
-                        Some("sliders"),
-                        Tone::Ghost,
-                    );
-                    (chosen, settings.clicked())
-                })
-                .inner
-            },
-        );
-        let (picked, open_settings) = card.inner;
-        hits.push(card.response.rect);
-        match picked {
-            Some(Picked::Model(choice)) => {
-                actions.push(PromptAction::Choose(choice));
-                self.picker_open = false;
-            }
-            Some(Picked::LookAgain) => actions.push(PromptAction::LookAgain),
-            None => {}
-        }
-        if open_settings {
+/** Text field, send, voice and settings, left to right. The row fills from the
+right so the buttons keep their size and the field takes what is left. */
+fn row(
+    ui: &mut Ui,
+    view: &mut PromptView<'_>,
+    focus: bool,
+    hits: &mut Vec<Rect>,
+    actions: &mut Vec<PromptAction>,
+) {
+    let look = view.look;
+    let running = view.conversation.is_running();
+    let listening = view.conversation.voice == VoiceState::Listening;
+    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+    let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
+        if settings.on_hover_text("Settings").clicked() {
             actions.push(PromptAction::OpenSettings);
-            self.picker_open = false;
         }
-    }
+        let voice = widgets::icon_button(
+            ui,
+            look,
+            "mic",
+            ROW_HEIGHT,
+            voice_tone(listening),
+            listening,
+        );
+        let live = if listening { 1.0 } else { 0.0 };
+        widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
+        let voice_hint = format!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
+        if voice.on_hover_text(voice_hint).clicked() {
+            actions.push(PromptAction::ToggleVoice);
+        }
+        let (send_icon, send_tone, hint) = if running {
+            ("stop", Tone::Dark, "Stop")
+        } else {
+            ("send", Tone::Accent, "Send")
+        };
+        let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, running);
+        if send.on_hover_text(hint).clicked() {
+            actions.push(if running {
+                PromptAction::Stop
+            } else {
+                PromptAction::Send
+            });
+        }
+        let hint_text = if listening {
+            "Listening"
+        } else {
+            "Ask Dendri to do something"
+        };
+        let edit = TextEdit::singleline(&mut view.conversation.draft)
+            .id_salt("dendri-prompt")
+            .hint_text(hint_text);
+        let field = widgets::field_pill(ui, look, ROW_HEIGHT, edit);
+        if focus {
+            field.request_focus();
+        }
+        let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        if submitted && !running {
+            actions.push(PromptAction::Send);
+            field.request_focus();
+        }
+    });
+    hits.push(row.response.rect);
 }
 
 /// Bubbles and controls hug the side Dendri is on.
@@ -388,58 +397,41 @@ fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
     Some(cursor - inner.min.to_vec2())
 }
 
-/// The chosen model's name, cut short so the chip stays compact.
-fn chip_label(view: &PromptView<'_>) -> String {
-    let agent = view.agent;
-    if agent.provider.is_empty() || agent.model.is_empty() {
-        return "Pick a model".into();
-    }
-    let name = view
-        .catalog
-        .model_label(&agent.provider, &agent.model)
-        .unwrap_or_else(|| agent.model.clone());
-    shorten(&name, CHIP_CHARS)
-}
-
-/// Cuts `text` to `limit` characters, ending in an ellipsis when cut.
-fn shorten(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let kept: String = text.chars().take(limit.saturating_sub(1)).collect();
-    format!("{}\u{2026}", kept.trim_end())
-}
-
-/** The card's color at a screen height, so scroll edges fade into it. `area`
-is the card's content area; its padding is added back to reach the card edges. */
-fn card_backdrop(look: &Look, area: Rect) -> impl Fn(f32) -> Color32 {
-    let (top, bottom) = paint::card_colors(look);
-    let padding = look.theme.spacing.loose;
-    let (start, end) = (area.top() - padding, area.bottom() + padding);
-    move |y: f32| {
-        let t = ((y - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
-        top.lerp_to_gamma(bottom, t)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn short_names_stay_whole() {
-        assert_eq!(shorten("Opus 5.5", CHIP_CHARS), "Opus 5.5");
+    const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
+    const ROOM: f32 = 20.0;
+
+    fn at(y: f32) -> Placement {
+        let anchor = Rect::from_center_size(Pos2::new(1800.0, y), Vec2::splat(120.0));
+        placement(anchor, DockSide::Right, SCREEN, 560.0, ROOM)
     }
 
     #[test]
-    fn long_names_end_in_an_ellipsis_within_the_limit() {
-        let cut = shorten("a very long model name indeed", 10);
-        assert!(cut.chars().count() <= 10);
-        assert!(cut.ends_with('\u{2026}'));
+    fn the_feed_grows_toward_the_roomier_side_and_the_window_stays_on_screen() {
+        let high = at(200.0);
+        assert!(!high.feed_above);
+        let low = at(1000.0);
+        assert!(low.feed_above);
+        for placed in [high, low] {
+            assert!(placed.position.y + ROOM >= -0.5);
+            assert!(placed.position.y + placed.size.y - ROOM <= SCREEN.y + 0.5);
+            assert!(placed.position.x + placed.size.x - ROOM <= SCREEN.x + 0.5);
+        }
     }
 
     #[test]
-    fn empty_names_stay_empty() {
-        assert_eq!(shorten("", 4), "");
+    fn the_row_lines_up_with_dendri_either_way() {
+        for y in [200.0, 1000.0] {
+            let placed = at(y);
+            let row_top = if placed.feed_above {
+                placed.position.y + placed.size.y - ROOM - ROW_HEIGHT
+            } else {
+                placed.position.y + ROOM
+            };
+            assert!((row_top + ROW_HEIGHT / 2.0 - y).abs() <= 1.0);
+        }
     }
 }

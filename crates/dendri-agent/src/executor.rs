@@ -8,8 +8,8 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::memory::Memory;
 use crate::provider::RunEvent;
-
 use crate::settings::{ControlMode, ControlSettings};
 use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
@@ -67,6 +67,7 @@ impl Executor {
         tools: Vec<ToolSpec>,
         approval: Arc<dyn Approval>,
         control: ControlSettings,
+        memory: Memory,
     ) -> Result<Self, AgentError> {
         let (sender, receiver) = mpsc::unbounded_channel();
         let (ready_sender, ready_receiver) = std::sync::mpsc::channel();
@@ -79,7 +80,14 @@ impl Executor {
         thread::Builder::new()
             .name("dendri-tools".into())
             .spawn(move || {
-                tool_thread(thread_tools, receiver, initial, ready_sender, thread_events)
+                tool_thread(
+                    thread_tools,
+                    receiver,
+                    initial,
+                    memory,
+                    ready_sender,
+                    thread_events,
+                )
             })?;
         ready_receiver
             .recv()
@@ -207,6 +215,7 @@ fn tool_thread(
     tools: Arc<HashMap<&'static str, ToolSpec>>,
     mut receiver: mpsc::UnboundedReceiver<Message>,
     control: ControlSettings,
+    memory: Memory,
     ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
     events: broadcast::Sender<RunEvent>,
 ) {
@@ -224,6 +233,7 @@ fn tool_thread(
         last_screenshot: None,
         pointer_left_at: None,
         glimpse: None,
+        memory,
     };
     while let Some(message) = receiver.blocking_recv() {
         match message {

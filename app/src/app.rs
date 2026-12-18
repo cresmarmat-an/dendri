@@ -213,7 +213,7 @@ impl DendriApp {
             return;
         }
         if self.agent.provider.is_empty() || self.agent.model.is_empty() {
-            self.conversation.error = Some("Pick a model first.".into());
+            self.conversation.error = Some("Choose a model in Settings > Models first.".into());
             return;
         }
         let spec = RunSpec {
@@ -242,7 +242,7 @@ impl DendriApp {
     }
 
     /** On first launch nothing is chosen yet, so the first model a working
-    provider reports is picked for the user; they can change it in the picker. */
+    provider reports is picked for the user; they can change it in Settings. */
     fn pick_first_model(&mut self) {
         if !self.agent.provider.is_empty() {
             return;
@@ -308,8 +308,7 @@ impl DendriApp {
                 PromptAction::Stop => self.conversation.stop(),
                 PromptAction::OpenSettings => self.settings_window.show_window(),
                 PromptAction::Close => self.prompt.close(),
-                PromptAction::Choose(choice) => self.choose(choice),
-                PromptAction::LookAgain => self.refresh_models(),
+                PromptAction::OpenModels => self.settings_window.show_page("models"),
                 PromptAction::Answer(allowed) => {
                     if let Some(approval) = self.conversation.approval.take() {
                         approval.answer(allowed);
@@ -372,11 +371,11 @@ impl eframe::App for DendriApp {
         let prompt_view = PromptView {
             look: &self.look,
             conversation: &mut self.conversation,
-            catalog: &self.catalog,
             agent: &self.agent,
             mode: self.control.mode,
             stop_hotkey: &self.ui_settings.stop_hotkey,
             voice_hotkey: &self.ui_settings.voice_hotkey,
+            setup_problem: self.services.bridge_error.as_deref(),
             anchor: self.dock.window_rect(&self.ui_settings),
             side: self.ui_settings.dock_side,
             screen: self.dock.screen(),
@@ -393,6 +392,7 @@ impl eframe::App for DendriApp {
                 paths: &self.paths,
                 hotkey_problems: &self.hotkeys.problems,
                 bridge_error: self.services.bridge_error.as_deref(),
+                memory: &self.services.memory,
                 commands: &mut self.commands,
                 screen: self.dock.screen(),
             };

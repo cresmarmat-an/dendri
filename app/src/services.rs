@@ -6,11 +6,12 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use dendri_agent::bridge::BridgeServer;
 use dendri_agent::{
-    build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Provider,
+    build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
     ProviderContext, ProviderStatus, RunRequest,
 };
 use dendri_core::AppPaths;
@@ -21,6 +22,8 @@ use crate::events::{Notifier, UiApproval, UiEvent};
 
 /// Worker threads for provider calls and the bridge. Most of the time they sleep on I/O.
 const WORKER_THREADS: usize = 2;
+/// How long a finished run waits for its last events to reach the UI.
+const EVENT_DRAIN: Duration = Duration::from_secs(2);
 
 /// A prompt ready to send.
 pub struct RunSpec {
@@ -38,6 +41,8 @@ pub struct Services {
     providers: Vec<Arc<dyn Provider>>,
     notifier: Notifier,
     generation: u64,
+    /// Notes about the user, shared with the `remember` tool and the Memory page.
+    pub memory: Memory,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed to start.
     pub bridge_error: Option<String>,
 }
@@ -56,7 +61,8 @@ impl Services {
             .build()
             .context("could not start the async runtime")?;
         let approval = Arc::new(UiApproval::new(notifier.clone()));
-        let executor = Executor::start(dendri_agent::tools(), approval, control)
+        let memory = Memory::open(&paths.memory_file());
+        let executor = Executor::start(dendri_agent::tools(), approval, control, memory.clone())
             .context("could not get keyboard and mouse access")?;
         let (bridge, bridge_error) = match runtime
             .block_on(BridgeServer::start(executor.clone(), &paths.bridge_file()))
@@ -71,10 +77,19 @@ impl Services {
             .user_agent(concat!("Dendri/", env!("CARGO_PKG_VERSION")))
             .build()
             .context("could not set up HTTPS")?;
+        let bridge_program = bridge_program()?;
+        let bridge_error = bridge_error.or_else(|| {
+            (!bridge_program.exists()).then(|| {
+                format!(
+                    "{} is missing, so CLI models cannot use the computer. Keep it in the same folder as Dendri.",
+                    bridge_program.display()
+                )
+            })
+        });
         let context = ProviderContext {
             settings: agent,
             paths,
-            bridge_program: bridge_program()?,
+            bridge_program,
             executor: executor.clone(),
             formats: Arc::new(dendri_agent::api_formats()),
             http,
@@ -88,6 +103,7 @@ impl Services {
             providers,
             notifier,
             generation: 0,
+            memory,
             bridge_error,
         })
     }
@@ -157,12 +173,20 @@ impl Services {
         self.executor.begin_run(cancel.clone());
         let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let forward = self.notifier.clone();
-        self.runtime.spawn(async move {
+        let forwarding = self.runtime.spawn(async move {
             while let Some(event) = receiver.recv().await {
                 forward.send(UiEvent::Run(event));
             }
         });
+        let memory = self.memory.context_for(&spec.prompt);
+        if !memory.is_empty() {
+            tracing::info!(
+                notes = memory.lines().count(),
+                "added remembered notes to the request"
+            );
+        }
         let request = RunRequest {
+            memory,
             prompt: spec.prompt,
             model: spec.model,
             mode: spec.mode,
@@ -175,6 +199,12 @@ impl Services {
                 .run(request)
                 .await
                 .map_err(|error| error.to_string());
+            /* The run's last events, such as a warning that explains an empty
+            reply, must reach the UI before the run is marked finished. */
+            let _ = tokio::time::timeout(EVENT_DRAIN, forwarding).await;
+            if let Err(error) = &result {
+                tracing::warn!(%error, "run failed");
+            }
             notifier.send(UiEvent::RunFinished(result));
         });
         Ok(cancel)
