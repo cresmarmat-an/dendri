@@ -46,7 +46,7 @@ mod imp {
     /** Physical pixels a layer stays short of the display's bottom edge. Drivers
     treat a topmost window that exactly covers a monitor as a full-screen app and
     present it directly, which drops its transparency and makes the screen flash. */
-    const FULL_SCREEN_GAP: i32 = 1;
+    pub(super) const FULL_SCREEN_GAP: i32 = 1;
     /// Pixels a frameless window's client area may differ from its outer size.
     const FRAMELESS_SLACK: i32 = 2;
     /// Tells the default handling of `WM_NCACTIVATE` not to repaint the frame.
@@ -590,10 +590,14 @@ mod tests {
             width: 640,
             height: 360,
         };
+        let covered = ScreenRect {
+            height: area.height - imp::FULL_SCREEN_GAP,
+            ..area
+        };
         assert!(imp::layer(TITLE, area));
         let wanted = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
         assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
-        assert_eq!(rect_of(hwnd), area);
+        assert_eq!(rect_of(hwnd), covered);
 
         // SAFETY: test window owned by this thread.
         unsafe {
@@ -606,7 +610,7 @@ mod tests {
             "a restyle dropped the layer bits"
         );
         assert!(imp::layer(TITLE, area));
-        assert_eq!(rect_of(hwnd), area, "the layer went back over its area");
+        assert_eq!(rect_of(hwnd), covered, "the layer went back over its area");
 
         // SAFETY: destroying the test window on its own thread.
         unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
