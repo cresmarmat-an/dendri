@@ -16,6 +16,7 @@ pub mod launch;
 #[cfg(windows)]
 mod own;
 mod pointer;
+mod process;
 mod shield;
 mod single_instance;
 pub mod speech;
@@ -26,8 +27,10 @@ pub use escape::{DoublePress, EscapeWatch};
 pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through};
 pub use input::{Button, Desktop, Key};
 pub use pointer::global_cursor;
+pub use process::ProcessTree;
 pub use shield::{
-    capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at, HiddenOwnWindows,
+    capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at,
+    own_windows_shown_in_captures, show_own_windows_in_captures, HiddenOwnWindows,
 };
 pub use single_instance::{claim_single_instance, Guard as InstanceGuard, Instance};
 

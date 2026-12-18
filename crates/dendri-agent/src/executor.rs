@@ -234,7 +234,7 @@ impl Executor {
             return Err(AgentError::Cancelled);
         }
         let acting = tool.kind == ToolKind::Act;
-        if acting {
+        if tool.kind.changes_things() {
             self.wait_until_quiet(&run).await?;
             /* Words that came after the model chose this action may change it, so
             the model hears them before anything is done. */
@@ -244,7 +244,7 @@ impl Executor {
         }
         let _turn = self.serial.lock().await;
         let control = self.control().await;
-        if acting && control.mode == ControlMode::Ask {
+        if tool.kind.needs_yes(&control) {
             let summary = (tool.summarize)(&args);
             let request = ApprovalRequest {
                 tool: tool.name.to_owned(),

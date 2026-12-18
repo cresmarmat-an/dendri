@@ -8,8 +8,14 @@
     moment of capture. Other systems are not supported yet and report as such.
 */
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether Dendri's windows appear in screenshots, the user's own and the agent's.
+static SHOWN_IN_CAPTURES: AtomicBool = AtomicBool::new(false);
+
 #[cfg(windows)]
 mod imp {
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use windows::Wdk::System::SystemServices::RtlGetVersion;
@@ -17,8 +23,8 @@ mod imp {
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowDisplayAffinity, ShowWindow,
-        GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WS_EX_NOACTIVATE,
-        WS_EX_TRANSPARENT,
+        GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
     };
 
     use crate::own::{own_windows, Applied};
@@ -44,6 +50,9 @@ mod imp {
     }
 
     pub fn exclude_all() -> usize {
+        if super::SHOWN_IN_CAPTURES.load(Ordering::SeqCst) {
+            return 0;
+        }
         let mut applied = 0;
         for hwnd in EXCLUDED.pending(own_windows()) {
             // SAFETY: `hwnd` is a live top-level window owned by this process.
@@ -56,6 +65,17 @@ mod imp {
             }
         }
         applied
+    }
+
+    /// Lets every Dendri window be captured again; later windows are simply never excluded.
+    pub fn include_all() {
+        EXCLUDED.forget_all();
+        for hwnd in own_windows() {
+            // SAFETY: `hwnd` is a live top-level window owned by this process.
+            if let Err(error) = unsafe { SetWindowDisplayAffinity(hwnd, WDA_NONE) } {
+                tracing::debug!("could not let a window be captured: {error}");
+            }
+        }
     }
 
     pub fn window_at(x: i32, y: i32) -> bool {
@@ -123,6 +143,8 @@ mod imp {
         0
     }
 
+    pub fn include_all() {}
+
     pub fn window_at(_x: i32, _y: i32) -> bool {
         false
     }
@@ -133,6 +155,24 @@ mod imp {
         tracing::warn!("hiding Dendri's windows during capture is only implemented on Windows");
         Hidden
     }
+}
+
+/** Chooses whether Dendri's windows appear in screenshots, the user's own and
+the ones Dendri takes. Off by default, so the model sees what is behind them. */
+pub fn show_own_windows_in_captures(shown: bool) {
+    if SHOWN_IN_CAPTURES.swap(shown, Ordering::SeqCst) == shown {
+        return;
+    }
+    if shown {
+        imp::include_all();
+    } else {
+        imp::exclude_all();
+    }
+}
+
+/// Whether Dendri's windows currently appear in screenshots.
+pub fn own_windows_shown_in_captures() -> bool {
+    SHOWN_IN_CAPTURES.load(Ordering::SeqCst)
 }
 
 /// Whether this system can exclude windows from capture without hiding them.

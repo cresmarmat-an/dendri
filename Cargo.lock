@@ -1009,6 +1009,7 @@ version = "0.1.0"
 dependencies = [
  "enigo",
  "image",
+ "libc",
  "serde",
  "thiserror 2.0.21",
  "tracing",

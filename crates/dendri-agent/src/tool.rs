@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::mark::Locate;
 use crate::memory::Memory;
 use crate::provider::Glimpse;
-use crate::settings::ControlSettings;
+use crate::settings::{ControlMode, ControlSettings};
 use crate::AgentError;
 
 /// Argument every acting tool takes: the model's reason, shown to the user live.
@@ -19,10 +19,28 @@ pub enum ToolKind {
     Observe,
     /// Moves the pointer, clicks or types; asks first unless control mode is autonomous.
     Act,
+    /// Runs a terminal command; asks first while the user wants that, in any control mode.
+    Command,
     /// Changes only Dendri's own notes on this computer; never needs permission.
     Local,
     /// Draws on Dendri's own layer for the user to see; changes nothing else and never needs permission.
     Show,
+}
+
+impl ToolKind {
+    /// Acting tools and commands change the computer, so they wait for the user to stop talking and explain themselves.
+    pub fn changes_things(self) -> bool {
+        matches!(self, Self::Act | Self::Command)
+    }
+
+    /// Whether a call of this kind needs the user's yes under `control`.
+    pub fn needs_yes(self, control: &ControlSettings) -> bool {
+        match self {
+            Self::Act => control.mode == ControlMode::Ask,
+            Self::Command => control.mode == ControlMode::Ask || control.ask_before_commands,
+            Self::Observe | Self::Local | Self::Show => false,
+        }
+    }
 }
 
 /// What a tool hands back to the model.
@@ -141,7 +159,7 @@ impl ToolSpec {
     so the user can follow along in Dendri's own words. */
     pub fn input_schema(&self) -> Value {
         let mut schema = (self.schema)();
-        if self.kind != ToolKind::Act {
+        if !self.kind.changes_things() {
             return schema;
         }
         if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {

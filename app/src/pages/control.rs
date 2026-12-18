@@ -1,12 +1,12 @@
 // Whether Dendri asks before acting, and how it sees and drives the screen.
 use dendri_agent::{ControlMode, ControlSettings};
 use dendri_desktop::ImageFormat;
-use egui::{RichText, Slider, Ui};
+use egui::{Slider, Ui};
 
 use crate::look::color;
-use crate::page::{scratch, set_scratch, Command, Page, PageContext};
+use crate::page::{Command, Page, PageContext};
 use crate::ui_settings::UiSettings;
-use crate::widgets::{self, Tone};
+use crate::widgets;
 
 pub fn register() -> Page {
     Page {
@@ -30,64 +30,59 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         widgets::caption(
             ui,
             look,
-            "Looking at the screen never needs a yes. Clicking, typing and dragging do, unless you turn that off here.",
+            "Looking at the screen never needs a yes. These switches decide what does.",
         );
         ui.add_space(look.theme.spacing.normal);
-        let mut wanted = control.mode;
-        widgets::segmented(
+        let mut acts_freely = control.mode == ControlMode::Autonomous;
+        widgets::setting_row(
             ui,
             look,
-            &mut wanted,
-            &[
-                (ControlMode::Ask, "Ask me first"),
-                (ControlMode::Autonomous, "Act without asking"),
-            ],
+            "Act without asking",
+            "Dendri clicks, types, drags and opens apps on its own. Off means it asks before each of those.",
+            |ui| widgets::toggle(ui, look, &mut acts_freely),
         );
-        let mut confirming: bool = scratch(ui, "control.confirm");
-        if wanted == ControlMode::Autonomous && control.mode == ControlMode::Ask {
-            confirming = true;
-        }
-        if wanted == ControlMode::Ask {
-            control.mode = ControlMode::Ask;
-            confirming = false;
-        }
-        if confirming {
-            ui.add_space(look.theme.spacing.normal);
-            let warning = color(look.theme.palette.driving);
-            ui.label(
-                RichText::new("Dendri will click, type and drag on its own.")
-                    .strong()
-                    .color(warning),
-            );
-            widgets::caption(
-                ui,
-                look,
-                format!(
-                    "An orange banner shows while it drives. Move your mouse to take over, or press {} to stop it. It still will not type passwords or buy things unless you tell it to.",
-                    ui_settings.stop_keys()
-                ),
-            );
-            ui.horizontal(|ui| {
-                if widgets::pill_button(ui, look, "Turn it on", Some("cursor"), Tone::Danger)
-                    .clicked()
-                {
-                    control.mode = ControlMode::Autonomous;
-                    confirming = false;
-                }
-                if widgets::pill_button(ui, look, "Keep asking", None, Tone::Raised).clicked() {
-                    confirming = false;
-                }
-            });
-        }
-        set_scratch(ui, "control.confirm", confirming);
+        control.mode = if acts_freely {
+            ControlMode::Autonomous
+        } else {
+            ControlMode::Ask
+        };
+        widgets::setting_row(
+            ui,
+            look,
+            "Ask before terminal commands",
+            "Dendri shows the exact command and waits for your yes before running it, even while acting without asking.",
+            |ui| widgets::toggle(ui, look, &mut control.ask_before_commands),
+        );
+        widgets::setting_row(
+            ui,
+            look,
+            "Command time limit",
+            "A command that runs longer is stopped, together with everything it started.",
+            |ui| ui.add(Slider::new(&mut control.command_timeout_secs, 10..=900).suffix(" s")),
+        );
+        widgets::setting_row(
+            ui,
+            look,
+            "Show Dendri in screenshots",
+            "Off keeps Dendri out of every capture, yours and the ones it takes for itself.",
+            |ui| widgets::toggle(ui, look, &mut control.include_own_ui_in_screenshots),
+        );
+        ui.add_space(look.theme.spacing.tight);
         if control.mode == ControlMode::Autonomous {
-            ui.add_space(look.theme.spacing.tight);
             widgets::status_dot(
                 ui,
                 color(look.theme.palette.driving),
                 "Dendri acts without asking.",
             );
         }
+        widgets::caption(
+            ui,
+            look,
+            format!(
+                "An orange banner shows while it drives. Press {} to stop it at any time. It will not type passwords or buy things unless you tell it to.",
+                ui_settings.stop_keys()
+            ),
+        );
     });
 
     ui.add_space(look.theme.spacing.loose);

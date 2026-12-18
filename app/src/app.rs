@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use dendri_agent::{AgentSettings, ControlSettings};
-use dendri_core::{AppPaths, SettingsStore, Theme};
+use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
 use dendri_desktop::speech::Heard;
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
@@ -74,13 +74,14 @@ impl DendriApp {
     pub fn new(ctx: &egui::Context, startup: Startup) -> anyhow::Result<Self> {
         let Startup {
             paths,
-            settings,
+            mut settings,
             theme,
             started,
         } = startup;
         let ui_settings: UiSettings = settings.get();
         let agent: AgentSettings = settings.get();
-        let control: ControlSettings = settings.get();
+        let control = adopt_control_defaults(&mut settings);
+        dendri_desktop::show_own_windows_in_captures(control.include_own_ui_in_screenshots);
         let look = Look::new(theme, ui_settings.reduce_motion);
         look.apply(ctx);
 
@@ -258,7 +259,12 @@ impl DendriApp {
                     self.services.rebuild(self.agent.clone());
                     self.refresh_models();
                 }
-                Command::ApplyControl => self.services.set_control(self.control.clone()),
+                Command::ApplyControl => {
+                    dendri_desktop::show_own_windows_in_captures(
+                        self.control.include_own_ui_in_screenshots,
+                    );
+                    self.services.set_control(self.control.clone());
+                }
                 Command::ApplyHotkeys => self.hotkeys.apply(&shortcuts(&self.ui_settings)),
                 Command::ReloadLook => self.reload_look(ctx),
                 Command::Quit => {
@@ -552,6 +558,26 @@ impl Drop for DendriApp {
         self.conversation.stop();
         self.save_now();
     }
+}
+
+/** Settings saved before the terminal-command switch existed hold "ask" only
+because the old mode switch could not be turned on. Those move to the new
+defaults once: act without asking, and ask before terminal commands. */
+fn adopt_control_defaults(settings: &mut SettingsStore) -> ControlSettings {
+    if settings.section_has(ControlSettings::KEY, ControlSettings::COMMAND_SWITCH) {
+        return settings.get();
+    }
+    let control = ControlSettings::default();
+    let stored = settings.get::<ControlSettings>();
+    let adopted = ControlSettings {
+        mode: control.mode,
+        ask_before_commands: control.ask_before_commands,
+        ..stored
+    };
+    if let Err(error) = settings.set(&adopted) {
+        tracing::warn!(%error, "could not move to the new control defaults");
+    }
+    adopted
 }
 
 fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); 3] {

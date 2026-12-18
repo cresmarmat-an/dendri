@@ -5,7 +5,8 @@ use image::{DynamicImage, RgbaImage};
 use xcap::Monitor;
 
 use crate::shield::{
-    capture_exclusion_supported, exclude_own_windows_from_capture, HiddenOwnWindows,
+    capture_exclusion_supported, exclude_own_windows_from_capture, own_windows_shown_in_captures,
+    HiddenOwnWindows,
 };
 use crate::DesktopError;
 
@@ -133,7 +134,9 @@ pub fn capture(
         None => pick_default(&all, pointer)?,
     };
     let display = info(chosen.0, chosen.1)?;
-    let raw = if capture_exclusion_supported() {
+    let raw = if own_windows_shown_in_captures() {
+        chosen.1.capture_image()
+    } else if capture_exclusion_supported() {
         exclude_own_windows_from_capture();
         chosen.1.capture_image()
     } else {

@@ -7,6 +7,6 @@ pub mod paths;
 pub mod settings;
 pub mod theme;
 
-pub use paths::AppPaths;
+pub use paths::{home_dir, AppPaths};
 pub use settings::{SettingsError, SettingsSection, SettingsStore};
 pub use theme::{MascotColors, Rgba, Theme, ThemeError};

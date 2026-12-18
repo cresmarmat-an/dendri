@@ -81,6 +81,14 @@ impl SettingsStore {
         }
     }
 
+    /// Whether the stored `section` names `key`, as opposed to taking its default.
+    pub fn section_has(&self, section: &str, key: &str) -> bool {
+        self.table
+            .get(section)
+            .and_then(toml::Value::as_table)
+            .is_some_and(|table| table.contains_key(key))
+    }
+
     /// Replaces a section in memory. Call `save` to persist it.
     pub fn set<S: SettingsSection>(&mut self, section: &S) -> Result<(), SettingsError> {
         let value = toml::Value::try_from(section).map_err(|source| SettingsError::Encode {
@@ -204,6 +212,17 @@ mod tests {
             SettingsStore::load(&path),
             Err(SettingsError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn section_has_sees_only_stored_keys() {
+        let path = temp_file("has");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "[sample]\nenabled = true\n").unwrap();
+        let store = SettingsStore::load(&path).unwrap();
+        assert!(store.section_has("sample", "enabled"));
+        assert!(!store.section_has("sample", "name"));
+        assert!(!store.section_has("missing", "enabled"));
     }
 
     #[test]

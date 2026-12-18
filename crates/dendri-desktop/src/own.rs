@@ -64,6 +64,11 @@ impl Applied {
         self.lock().push(hwnd.0 as isize);
     }
 
+    /// Forgets every window, after the change was undone on all of them.
+    pub fn forget_all(&self) {
+        self.lock().clear();
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<isize>> {
         // The list holds plain numbers, so a panic elsewhere cannot leave it broken.
         self.0
