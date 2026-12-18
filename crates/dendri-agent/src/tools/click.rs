@@ -1,8 +1,11 @@
-use dendri_desktop::{Button, HiddenOwnWindows};
+use dendri_desktop::Button;
 use serde_json::{json, Value};
 
 use crate::mark::{point_arg, Mark};
-use crate::tool::{integer_or, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::tool::{
+    integer_or, real_pointer_schema, short, wants_real_pointer, ToolContext, ToolKind, ToolOutput,
+    ToolSpec, REAL_POINTER,
+};
 use crate::AgentError;
 
 pub fn register() -> ToolSpec {
@@ -17,7 +20,8 @@ pub fn register() -> ToolSpec {
                     "x": { "type": "number" },
                     "y": { "type": "number" },
                     "button": { "type": "string", "enum": ["left", "right", "middle"] },
-                    "count": { "type": "integer", "minimum": 1, "maximum": 3 }
+                    "count": { "type": "integer", "minimum": 1, "maximum": 3 },
+                    REAL_POINTER: real_pointer_schema()
                 },
                 "required": ["x", "y"]
             })
@@ -70,9 +74,14 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
     let (x, y) = point_arg("click", context, args)?;
     let button = button(args)?;
     let count = count(args);
-    // A click on Dendri's own window would land on Dendri, so step it aside for the click.
-    let _aside = dendri_desktop::own_window_at(x, y).then(HiddenOwnWindows::hide);
-    context.move_pointer(x, y)?;
-    context.desktop.click(button, count)?;
-    Ok(ToolOutput::text("Clicked."))
+    let how = context.act_at(
+        (x, y),
+        wants_real_pointer(args),
+        |reach, ways| reach.click((x, y), button, count, ways),
+        |desktop, glide| {
+            desktop.move_to(x, y, glide)?;
+            desktop.click(button, count)
+        },
+    )?;
+    Ok(ToolOutput::text(format!("Clicked {how}.")))
 }

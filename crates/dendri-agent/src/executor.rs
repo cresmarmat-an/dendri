@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread;
 
 use async_trait::async_trait;
-use dendri_desktop::Desktop;
+use dendri_desktop::{Desktop, Reach};
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::mark::MarkStage;
 use crate::memory::Memory;
 use crate::provider::RunEvent;
-use crate::settings::{ControlMode, ControlSettings};
+use crate::settings::ControlSettings;
 use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
@@ -32,7 +32,6 @@ struct Job {
     name: &'static str,
     args: Value,
     control: ControlSettings,
-    check_takeover: bool,
     reply: oneshot::Sender<Result<ToolOutput, AgentError>>,
 }
 
@@ -233,7 +232,6 @@ impl Executor {
         if run.is_cancelled() {
             return Err(AgentError::Cancelled);
         }
-        let acting = tool.kind == ToolKind::Act;
         if tool.kind.changes_things() {
             self.wait_until_quiet(&run).await?;
             /* Words that came after the model chose this action may change it, so
@@ -263,12 +261,10 @@ impl Executor {
             }
         }
         let (reply, answer) = oneshot::channel();
-        let check_takeover = acting && control.mode == ControlMode::Autonomous;
         let job = Job {
             name: tool.name,
             args,
             control,
-            check_takeover,
             reply,
         };
         self.sender
@@ -293,6 +289,7 @@ fn tool_thread(
     ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
     events: broadcast::Sender<RunEvent>,
 ) {
+    let reach = Reach::new(control.automation_timeout_ms);
     let desktop = match Desktop::new() {
         Ok(desktop) => desktop,
         Err(error) => {
@@ -304,8 +301,10 @@ fn tool_thread(
     let mut context = ToolContext {
         desktop,
         control,
+        reach,
         last_screenshot: None,
-        pointer_left_at: None,
+        hand_at: None,
+        notices: Vec::new(),
         glimpse: None,
         memory,
     };
@@ -313,14 +312,20 @@ fn tool_thread(
         match message {
             Message::Reset => {
                 context.last_screenshot = None;
-                context.pointer_left_at = None;
+                context.hand_at = None;
             }
             Message::Preview { name, args } => {
                 send_mark(&tools, &context, name, &args, MarkStage::Planned, &events);
             }
             Message::Run(job) => {
+                if job.control.automation_timeout_ms != context.control.automation_timeout_ms {
+                    context.reach = Reach::new(job.control.automation_timeout_ms);
+                }
                 context.control = job.control.clone();
                 let result = run_job(&tools, &mut context, &job, &events);
+                for notice in context.notices.drain(..) {
+                    let _ = events.send(RunEvent::Note(notice));
+                }
                 if let Some(glimpse) = context.glimpse.take() {
                     let _ = events.send(RunEvent::Looked(glimpse));
                 }
@@ -360,10 +365,6 @@ fn run_job(
     let tool = tools
         .get(job.name)
         .ok_or_else(|| AgentError::UnknownTool(job.name.to_owned()))?;
-    if job.check_takeover && user_took_over(context)? {
-        context.pointer_left_at = None;
-        return Err(AgentError::UserTookOver);
-    }
     send_mark(
         tools,
         context,
@@ -377,7 +378,6 @@ fn run_job(
     if tool.kind != ToolKind::Act {
         return Ok(output);
     }
-    context.pointer_left_at = Some(context.desktop.pointer()?);
     if !context.control.look_after_action {
         return Ok(output);
     }
@@ -399,34 +399,5 @@ fn check_result(context: &mut ToolContext, output: ToolOutput) -> Result<ToolOut
             tracing::debug!(%error, "could not look after the action");
             Ok(output)
         }
-    }
-}
-
-fn user_took_over(context: &ToolContext) -> Result<bool, AgentError> {
-    let limit = context.control.take_back_distance;
-    let Some(left_at) = context.pointer_left_at else {
-        return Ok(false);
-    };
-    if limit == 0 {
-        return Ok(false);
-    }
-    let now = context.desktop.pointer()?;
-    Ok(moved_beyond(left_at, now, limit))
-}
-
-fn moved_beyond(from: (i32, i32), to: (i32, i32), limit: u32) -> bool {
-    let dx = f64::from(to.0 - from.0);
-    let dy = f64::from(to.1 - from.1);
-    (dx * dx + dy * dy).sqrt() > f64::from(limit)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::moved_beyond;
-
-    #[test]
-    fn small_jitter_is_not_a_takeover() {
-        assert!(!moved_beyond((100, 100), (110, 105), 24));
-        assert!(moved_beyond((100, 100), (140, 100), 24));
     }
 }

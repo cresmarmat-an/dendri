@@ -17,6 +17,7 @@ pub mod launch;
 mod own;
 mod pointer;
 mod process;
+mod reach;
 mod shield;
 mod single_instance;
 pub mod speech;
@@ -28,6 +29,7 @@ pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through
 pub use input::{Button, Desktop, Key};
 pub use pointer::global_cursor;
 pub use process::ProcessTree;
+pub use reach::{Reach, Route, Ways, WindowAt};
 pub use shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at,
     own_windows_shown_in_captures, show_own_windows_in_captures, HiddenOwnWindows,

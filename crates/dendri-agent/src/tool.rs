@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use dendri_desktop::{Desktop, Screenshot};
+use dendri_desktop::{
+    Desktop, DesktopError, HiddenOwnWindows, Reach, Route, Screenshot, Ways, WindowAt,
+};
 use serde_json::{json, Value};
 
 use crate::mark::Locate;
@@ -63,11 +65,15 @@ impl ToolOutput {
 /// State shared by tool calls during a run. Lives on the executor's thread.
 pub struct ToolContext {
     pub desktop: Desktop,
+    /// Reaches apps without the user's pointer.
+    pub reach: Reach,
     pub control: ControlSettings,
     /// The last screenshot, used to map its coordinates back to the screen.
     pub last_screenshot: Option<Screenshot>,
-    /// Where Dendri last left the pointer, to notice the user taking it back.
-    pub pointer_left_at: Option<(i32, i32)>,
+    /// Where Dendri's own pointer is, in screen pixels; the user's pointer is theirs.
+    pub hand_at: Option<(i32, i32)>,
+    /// Lines for the user about this call, such as a borrowed pointer, shown as it runs.
+    pub notices: Vec<String>,
     /// A small copy of the last look, waiting to be shown in the live view.
     pub glimpse: Option<Glimpse>,
     /// What Dendri has learned about the user, for the `remember` tool.
@@ -91,7 +97,10 @@ impl ToolContext {
         coordinate mapping and the live view, and returns it for the model.
     */
     pub fn look(&mut self, display: Option<usize>) -> Result<ToolOutput, AgentError> {
-        let pointer = self.desktop.pointer()?;
+        let pointer = match self.hand_at {
+            Some(hand) => hand,
+            None => self.desktop.pointer()?,
+        };
         let shot = dendri_desktop::capture(display, pointer, self.control.screenshot_max_edge)?;
         let format = self.control.image_format;
         let bytes = shot.encode(format, self.control.jpeg_quality)?;
@@ -102,12 +111,13 @@ impl ToolContext {
             shot.image.width(),
             shot.image.height()
         );
+        let whose = if self.hand_at.is_some() {
+            "Your pointer"
+        } else {
+            "The user's pointer"
+        };
         if let Some((x, y)) = shot.from_screen(pointer.0, pointer.1) {
-            text.push_str(&format!(
-                " The pointer is at ({}, {}).",
-                x.round(),
-                y.round()
-            ));
+            text.push_str(&format!(" {whose} is at ({}, {}).", x.round(), y.round()));
         }
         self.glimpse = Some(glimpse(&shot, self.control.live_view_edge));
         self.last_screenshot = Some(shot);
@@ -117,12 +127,123 @@ impl ToolContext {
         })
     }
 
-    /// Moves the pointer the way the user configured.
-    pub fn move_pointer(&mut self, x: i32, y: i32) -> Result<(), AgentError> {
-        let glide = self.control.glide_pointer;
-        self.desktop.move_to(x, y, glide)?;
-        Ok(())
+    /// Moves Dendri's own pointer and lets the app there see it hover. The user's pointer stays put.
+    pub fn point_at(&mut self, at: (i32, i32)) {
+        self.hand_at = Some(at);
+        let ways = self.ways_at(at);
+        self.reach.hover(at, ways);
     }
+
+    /**
+        Does something at `at` without the user's pointer where the app allows,
+        and otherwise with the real pointer for a moment. `reach` tries the ways
+        the app takes; `by_hand` does the same with real input. Says in plain
+        words how it went, for the model.
+    */
+    pub fn act_at(
+        &mut self,
+        at: (i32, i32),
+        real_pointer: bool,
+        reach: impl FnOnce(&Reach, Ways) -> Option<Route>,
+        by_hand: impl FnOnce(&mut Desktop, bool) -> Result<(), DesktopError>,
+    ) -> Result<&'static str, AgentError> {
+        self.hand_at = Some(at);
+        let window = self.reach.window_at(at);
+        let ways = self.ways_for(window.as_ref());
+        if !real_pointer && ways.any() {
+            if let Some(route) = reach(&self.reach, ways) {
+                return Ok(match route {
+                    Route::Automation(_) => "through the control itself",
+                    Route::Messages => "by sending the click to its window",
+                });
+            }
+        }
+        self.borrow_pointer(window.as_ref(), &[at], by_hand)?;
+        Ok("with the real pointer, which then went back where it was")
+    }
+
+    /// The ways the app at a point takes input without the real pointer.
+    pub fn ways_at(&self, at: (i32, i32)) -> Ways {
+        self.ways_for(self.reach.window_at(at).as_ref())
+    }
+
+    /// The ways an app takes input, from the user's lists.
+    fn ways_for(&self, window: Option<&WindowAt>) -> Ways {
+        let Some(window) = window else {
+            return Ways::ALL;
+        };
+        if window.matches(&self.control.real_input_apps) {
+            return Ways::NONE;
+        }
+        if window.matches(&self.control.automation_only_apps) {
+            return Ways {
+                automation: true,
+                messages: false,
+            };
+        }
+        Ways::ALL
+    }
+
+    /**
+        Uses the real pointer for one action that touches `touches` and ends at
+        the last of them, then puts it back where the user left it. If the user
+        moves it away meanwhile, it stays with them and the run stops.
+    */
+    pub fn borrow_pointer(
+        &mut self,
+        window: Option<&WindowAt>,
+        touches: &[(i32, i32)],
+        by_hand: impl FnOnce(&mut Desktop, bool) -> Result<(), DesktopError>,
+    ) -> Result<(), AgentError> {
+        let app = window
+            .map(|window| window.program.as_str())
+            .filter(|program| !program.is_empty())
+            .unwrap_or("This app")
+            .to_owned();
+        if !self.control.borrow_real_pointer {
+            return Err(AgentError::NeedsRealPointer { app });
+        }
+        let Some(&ends_at) = touches.last() else {
+            return Ok(());
+        };
+        // A real click on Dendri's own window would land on Dendri, so it steps aside.
+        let covered = touches
+            .iter()
+            .any(|&(x, y)| dendri_desktop::own_window_at(x, y));
+        let _aside = covered.then(HiddenOwnWindows::hide);
+        let home = self.desktop.pointer()?;
+        let reason = self.borrow_reason(window, &app);
+        self.notices.push(format!(
+            "Using your pointer for a moment: {reason}. It goes back where it was."
+        ));
+        let acted = by_hand(&mut self.desktop, self.control.glide_pointer);
+        let now = self.desktop.pointer()?;
+        let limit = self.control.take_back_distance;
+        if limit > 0 && moved_beyond(ends_at, now, limit) {
+            return Err(AgentError::UserTookOver);
+        }
+        self.desktop.move_to(home.0, home.1, false)?;
+        acted.map_err(AgentError::from)
+    }
+
+    /// Why the real pointer is needed, in words for the user.
+    fn borrow_reason(&self, window: Option<&WindowAt>, app: &str) -> String {
+        if !self.reach.available() {
+            return "this system has no other way to act on apps yet".to_owned();
+        }
+        if self.ways_for(window).any() {
+            format!("{app} needs real mouse input for this")
+        } else {
+            format!("{app} only takes real mouse input")
+        }
+    }
+}
+
+/// Whether the pointer went further than `limit` pixels from `from`.
+pub fn moved_beyond(from: (i32, i32), to: (i32, i32), limit: u32) -> bool {
+    let dx = f64::from(to.0 - from.0);
+    let dy = f64::from(to.1 - from.1);
+    (dx * dx + dy * dy).sqrt() > f64::from(limit)
 }
 
 /// Shrinks a screenshot for the live view, keeping its shape.
@@ -214,4 +335,40 @@ pub fn short(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_f64)
         .map_or_else(|| "?".to_owned(), |number| format!("{}", number.round()))
+}
+
+/// The argument that asks for the user's real pointer, for a call that had no effect.
+pub const REAL_POINTER: &str = "real_pointer";
+
+/// Whether the model asked to use the real pointer for this call.
+pub fn wants_real_pointer(args: &Value) -> bool {
+    args.get(REAL_POINTER)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The schema entry for `real_pointer`, shared by the tools that take it.
+pub fn real_pointer_schema() -> Value {
+    json!({
+        "type": "boolean",
+        "description": "Leave out at first: Dendri acts without the user's pointer. Set true only to retry a call that had no effect, which then uses the user's real pointer for a moment and puts it back."
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_jitter_is_not_a_takeover() {
+        assert!(!moved_beyond((100, 100), (110, 105), 24));
+        assert!(moved_beyond((100, 100), (140, 100), 24));
+    }
+
+    #[test]
+    fn the_real_pointer_is_used_only_when_asked() {
+        assert!(!wants_real_pointer(&json!({})));
+        assert!(!wants_real_pointer(&json!({ REAL_POINTER: false })));
+        assert!(wants_real_pointer(&json!({ REAL_POINTER: true })));
+    }
 }

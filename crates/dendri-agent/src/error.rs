@@ -36,6 +36,10 @@ pub enum AgentError {
     HeardMore(String),
     #[error("stopped because you moved the mouse")]
     UserTookOver,
+    #[error(
+        "{app} needs real mouse input here, and borrowing the user's pointer is off in Settings"
+    )]
+    NeedsRealPointer { app: String },
     #[error("stopped")]
     Cancelled,
     #[error("the step limit of {0} was reached")]

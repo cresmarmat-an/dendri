@@ -186,6 +186,20 @@ pub struct PointerStyle {
     pub label_max_width: f32,
     /// Space between the pointer and its label.
     pub label_gap: f32,
+    /// Radius of the palm of Dendri's hand.
+    pub hand_size: f32,
+    /// Width of the dark outline around the hand.
+    pub hand_outline: f32,
+    /// Share the hand shrinks toward its fingertip at the bottom of a click, 0 to 1.
+    pub press_depth: f32,
+    /// How far the resting hand bobs up and down.
+    pub bob_points: f32,
+    /// Bobs per second while the hand rests.
+    pub bob_hz: f32,
+    /// Most the hand leans, in degrees, while it travels.
+    pub tilt_degrees: f32,
+    /// Degrees the hand leans for each point it still has to travel.
+    pub tilt_per_point: f32,
 }
 
 /// Colors for the Dendri mascot.

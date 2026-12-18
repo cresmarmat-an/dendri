@@ -6,28 +6,32 @@ use crate::AgentError;
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: "cursor_position",
-        description: "Report where the pointer is, in the last screenshot's coordinates.",
+        description: "Report where your own pointer is, in the last screenshot's coordinates. The user's pointer is theirs and you do not move it.",
         kind: ToolKind::Observe,
         schema: || json!({ "type": "object", "properties": {} }),
-        summarize: |_| "Check where the pointer is".to_owned(),
+        summarize: |_| "Check where Dendri's pointer is".to_owned(),
         mark: None,
         run,
     }
 }
 
 fn run(context: &mut ToolContext, _args: &Value) -> Result<ToolOutput, AgentError> {
-    let (x, y) = context.desktop.pointer()?;
+    let Some((x, y)) = context.hand_at else {
+        return Ok(ToolOutput::text(
+            "Your pointer has not moved yet in this task; it appears where you first act.",
+        ));
+    };
     let text = match context
         .last_screenshot
         .as_ref()
         .and_then(|shot| shot.from_screen(x, y))
     {
         Some((shot_x, shot_y)) => format!(
-            "The pointer is at ({}, {}) in the last screenshot.",
+            "Your pointer is at ({}, {}) in the last screenshot.",
             shot_x.round(),
             shot_y.round()
         ),
-        None => format!("The pointer is at screen pixel ({x}, {y}), outside the last screenshot."),
+        None => format!("Your pointer is at screen pixel ({x}, {y}), outside the last screenshot."),
     };
     Ok(ToolOutput::text(text))
 }

@@ -16,7 +16,8 @@ Dendri lives at the edge of your screen as a little violet vinyl toy with a glow
 you picked looks at the screen, then clicks, types and scrolls until the task is done. After
 every action it looks again, so it can tell whether the click landed and correct course, and
 the bubbles under the bar show what it is doing and what it sees. Dendri's own windows are
-hidden from every screenshot it takes, so the model only sees your apps. Right-click Dendri to
+hidden from every screenshot it takes unless you switch that on, so the model only sees your
+apps, and Dendri clicks with its own pointer while your mouse stays yours. Right-click Dendri to
 open Settings. Windows comes first; Linux, macOS, Android and iOS follow
 once the Windows version is stable.
 
@@ -58,19 +59,31 @@ not on your `PATH`, set its location in Settings, Models.
 
 ## Control
 
-By default Dendri asks before every click, keystroke or drag; looking at the screen never needs
-a yes. Settings, Control has **Act without asking** for when you want it to work alone. While
-it drives, a banner says so, and moving your mouse, pressing `Esc` twice or pressing
-`Ctrl+Alt+Escape` stops it at once. `Esc` twice works from any app while Dendri is busy; each
-app still gets its `Esc`, and Dendri's own key presses never count. Turn it off in Settings,
-General. Settings, Control also decides whether Dendri looks at the screen after every action and
-how long it waits for the screen to settle first.
+Dendri controls your computer without asking by default. Terminal commands are the exception:
+each one waits for your yes, with its full text in front of you. Settings, Control has both
+switches, **Act without asking** and **Ask before terminal commands**, plus a time limit after
+which a command and everything it started are stopped. While Dendri drives, a banner says so,
+and pressing `Esc` twice or `Ctrl+Alt+Escape` stops it at once. `Esc` twice works from any app
+while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presses never count.
+Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
+screen after every action and how long it waits for the screen to settle first.
 
-While it works, Dendri shows you where it is going on top of your other apps: a glowing
-pointer with the step it is on, a ripple for each click, a trail for each drag, and boxes with
-a label around what it points out. A planned click pulses while it waits for your yes. Clicks
-pass straight through all of it, it never takes focus, and screenshots leave it out. Turn it
-off or change how long boxes stay under **Show where Dendri points** in Settings, Control.
+Your mouse stays yours. Dendri has its own pointer, a violet hand that bobs while it rests,
+leans as it travels, presses on a click, closes into a fist on a drag and pulses while it waits
+for your yes. It works controls through Windows UI Automation (press, toggle, select, expand,
+scroll and set text) and sends the click or wheel to the window itself where a control has no
+such pattern, so you can keep working while it does. Games and engine canvases such as Unity,
+Unreal, SDL, GLFW and Source only take real mouse input, and every drag needs it too. For those,
+Dendri borrows your pointer for a moment, says so in its bubble and puts it back exactly where
+it was; moving the mouse during that moment takes it back and stops the task. The lists of
+apps that only take real input, or only take UI Automation, are in Dendri's settings file, and
+**Borrow your pointer when needed** in Settings, Control turns borrowing off.
+
+On top of your other apps, Dendri also shows the step it is on beside its hand, a ripple for
+each click, a trail for each drag, and boxes with a label around what it points out. Clicks
+pass straight through all of it and it never takes focus. Screenshots leave Dendri out unless
+**Show Dendri in screenshots** is on. Turn the hand off or change how long boxes stay under
+**Show where Dendri points** in Settings, Control.
 
 ## Voice
 

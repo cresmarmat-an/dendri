@@ -1,7 +1,10 @@
 use serde_json::{json, Value};
 
 use crate::mark::{point_arg, Mark};
-use crate::tool::{integer_or, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::tool::{
+    integer_or, real_pointer_schema, short, wants_real_pointer, ToolContext, ToolKind, ToolOutput,
+    ToolSpec, REAL_POINTER,
+};
 use crate::AgentError;
 
 /// Most notches in one call, so one call cannot fling a page.
@@ -17,7 +20,8 @@ pub fn register() -> ToolSpec {
                 "type": "object",
                 "properties": {
                     "x": { "type": "number" }, "y": { "type": "number" },
-                    "down": { "type": "integer" }, "right": { "type": "integer" }
+                    "down": { "type": "integer" }, "right": { "type": "integer" },
+                    REAL_POINTER: real_pointer_schema()
                 },
                 "required": ["x", "y"]
             })
@@ -46,7 +50,14 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
     let (x, y) = point_arg("scroll", context, args)?;
     let down = notches(args, "down");
     let right = notches(args, "right");
-    context.move_pointer(x, y)?;
-    context.desktop.scroll(down, right)?;
-    Ok(ToolOutput::text("Scrolled."))
+    let how = context.act_at(
+        (x, y),
+        wants_real_pointer(args),
+        |reach, ways| reach.scroll((x, y), down, right, ways),
+        |desktop, glide| {
+            desktop.move_to(x, y, glide)?;
+            desktop.scroll(down, right)
+        },
+    )?;
+    Ok(ToolOutput::text(format!("Scrolled {how}.")))
 }

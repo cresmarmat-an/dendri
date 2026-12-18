@@ -59,7 +59,7 @@ pub struct ControlSettings {
     pub jpeg_quality: u8,
     /// Glide the pointer instead of jumping, so hover effects fire.
     pub glide_pointer: bool,
-    /// Moving the mouse this many pixels away from where Dendri left it stops the run. 0 turns this off.
+    /// While Dendri borrows the real pointer, moving it this many pixels hands it back and stops the run. 0 turns this off.
     pub take_back_distance: u32,
     /// Most tool calls in one request before Dendri stops.
     pub max_steps: u32,
@@ -77,6 +77,14 @@ pub struct ControlSettings {
     pub command_output_chars: u32,
     /// Screenshots show Dendri's own windows too, instead of what is behind them.
     pub include_own_ui_in_screenshots: bool,
+    /// Where nothing else reaches an app, Dendri may use the real pointer for a moment and put it back.
+    pub borrow_real_pointer: bool,
+    /// Window classes or program names that take only real mouse input, such as games.
+    pub real_input_apps: Vec<String>,
+    /// Window classes or program names that ignore posted mouse messages; Dendri tries UI Automation, then the real pointer.
+    pub automation_only_apps: Vec<String>,
+    /// How long Dendri waits for one app to answer UI Automation, in milliseconds.
+    pub automation_timeout_ms: u32,
 }
 
 impl Default for ControlSettings {
@@ -96,8 +104,32 @@ impl Default for ControlSettings {
             command_timeout_secs: 120,
             command_output_chars: 12_000,
             include_own_ui_in_screenshots: false,
+            borrow_real_pointer: true,
+            real_input_apps: names(&[
+                "UnityWndClass",
+                "UnrealWindow",
+                "SDL_app",
+                "GLFW30",
+                "Valve001",
+                "CryENGINE",
+                "LWJGL",
+                "YYGameMakerYY",
+            ]),
+            automation_only_apps: names(&[
+                "Windows.UI.Core.CoreWindow",
+                "ApplicationFrameInputSinkWindow",
+                "Microsoft.UI.Content.DesktopChildSiteBridge",
+                "Windows.UI.Input.InputSite.WindowClass",
+                "Windows.UI.Composition.DesktopWindowContentBridge",
+                "DesktopWindowXamlSource",
+            ]),
+            automation_timeout_ms: 2000,
         }
     }
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
 }
 
 impl ControlSettings {
@@ -119,6 +151,8 @@ mod tests {
         assert_eq!(control.mode, ControlMode::Autonomous);
         assert!(control.ask_before_commands);
         assert!(!control.include_own_ui_in_screenshots);
+        assert!(control.borrow_real_pointer);
+        assert!(!control.real_input_apps.is_empty());
     }
 
     #[test]

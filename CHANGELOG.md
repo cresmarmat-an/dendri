@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Dendri has its own pointer, a violet hand drawn over your apps that bobs, leans, presses, grabs and pulses. Your mouse stays yours: clicks, scrolls and text go through Windows UI Automation or straight to the app's window. Games, engine canvases and drags borrow your pointer for a moment, say so and put it back where it was.
+- Dendri acts without asking by default and asks before every terminal command, with a switch for each in Settings, Control and a time limit for commands.
+- A Settings switch to include Dendri in screenshots, off by default.
+- **Act without asking** now turns on and off with one click.
+- Startup logs how long each stage takes, and the see-through windows keep every pixel outside Dendri and its controls fully clear.
+
 ## 0.1.0
 
 - Dendri, a violet vinyl toy, peeks out from the screen edge with a tilt, waves on hover, dozes when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.

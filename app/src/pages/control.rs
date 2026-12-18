@@ -134,17 +134,26 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         widgets::setting_row(
             ui,
             look,
-            "Glide the pointer",
-            "Moves smoothly so menus that open on hover still work.",
-            |ui| widgets::toggle(ui, look, &mut control.glide_pointer),
+            "Borrow your pointer when needed",
+            "Dendri uses its own pointer. Games and some canvases only take real mouse input, and drags always do, so it borrows yours for a moment, says so, and puts it back.",
+            |ui| widgets::toggle(ui, look, &mut control.borrow_real_pointer),
         );
-        widgets::setting_row(
-            ui,
-            look,
-            "Take-over distance",
-            "How far you move the mouse before Dendri stops.",
-            |ui| ui.add(Slider::new(&mut control.take_back_distance, 4..=120).suffix(" px")),
-        );
+        if control.borrow_real_pointer {
+            widgets::setting_row(
+                ui,
+                look,
+                "Glide while borrowing",
+                "Moves smoothly so menus that open on hover still work.",
+                |ui| widgets::toggle(ui, look, &mut control.glide_pointer),
+            );
+            widgets::setting_row(
+                ui,
+                look,
+                "Take-over distance",
+                "While Dendri borrows your pointer, moving it this far takes it back and stops the task.",
+                |ui| ui.add(Slider::new(&mut control.take_back_distance, 4..=120).suffix(" px")),
+            );
+        }
         widgets::setting_row(
             ui,
             look,
@@ -156,7 +165,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Show where Dendri points",
-            "Draws its pointer, each click and the boxes it puts around things over your other apps. Clicks pass through, and screenshots leave it out.",
+            "Draws Dendri's hand, each click and the boxes it puts around things over your other apps. Your clicks pass through it.",
             |ui| widgets::toggle(ui, look, &mut ui_settings.show_pointer),
         );
         if ui_settings.show_pointer {

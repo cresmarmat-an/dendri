@@ -1,6 +1,6 @@
 /*!
     Dendri's pointer layer: a clear window over the display Dendri is working on
-    that shows where it points, the ripple of each click, drag and scroll trails,
+    that shows Dendri's own hand where it points, the ripple of each click, drag and scroll trails,
     and labeled boxes around what it points out. Clicks pass through it, it never
     takes focus, and it is left out of screenshots, so neither the user nor the
     model is ever blocked by it.
@@ -38,6 +38,36 @@ const WAITING_PULSE_HZ: f32 = 1.1;
 const WAITING_PULSE_GROWTH: f32 = 0.18;
 /// Length of the chevrons that show a scroll, as a share of the ring radius.
 const CHEVRON_SIZE: f32 = 0.7;
+/// A click presses the hand for this share of its ripple.
+const PRESS_SHARE: f32 = 0.35;
+/// The hand points up and to the left, like a system pointer, at this angle in degrees.
+const HAND_ANGLE: f32 = 45.0;
+/// Length of the pointing finger, as a share of the palm radius.
+const FINGER_LENGTH: f32 = 1.35;
+/// Width of the pointing finger, as a share of the palm radius.
+const FINGER_WIDTH: f32 = 0.62;
+/// Radius of the thumb, as a share of the palm radius.
+const THUMB_SIZE: f32 = 0.42;
+/// Where the thumb sits: sideways and toward the finger, as shares of the palm radius.
+const THUMB_PLACE: (f32, f32) = (0.9, 0.2);
+/// Radius of a curled knuckle, as a share of the palm radius.
+const KNUCKLE_SIZE: f32 = 0.3;
+/// Curled knuckles around the palm's front edge, in degrees past the pointing finger.
+const KNUCKLES: [f32; 3] = [38.0, 72.0, 106.0];
+/// How far out the knuckles sit, as a share of the palm radius; a fist pulls them in.
+const KNUCKLE_REACH: (f32, f32) = (0.82, 0.1);
+/// Length and width of the cuff behind the palm, and where it starts, as shares of the palm radius.
+const CUFF: (f32, f32, f32) = (0.55, 1.15, 0.85);
+/// Where the cuff's cyan band sits along the cuff, as a share of the palm radius.
+const CUFF_BAND: f32 = 0.3;
+/// Size and place of the palm's shine, as shares of the palm radius.
+const SHINE: (f32, f32) = (0.28, 0.3);
+/// Opacity of the palm's shine.
+const SHINE_OPACITY: f32 = 0.7;
+/// How far the finger reaches into the palm, as a share of the palm radius.
+const FINGER_ROOT: f32 = 0.55;
+/// Radius of the glowing fingertip, as a share of the finger width.
+const FINGERTIP_SIZE: f32 = 0.3;
 
 /// How long each kind of mark stays, from the theme and the user's settings.
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +99,10 @@ pub struct PointerState {
     pub target: (i32, i32),
     pub waiting: bool,
     pub opacity: f32,
+    /// How far a click presses the hand right now, 0 to 1.
+    pub press: f32,
+    /// How closed the hand is around a drag right now, 0 to 1.
+    pub grip: f32,
 }
 
 /// A short-lived trace of an action.
@@ -149,6 +183,33 @@ fn life_opacity(age: f32, life: f32, timing: &Timing) -> f32 {
     fade_in.min(fade_out)
 }
 
+/// How far the hand is pressed and closed by the action it last took.
+fn hand_motion(shown: &ShownMark, timing: &Timing, now: Instant) -> (f32, f32) {
+    if shown.stage != MarkStage::Doing {
+        return (0.0, 0.0);
+    }
+    let age = seconds_since(now, shown.at);
+    match &shown.mark {
+        Mark::Click { count, .. } => {
+            let press_length = timing.ripple * PRESS_SHARE;
+            let press = (0..(*count).max(1))
+                .map(|index| {
+                    let local =
+                        (age - index as f32 * RIPPLE_STAGGER * timing.ripple) / press_length;
+                    if (0.0..1.0).contains(&local) {
+                        (local * std::f32::consts::PI).sin()
+                    } else {
+                        0.0
+                    }
+                })
+                .fold(0.0, f32::max);
+            (press, 0.0)
+        }
+        Mark::Drag { .. } => (0.0, (1.0 - age / timing.trail).clamp(0.0, 1.0)),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// Works out what to draw from the run's marks at `now`.
 pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) -> Scene {
     let mut scene = Scene::default();
@@ -170,10 +231,13 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
         };
         let is_newest = marks.last().is_some_and(|last| std::ptr::eq(last, shown));
         if opacity > 0.0 {
+            let (press, grip) = hand_motion(shown, timing, now);
             scene.pointer = Some(PointerState {
                 target,
                 waiting: run.waiting && is_newest && shown.stage == MarkStage::Planned,
                 opacity,
+                press,
+                grip,
             });
         }
     }
@@ -339,6 +403,18 @@ fn covers(ctx: &egui::Context, area: ScreenRect) -> bool {
         && (size.y - area.height as f32).abs() <= SIZE_SLACK
 }
 
+/// Where and how the hand is drawn this frame.
+struct HandPose {
+    /// The fingertip, which is the hot spot.
+    tip: Pos2,
+    /// Direction from the fingertip back to the wrist, in radians.
+    angle: f32,
+    /// Size of the whole hand, 1 at rest.
+    scale: f32,
+    /// How closed the hand is, 0 to 1.
+    grip: f32,
+}
+
 /// Draws a scene on the layer, mapping screen pixels to the layer's points.
 struct Canvas<'a> {
     painter: &'a Painter,
@@ -385,44 +461,138 @@ impl Canvas<'_> {
         }
     }
 
-    /// Dendri's pointer glides to its target, with the step it is on beside it.
+    /// Dendri's hand glides to its target, with the step it is on beside it.
     fn pointer(&self, ctx: &egui::Context, pointer: &PointerState, label: Option<&str>) {
         let target = self.point(pointer.target);
         let glide = self.style.glide_seconds;
         let id = PointerLayer::id().0.with("pointer");
-        let center = Pos2::new(
+        let tip = Pos2::new(
             self.look.glide(ctx, id.with("x"), target.x, glide),
             self.look.glide(ctx, id.with("y"), target.y, glide),
         );
         let fade = pointer.opacity;
-        let mut radius = self.style.ring_radius;
-        let ring = if pointer.waiting {
-            let breath = (self.look.clock(ctx) * WAITING_PULSE_HZ * std::f32::consts::TAU).sin();
-            radius *= 1.0 + WAITING_PULSE_GROWTH * (0.5 + 0.5 * breath);
+        let clock = self.look.clock(ctx);
+        let still = self.look.reduce_motion;
+        let mut glow_radius = self.style.glow_radius;
+        let outline = if pointer.waiting {
+            let breath = (clock * WAITING_PULSE_HZ * std::f32::consts::TAU).sin();
+            glow_radius *= 1.0 + WAITING_PULSE_GROWTH * (0.5 + 0.5 * breath);
             self.accent()
         } else {
-            self.spark()
+            look::color(self.look.theme.mascot.rim)
+        };
+        let resting = pointer.press == 0.0 && pointer.grip == 0.0;
+        let bob = if still || !resting {
+            0.0
+        } else {
+            self.style.bob_points * (clock * self.style.bob_hz * std::f32::consts::TAU).sin()
+        };
+        let lean = if still {
+            0.0
+        } else {
+            ((target.x - tip.x) * self.style.tilt_per_point)
+                .clamp(-self.style.tilt_degrees, self.style.tilt_degrees)
+        };
+        let pose = HandPose {
+            tip: tip + Vec2::new(0.0, bob),
+            angle: (HAND_ANGLE + lean).to_radians(),
+            scale: 1.0 - self.style.press_depth.clamp(0.0, 1.0) * pointer.press,
+            grip: pointer.grip,
         };
         paint::glow(
             self.painter,
-            center,
-            self.style.glow_radius,
+            pose.tip,
+            glow_radius,
             look::color(self.look.theme.palette.glow).gamma_multiply(fade),
         );
-        self.painter.circle_stroke(
-            center,
-            radius,
-            Stroke::new(self.style.ring_width, ring.gamma_multiply(fade)),
-        );
-        self.painter.circle_filled(
-            center,
-            self.style.ring_width,
-            look::color(self.look.theme.mascot.spark_core).gamma_multiply(fade),
-        );
+        self.hand(&pose, outline.gamma_multiply(fade), fade);
         if let Some(text) = label.filter(|text| !text.trim().is_empty()) {
-            let offset = Vec2::splat(radius + self.style.label_gap);
-            self.pill(center + offset, text, fade, false);
+            let reach = self.style.hand_size * (FINGER_LENGTH + 2.0);
+            let offset = Vec2::splat(reach * 0.5 + self.style.label_gap);
+            self.pill(tip + offset, text, fade, false);
         }
+    }
+
+    /**
+        Draws Dendri's hand: a violet mitten with one pointing finger whose tip
+        is the hot spot, a thumb, curled knuckles and a cuff, outlined in the
+        mascot's rim color like the mascot itself.
+    */
+    fn hand(&self, pose: &HandPose, outline: Color32, fade: f32) {
+        let mascot = &self.look.theme.mascot;
+        let palm = self.style.hand_size * pose.scale;
+        let grip = pose.grip.clamp(0.0, 1.0);
+        let back = Vec2::angled(pose.angle);
+        let thumb_side = -back.rot90();
+        let finger_width = palm * FINGER_WIDTH;
+        let finger_length = palm * FINGER_LENGTH * (1.0 - grip);
+        // A fist closes around the hot spot, so the palm moves up as the finger folds.
+        let palm_center =
+            pose.tip + back * (finger_length + palm * FINGER_ROOT + finger_width * 0.5);
+        let finger_start = palm_center - back * (palm * FINGER_ROOT);
+        let finger_end = finger_start - back * finger_length;
+        let thumb =
+            palm_center + thumb_side * (palm * THUMB_PLACE.0) - back * (palm * THUMB_PLACE.1);
+        let cuff_start = palm_center + back * (palm * CUFF.2);
+        let cuff_end = cuff_start + back * (palm * CUFF.0);
+        let cuff_width = palm * CUFF.1;
+        let band = cuff_start + back * (palm * CUFF_BAND);
+        let knuckle_reach = palm * (KNUCKLE_REACH.0 - KNUCKLE_REACH.1 * grip);
+        let knuckles = KNUCKLES.map(|degrees| {
+            let toward = pose.angle + std::f32::consts::PI + degrees.to_radians();
+            palm_center + Vec2::angled(toward) * knuckle_reach
+        });
+        let rim = self.style.hand_outline;
+        let limb = look::color(mascot.limb).gamma_multiply(fade);
+        let body = look::color(mascot.body).gamma_multiply(fade);
+        let shine = look::color(mascot.limb_light).gamma_multiply(fade * SHINE_OPACITY);
+        let spark = self.spark().gamma_multiply(fade);
+        let pointing = finger_length > f32::EPSILON;
+
+        self.capsule(cuff_start, cuff_end, cuff_width + rim * 2.0, outline);
+        self.painter.circle_filled(palm_center, palm + rim, outline);
+        self.painter
+            .circle_filled(thumb, palm * THUMB_SIZE + rim, outline);
+        for knuckle in knuckles {
+            self.painter
+                .circle_filled(knuckle, palm * KNUCKLE_SIZE + rim, outline);
+        }
+        if pointing {
+            self.capsule(finger_start, finger_end, finger_width + rim * 2.0, outline);
+        }
+
+        self.capsule(cuff_start, cuff_end, cuff_width, body);
+        self.painter.line_segment(
+            [
+                band + thumb_side * (cuff_width * 0.5),
+                band - thumb_side * (cuff_width * 0.5),
+            ],
+            Stroke::new(rim, spark),
+        );
+        self.painter.circle_filled(palm_center, palm, limb);
+        self.painter.circle_filled(thumb, palm * THUMB_SIZE, limb);
+        for knuckle in knuckles {
+            self.painter
+                .circle_filled(knuckle, palm * KNUCKLE_SIZE, limb);
+        }
+        if pointing {
+            self.capsule(finger_start, finger_end, finger_width, limb);
+            self.painter
+                .circle_filled(finger_end, finger_width * FINGERTIP_SIZE, spark);
+        }
+        self.painter.circle_filled(
+            palm_center - back * (palm * SHINE.1) + thumb_side * (palm * SHINE.1),
+            palm * SHINE.0,
+            shine,
+        );
+    }
+
+    /// A thick line with round ends.
+    fn capsule(&self, from: Pos2, to: Pos2, width: f32, color: Color32) {
+        self.painter
+            .line_segment([from, to], Stroke::new(width, color));
+        self.painter.circle_filled(from, width * 0.5, color);
+        self.painter.circle_filled(to, width * 0.5, color);
     }
 
     fn ripple(&self, at: (i32, i32), count: u32, progress: f32) {
@@ -681,6 +851,85 @@ mod tests {
         assert!(opacity_at(3800) < 1.0);
         assert_eq!(opacity_at(4100), 0.0);
         assert!(scene(&marks, running(), &timing(), start).pointer.is_none());
+    }
+
+    #[test]
+    fn a_click_presses_the_hand_then_lets_go() {
+        let start = Instant::now();
+        let marks = [shown(
+            Mark::Click {
+                at: (40, 40),
+                count: 1,
+            },
+            MarkStage::Doing,
+            start,
+        )];
+        let press_at = |millis: u64| {
+            scene(
+                &marks,
+                running(),
+                &timing(),
+                start + Duration::from_millis(millis),
+            )
+            .pointer
+            .map_or(0.0, |pointer| pointer.press)
+        };
+        let deepest = press_at(87);
+        assert!(deepest > 0.9, "the press peaks halfway, got {deepest}");
+        assert!(press_at(10) < deepest);
+        assert_eq!(
+            press_at(400),
+            0.0,
+            "the hand lets go before the ripple ends"
+        );
+    }
+
+    #[test]
+    fn a_drag_closes_the_hand_and_it_opens_as_the_trail_fades() {
+        let start = Instant::now();
+        let marks = [shown(
+            Mark::Drag {
+                from: (0, 0),
+                to: (90, 90),
+            },
+            MarkStage::Doing,
+            start,
+        )];
+        let grip_at = |millis: u64| {
+            scene(
+                &marks,
+                running(),
+                &timing(),
+                start + Duration::from_millis(millis),
+            )
+            .pointer
+            .map_or(0.0, |pointer| pointer.grip)
+        };
+        assert!(grip_at(0) > 0.99);
+        assert!(grip_at(500) < grip_at(100));
+        assert_eq!(grip_at(1500), 0.0);
+    }
+
+    #[test]
+    fn a_planned_click_neither_presses_nor_grips() {
+        let start = Instant::now();
+        let marks = [shown(
+            Mark::Click {
+                at: (3, 3),
+                count: 1,
+            },
+            MarkStage::Planned,
+            start,
+        )];
+        let pointer = scene(
+            &marks,
+            running(),
+            &timing(),
+            start + Duration::from_millis(80),
+        )
+        .pointer
+        .expect("the pointer shows where it will click");
+        assert_eq!((pointer.press, pointer.grip), (0.0, 0.0));
     }
 
     #[test]

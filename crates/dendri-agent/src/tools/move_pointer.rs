@@ -24,6 +24,8 @@ pub fn register() -> ToolSpec {
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let (x, y) = point_arg("move_pointer", context, args)?;
-    context.move_pointer(x, y)?;
-    Ok(ToolOutput::text("Moved the pointer."))
+    context.point_at((x, y));
+    Ok(ToolOutput::text(
+        "Moved Dendri's pointer there; the app was told the mouse is over it.",
+    ))
 }

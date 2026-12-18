@@ -1,4 +1,3 @@
-use dendri_desktop::HiddenOwnWindows;
 use serde_json::{json, Value};
 
 use crate::mark::{Mark, ScreenPoint};
@@ -8,7 +7,7 @@ use crate::AgentError;
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: "drag",
-        description: "Press the left button at one point of the last screenshot, move to another and release.",
+        description: "Press the left button at one point of the last screenshot, move to another and release. Windows only lets a real pointer drag, so this borrows the user's pointer for a moment and puts it back; prefer other tools when they can do the job.",
         kind: ToolKind::Act,
         schema: || {
             json!({
@@ -49,9 +48,13 @@ fn ends(context: &ToolContext, args: &Value) -> Result<(ScreenPoint, ScreenPoint
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let (from, to) = ends(context, args)?;
-    let covered =
-        dendri_desktop::own_window_at(from.0, from.1) || dendri_desktop::own_window_at(to.0, to.1);
-    let _aside = covered.then(HiddenOwnWindows::hide);
-    context.desktop.drag(from, to)?;
-    Ok(ToolOutput::text("Dragged."))
+    context.hand_at = Some(to);
+    // Windows checks the real buttons during a drag, so a drag always needs the real pointer.
+    let window = context.reach.window_at(from);
+    context.borrow_pointer(window.as_ref(), &[from, to], |desktop, _| {
+        desktop.drag(from, to)
+    })?;
+    Ok(ToolOutput::text(
+        "Dragged with the real pointer, which then went back where it was.",
+    ))
 }
