@@ -257,6 +257,26 @@ fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
         viewport,
         renderer,
         persist_window: false,
+        wgpu_options: see_through_wgpu(),
+        ..Default::default()
+    }
+}
+
+/**
+    The wgpu setup for see-through windows. A DX12 swapchain made from the
+    window itself is always opaque, so on Windows wgpu presents through a
+    DirectComposition visual, which keeps each pixel's alpha.
+    `WGPU_DX12_PRESENTATION_SYSTEM` still overrides it.
+*/
+fn see_through_wgpu() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup
+        .instance_descriptor
+        .backend_options
+        .dx12
+        .presentation_system = eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual.with_env();
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
         ..Default::default()
     }
 }

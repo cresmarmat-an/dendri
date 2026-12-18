@@ -92,7 +92,8 @@ try {
     if (-not $drawn) { throw "Dendri never drew its first frame." }
     Wait-Pumping $SettleSeconds
 
-    $window = [DendriClearCheck]::FindWindow($null, $windowTitle)
+    # PowerShell turns $null into an empty string, which would name a window class.
+    $window = [DendriClearCheck]::FindWindow([NullString]::Value, $windowTitle)
     if ($window -eq [IntPtr]::Zero) { throw "No window titled $windowTitle." }
     $rect = New-Object DendriClearCheck+Rect
     if (-not [DendriClearCheck]::GetWindowRect($window, [ref]$rect)) { throw "Could not read the window's position." }
