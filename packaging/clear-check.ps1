@@ -25,6 +25,12 @@ using System.Runtime.InteropServices;
 public static class DendriClearCheck {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Point { public int X, Y; }
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")]
+    public static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindow(string className, string title);
     [DllImport("user32.dll")]
@@ -139,6 +145,7 @@ try {
     $backdropArgb = $backdropColor.ToArgb()
     $stray = 0
     $firstStray = $null
+    $strayBox = @{ Left = $width; Top = $height; Right = -1; Bottom = -1 }
     for ($y = 0; $y -lt $height; $y++) {
         $edgeRow = $y -lt $EdgePixels -or $y -ge $height - $EdgePixels
         for ($x = 0; $x -lt $width; $x++) {
@@ -148,6 +155,10 @@ try {
             if ($pixel.ToArgb() -ne $backdropArgb) {
                 $stray++
                 if ($null -eq $firstStray) { $firstStray = "($x,$y) is $pixel" }
+                $strayBox.Left = [Math]::Min($strayBox.Left, $x)
+                $strayBox.Top = [Math]::Min($strayBox.Top, $y)
+                $strayBox.Right = [Math]::Max($strayBox.Right, $x)
+                $strayBox.Bottom = [Math]::Max($strayBox.Bottom, $y)
             }
         }
     }
@@ -158,6 +169,12 @@ try {
         $null = [DendriClearCheck]::ReleaseDC([IntPtr]::Zero, $screenContext)
         $extendedStyle = [DendriClearCheck]::GetWindowLongPtr($window, -20).ToInt64()
         Write-Host "First stray pixel: $firstStray"
+        Write-Host ("Stray pixels span x {0}..{1}, y {2}..{3}" -f $strayBox.Left, $strayBox.Right, $strayBox.Top, $strayBox.Bottom)
+        $client = New-Object DendriClearCheck+Rect
+        $origin = New-Object DendriClearCheck+Point
+        if ([DendriClearCheck]::GetClientRect($window, [ref]$client) -and [DendriClearCheck]::ClientToScreen($window, [ref]$origin)) {
+            Write-Host ("Client area on screen: {0},{1} {2}x{3}" -f $origin.X, $origin.Y, $client.Right, $client.Bottom)
+        }
         Write-Host ("Backdrop away from the window reads 0x{0:X6} (BGR); magenta is 0xFF00FF." -f $outside)
         Write-Host ("Window extended style 0x{0:X8}" -f $extendedStyle)
         Write-Host ("Middle of the window: {0}" -f $image.GetPixel([int]($width / 2), [int]($height / 2)))
