@@ -21,7 +21,7 @@ pub enum Tone {
     Raised,
     /// Dendri's violet, for the main action.
     Accent,
-    /// Navy, like freefall-style primary pills.
+    /// Navy primary pills, the strongest control on a light surface.
     Dark,
     Danger,
     /// No surface until hovered.
