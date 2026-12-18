@@ -33,8 +33,8 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
         IsWindowVisible, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
-        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LWA_COLORKEY, STYLESTRUCT, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, STYLESTRUCT,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
         WINDOW_LONG_PTR_INDEX, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WNDPROC,
         WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
         WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
@@ -43,9 +43,10 @@ mod imp {
 
     use crate::own::{own_window_titled, own_windows};
 
-    /// Magenta as COLORREF (0x00BBGGRR): a color Dendri never paints.
-    const UNUSED_KEY: u32 = 0x00FF_00FF;
-    const OPAQUE: u8 = 255;
+    /** Physical pixels a layer stays short of the display's bottom edge. Drivers
+    treat a topmost window that exactly covers a monitor as a full-screen app and
+    present it directly, which drops its transparency and makes the screen flash. */
+    const FULL_SCREEN_GAP: i32 = 1;
     /// Pixels a frameless window's client area may differ from its outer size.
     const FRAMELESS_SLACK: i32 = 2;
     /// Tells the default handling of `WM_NCACTIVATE` not to repaint the frame.
@@ -261,11 +262,13 @@ mod imp {
         unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current) };
         if !was_layered {
             /* A layered window is not drawn until its attributes are set, so they are
-            set the moment it becomes layered. A color key nothing draws keeps the
-            per-pixel transparency the window already has. */
+            set the moment it becomes layered. No color key and no constant alpha
+            leaves the compositor using the window's own per-pixel alpha; a color
+            key or constant alpha makes it blend the whole surface instead, which
+            shows as a tinted pane behind the drawing. */
             // SAFETY: `hwnd` is a live window of this process that is now layered.
             let result = unsafe {
-                SetLayeredWindowAttributes(hwnd, COLORREF(UNUSED_KEY), OPAQUE, LWA_COLORKEY)
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0))
             };
             if let Err(error) = result {
                 tracing::warn!("could not keep a click-through window visible: {error}");
@@ -340,11 +343,12 @@ mod imp {
         let mut now = RECT::default();
         // SAFETY: `now` is a valid out pointer and `hwnd` belongs to this process.
         let measured = unsafe { GetWindowRect(hwnd, &mut now) }.is_ok();
+        let height = (area.height - FULL_SCREEN_GAP).max(1);
         let wanted = RECT {
             left: area.x,
             top: area.y,
             right: area.x + area.width,
-            bottom: area.y + area.height,
+            bottom: area.y + height,
         };
         if measured && now == wanted {
             return true;
@@ -357,7 +361,7 @@ mod imp {
                 area.x,
                 area.y,
                 area.width,
-                area.height,
+                height,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             )
         };

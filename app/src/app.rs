@@ -57,6 +57,8 @@ pub struct DendriApp {
     commands: Vec<Command>,
     changed_at: Option<Instant>,
     last_shield: Option<Instant>,
+    /// When the process started; cleared once the first frame is drawn and its time logged.
+    started: Option<Instant>,
 }
 
 /// What the app needs to start, gathered before the window exists.
@@ -64,6 +66,8 @@ pub struct Startup {
     pub paths: AppPaths,
     pub settings: SettingsStore,
     pub theme: Theme,
+    /// When `main` began, for the startup timings in the log.
+    pub started: Instant,
 }
 
 impl DendriApp {
@@ -72,6 +76,7 @@ impl DendriApp {
             paths,
             settings,
             theme,
+            started,
         } = startup;
         let ui_settings: UiSettings = settings.get();
         let agent: AgentSettings = settings.get();
@@ -89,6 +94,10 @@ impl DendriApp {
             control.clone(),
             notifier.clone(),
         )?;
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis(),
+            "services started"
+        );
         let dock = Dock::new(&ui_settings);
         let mut app = Self {
             paths,
@@ -113,6 +122,7 @@ impl DendriApp {
             commands: Vec::new(),
             changed_at: None,
             last_shield: None,
+            started: Some(started),
         };
         app.refresh_models();
         Ok(app)
@@ -442,6 +452,12 @@ impl eframe::App for DendriApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if let Some(started) = self.started.take() {
+            tracing::info!(
+                elapsed_ms = started.elapsed().as_millis(),
+                "first frame drawn"
+            );
+        }
         let ctx = ui.ctx().clone();
         let was_open = (
             self.prompt.open,

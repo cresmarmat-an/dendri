@@ -30,6 +30,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use anyhow::Context as _;
 use dendri_core::{AppPaths, SettingsStore, Theme};
@@ -64,8 +65,9 @@ enum Ended {
 }
 
 fn main() -> ExitCode {
+    let started = Instant::now();
     install_crash_report();
-    let outcome = run().and_then(|ended| match ended {
+    let outcome = run(started).and_then(|ended| match ended {
         Ended::Closed => {
             tracing::info!("Dendri closed");
             Ok(())
@@ -82,7 +84,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> anyhow::Result<Ended> {
+fn run(started: Instant) -> anyhow::Result<Ended> {
     let paths = AppPaths::resolve().context("could not find the app data folders")?;
     paths
         .ensure()
@@ -125,6 +127,7 @@ fn run() -> anyhow::Result<Ended> {
         paths,
         settings,
         theme,
+        started,
     };
 
     let result = eframe::run_native(
@@ -137,7 +140,7 @@ fn run() -> anyhow::Result<Ended> {
             }
             let app = DendriApp::new(&creation.egui_ctx, startup)?;
             WINDOW_UP.store(true, Ordering::SeqCst);
-            tracing::info!("window is up");
+            tracing::info!(elapsed_ms = started.elapsed().as_millis(), "window is up");
             Ok(Box::new(app))
         }),
     );
