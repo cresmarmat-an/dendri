@@ -331,7 +331,7 @@ mod imp {
             // SAFETY: reads this process's id.
             let ours =
                 u32::try_from(process).is_ok_and(|id| id == unsafe { GetCurrentProcessId() });
-            (!ours).then_some(element)
+            (!ours || !self.skip_own).then_some(element)
         }
 
         /// The element and the parents that still cover the point, nearest first.
