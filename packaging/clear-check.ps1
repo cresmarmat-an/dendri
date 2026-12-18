@@ -31,6 +31,12 @@ public static class DendriClearCheck {
     public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")]
     public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr window, IntPtr context);
+    [DllImport("gdi32.dll")]
+    public static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, uint operation);
 }
 "@
 # Window rectangles and the capture then use the same physical pixels.
@@ -110,9 +116,19 @@ try {
 
     $image = New-Object System.Drawing.Bitmap $width, $height
     $graphics = [System.Drawing.Graphics]::FromImage($image)
-    $copy = [System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt
-    $graphics.CopyFromScreen($left, $top, 0, 0, $image.Size, $copy)
-    $graphics.Dispose()
+    # SRCCOPY with CAPTUREBLT, so layered and composited windows are in the copy.
+    $sourceCopyWithLayers = 0x00CC0020 -bor 0x40000000
+    $screenContext = [DendriClearCheck]::GetDC([IntPtr]::Zero)
+    $imageContext = $graphics.GetHdc()
+    try {
+        if (-not [DendriClearCheck]::BitBlt($imageContext, 0, 0, $width, $height, $screenContext, $left, $top, $sourceCopyWithLayers)) {
+            throw "Could not copy the screen."
+        }
+    } finally {
+        $graphics.ReleaseHdc($imageContext)
+        $null = [DendriClearCheck]::ReleaseDC([IntPtr]::Zero, $screenContext)
+        $graphics.Dispose()
+    }
     New-Item -ItemType Directory -Force -Path (Split-Path $Capture) | Out-Null
     $image.Save($Capture, [System.Drawing.Imaging.ImageFormat]::Png)
 
