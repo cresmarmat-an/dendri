@@ -36,13 +36,14 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
-        IsWindowVisible, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
-        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, STYLESTRUCT,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
-        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
-        WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
-        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        IsWindowVisible, IsZoomed, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+        GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+        STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
+        WM_NCDESTROY, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION,
+        WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -143,6 +144,14 @@ mod imp {
                     change.styleNew =
                         frameless_ex_style(change.styleNew, entry.click_through, entry.no_activate);
                 }
+            }
+            /* The whole window is client area. winit moves the client down one pixel
+            to get a drop shadow, and that pixel is a frame strip nothing ever paints,
+            so it shows as a white line along the top. A maximized window keeps
+            winit's handling, which fits it to the monitor. */
+            // SAFETY: asks about a window this process owns.
+            WM_NCCALCSIZE if wparam.0 != 0 && !unsafe { IsZoomed(hwnd) }.as_bool() => {
+                return LRESULT(0);
             }
             WM_ERASEBKGND => {
                 clear_surface(hwnd, HDC(wparam.0 as *mut _));
@@ -593,6 +602,74 @@ mod tests {
             ReleaseDC(None, screen);
             let _ = DestroyWindow(hwnd);
         }
+    }
+
+    /// A window procedure that moves the client area down one pixel, as winit does for a shadow.
+    unsafe extern "system" fn shadow_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        use windows::Win32::UI::WindowsAndMessaging::{NCCALCSIZE_PARAMS, WM_NCCALCSIZE};
+        if message == WM_NCCALCSIZE && wparam.0 != 0 {
+            // SAFETY: with a non-zero wParam, lParam points to NCCALCSIZE_PARAMS for this call.
+            let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+            params.rgrc[0].top += 1;
+            params.rgrc[0].bottom += 1;
+            return LRESULT(0);
+        }
+        // SAFETY: default handling for the test window.
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+
+    #[test]
+    fn a_guarded_window_is_all_client_area() {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
+        use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+        let class = w!("DendriShadowTest");
+        let description = WNDCLASSW {
+            lpfnWndProc: Some(shadow_proc),
+            lpszClassName: class,
+            ..Default::default()
+        };
+        // SAFETY: the class struct is valid; registering twice only fails harmlessly.
+        unsafe { RegisterClassW(&description) };
+        // SAFETY: plain window creation with a registered class and no parent.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                w!("Dendri shadow test"),
+                WS_POPUP | WS_VISIBLE,
+                -3000,
+                -3000,
+                120,
+                80,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("the test window opens");
+        assert!(imp::guard(hwnd));
+
+        let mut outer = RECT::default();
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        // SAFETY: reads geometry of a test window this thread owns, then closes it.
+        unsafe {
+            GetWindowRect(hwnd, &mut outer).expect("the window has a position");
+            GetClientRect(hwnd, &mut client).expect("the window has a client area");
+            assert!(ClientToScreen(hwnd, &mut origin).as_bool());
+            let _ = DestroyWindow(hwnd);
+        }
+        assert_eq!((origin.x, origin.y), (outer.left, outer.top));
+        assert_eq!(client.right, outer.right - outer.left);
+        assert_eq!(client.bottom, outer.bottom - outer.top);
     }
 
     fn frame_bits(hwnd: HWND) -> u32 {
