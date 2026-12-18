@@ -35,6 +35,10 @@ public static class DendriClearCheck {
     public static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")]
     public static extern int ReleaseDC(IntPtr window, IntPtr context);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
+    [DllImport("gdi32.dll")]
+    public static extern uint GetPixel(IntPtr context, int x, int y);
     [DllImport("gdi32.dll")]
     public static extern bool BitBlt(IntPtr target, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, uint operation);
 }
@@ -147,8 +151,28 @@ try {
             }
         }
     }
+    if ($stray -gt 0) {
+        # What the screen shows around and inside the window, to tell a missing backdrop from a tinted window.
+        $screenContext = [DendriClearCheck]::GetDC([IntPtr]::Zero)
+        $outside = [DendriClearCheck]::GetPixel($screenContext, $screen.Left + 5, $screen.Top + 5)
+        $null = [DendriClearCheck]::ReleaseDC([IntPtr]::Zero, $screenContext)
+        $extendedStyle = [DendriClearCheck]::GetWindowLongPtr($window, -20).ToInt64()
+        Write-Host "First stray pixel: $firstStray"
+        Write-Host ("Backdrop away from the window reads 0x{0:X6} (BGR); magenta is 0xFF00FF." -f $outside)
+        Write-Host ("Window extended style 0x{0:X8}" -f $extendedStyle)
+        Write-Host ("Middle of the window: {0}" -f $image.GetPixel([int]($width / 2), [int]($height / 2)))
+        $colors = @{}
+        for ($y = 0; $y -lt $height; $y += 2) {
+            for ($x = 0; $x -lt $width; $x += 2) {
+                $key = $image.GetPixel($x, $y).ToArgb()
+                $colors[$key] = 1 + [int]$colors[$key]
+            }
+        }
+        $colors.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 | ForEach-Object {
+            Write-Host ("Color 0x{0:X8} covers {1} sampled pixels" -f $_.Key, $_.Value)
+        }
+    }
     $image.Dispose()
-    if ($stray -gt 0) { Write-Host "First stray pixel: $firstStray" }
 } finally {
     Get-Dendri | Stop-Process -Force
     $backdrop.Close()
