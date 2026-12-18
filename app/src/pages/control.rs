@@ -64,7 +64,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 look,
                 format!(
                     "An orange banner shows while it drives. Move your mouse to take over, or press {} to stop it. It still will not type passwords or buy things unless you tell it to.",
-                    ui_settings.stop_hotkey
+                    ui_settings.stop_keys()
                 ),
             );
             ui.horizontal(|ui| {

@@ -8,6 +8,7 @@
 */
 
 mod capture;
+mod escape;
 mod frameless;
 mod input;
 pub mod launch;
@@ -19,6 +20,7 @@ mod single_instance;
 pub mod speech;
 
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
+pub use escape::{DoublePress, EscapeWatch};
 pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through};
 pub use input::{Button, Desktop, Key};
 pub use pointer::global_cursor;
@@ -66,4 +68,6 @@ pub enum DesktopError {
     Input(String),
     #[error("could not open it: {0}")]
     Launch(String),
+    #[error("could not watch the keyboard: {0}")]
+    Keyboard(String),
 }

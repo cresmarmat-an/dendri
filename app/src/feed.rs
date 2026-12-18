@@ -31,7 +31,8 @@ pub struct FeedView<'a> {
     pub look: &'a Look,
     pub conversation: &'a Conversation,
     pub mode: ControlMode,
-    pub stop_hotkey: &'a str,
+    /// How to stop Dendri, as the user would press it.
+    pub stop_keys: &'a str,
     pub voice_hotkey: &'a str,
     /// No model is chosen yet, so the feed says how to pick one.
     pub needs_model: bool,
@@ -232,7 +233,7 @@ impl Feed<'_, '_> {
         let appear = self.appear(ui, "driving");
         let text = format!(
             "Dendri is driving. Move your mouse or press {} to take over.",
-            self.view.stop_hotkey
+            self.view.stop_keys
         );
         let tint = color(look.theme.palette.driving);
         let bubble = widgets::bubble(ui, look, BubbleTint::Driving, appear, self.width, |ui| {

@@ -124,6 +124,18 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 }
             }
         }
+        let mut escape_twice = ui_settings.escape_twice_stops;
+        widgets::setting_row(
+            ui,
+            look,
+            "Press Esc twice to stop",
+            "Works from any app while Dendri is busy. Each app still gets its Esc, and Dendri's own key presses never count.",
+            |ui| widgets::toggle(ui, look, &mut escape_twice),
+        );
+        if escape_twice != ui_settings.escape_twice_stops {
+            ui_settings.escape_twice_stops = escape_twice;
+            page.update::<UiSettings>(|settings| settings.escape_twice_stops = escape_twice);
+        }
         let mut sends = ui_settings.voice_sends;
         widgets::setting_row(
             ui,

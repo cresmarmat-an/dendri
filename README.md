@@ -53,8 +53,10 @@ not on your `PATH`, set its location in Settings, Models.
 
 By default Dendri asks before every click, keystroke or drag; looking at the screen never needs
 a yes. Settings, Control has **Act without asking** for when you want it to work alone. While
-it drives, a banner says so, and moving your mouse or pressing `Ctrl+Alt+Escape` stops it at
-once. Settings, Control also decides whether Dendri looks at the screen after every action and
+it drives, a banner says so, and moving your mouse, pressing `Esc` twice or pressing
+`Ctrl+Alt+Escape` stops it at once. `Esc` twice works from any app while Dendri is busy; each
+app still gets its `Esc`, and Dendri's own key presses never count. Turn it off in Settings,
+General. Settings, Control also decides whether Dendri looks at the screen after every action and
 how long it waits for the screen to settle first.
 
 While it works, Dendri shows you where it is going on top of your other apps: a glowing

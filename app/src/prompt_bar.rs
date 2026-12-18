@@ -55,7 +55,8 @@ pub struct PromptView<'a> {
     pub conversation: &'a mut Conversation,
     pub agent: &'a AgentSettings,
     pub mode: ControlMode,
-    pub stop_hotkey: &'a str,
+    /// How to stop Dendri, as the user would press it.
+    pub stop_keys: &'a str,
     pub voice_hotkey: &'a str,
     /// A setup problem that stops runs from working, shown until it is fixed.
     pub setup_problem: Option<&'a str>,
@@ -221,7 +222,7 @@ impl PromptBar {
             look: view.look,
             conversation: &*view.conversation,
             mode: view.mode,
-            stop_hotkey: view.stop_hotkey,
+            stop_keys: view.stop_keys,
             voice_hotkey: view.voice_hotkey,
             needs_model: view.agent.provider.is_empty() || view.agent.model.is_empty(),
             setup_problem: view.setup_problem,

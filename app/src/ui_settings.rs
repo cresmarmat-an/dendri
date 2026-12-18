@@ -37,6 +37,10 @@ pub struct UiSettings {
     pub summon_hotkey: String,
     /// Shortcut that stops whatever Dendri is doing.
     pub stop_hotkey: String,
+    /// Pressing Esc twice in quick succession stops a run, from any app.
+    pub escape_twice_stops: bool,
+    /// Longest gap between the two Esc presses, in milliseconds.
+    pub escape_twice_ms: u64,
     /// Shortcut held down to talk to Dendri; letting go ends listening.
     pub voice_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
@@ -53,6 +57,17 @@ pub struct UiSettings {
     pub last_screen: [f32; 2],
 }
 
+impl UiSettings {
+    /// Every way to stop a run, in words, such as "Esc twice or Ctrl+Alt+Escape".
+    pub fn stop_keys(&self) -> String {
+        if self.escape_twice_stops {
+            format!("Esc twice or {}", self.stop_hotkey)
+        } else {
+            self.stop_hotkey.clone()
+        }
+    }
+}
+
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
@@ -62,6 +77,8 @@ impl Default for UiSettings {
             peek_after_secs: 8.0,
             summon_hotkey: "Ctrl+Alt+Space".into(),
             stop_hotkey: "Ctrl+Alt+Escape".into(),
+            escape_twice_stops: true,
+            escape_twice_ms: 450,
             voice_hotkey: "Ctrl+Alt+V".into(),
             voice_sends: true,
             show_pointer: true,

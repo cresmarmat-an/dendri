@@ -28,6 +28,8 @@ pub enum UiEvent {
         id: u32,
         pressed: bool,
     },
+    /// Esc went down twice in quick succession while a run was going.
+    EscapeTwice,
     /// Voice from one listening session, numbered so a late word from an old one is ignored.
     Heard {
         session: u64,

@@ -1,6 +1,6 @@
 /*!
-    The app: owns settings, background services and the three windows (Dendri's
-    dock, the prompt bar and settings), routes background events to them and
+    The app: owns settings, background services and Dendri's windows (the dock,
+    the prompt bar, the pointer layer and settings), routes background events to them and
     turns user actions into runs.
 */
 
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use dendri_agent::{AgentSettings, ControlSettings};
 use dendri_core::{AppPaths, SettingsStore, Theme};
+use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
 use crate::dock::{Dock, DockAction, DockView, Moved};
@@ -46,6 +47,11 @@ pub struct DendriApp {
     dock: Dock,
     prompt: PromptBar,
     pointer: PointerLayer,
+    /// Watches for Esc pressed twice while a run is going.
+    escape: Option<EscapeWatch>,
+    /// The Esc watch could not start, so it is not retried until the setting changes.
+    escape_failed: bool,
+    notifier: Notifier,
     settings_window: SettingsWindow,
     commands: Vec<Command>,
     changed_at: Option<Instant>,
@@ -76,7 +82,12 @@ impl DendriApp {
         let mut hotkeys = Hotkeys::new(notifier.clone());
         let voice = Voice::new(notifier.clone());
         hotkeys.apply(&shortcuts(&ui_settings));
-        let services = Services::start(paths.clone(), agent.clone(), control.clone(), notifier)?;
+        let services = Services::start(
+            paths.clone(),
+            agent.clone(),
+            control.clone(),
+            notifier.clone(),
+        )?;
         let dock = Dock::new(&ui_settings);
         let mut app = Self {
             paths,
@@ -94,6 +105,9 @@ impl DendriApp {
             dock,
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
+            escape: None,
+            escape_failed: false,
+            notifier,
             settings_window: SettingsWindow::default(),
             commands: Vec::new(),
             changed_at: None,
@@ -160,6 +174,7 @@ impl DendriApp {
                 (Some(HotkeyAction::Voice), false) => self.voice.finish(),
                 _ => {}
             },
+            UiEvent::EscapeTwice => self.conversation.stop(),
             UiEvent::Heard { session, heard } => {
                 let sends = self.ui_settings.voice_sends;
                 let after = self
@@ -304,6 +319,31 @@ impl DendriApp {
         }
     }
 
+    /** Watches for Esc pressed twice only while a run is going, so the keyboard
+    is never observed when there is nothing to stop. */
+    fn watch_escape(&mut self) {
+        let wanted = self.ui_settings.escape_twice_stops && self.conversation.is_running();
+        if !self.ui_settings.escape_twice_stops {
+            self.escape_failed = false;
+        }
+        if !wanted {
+            self.escape = None;
+            return;
+        }
+        if self.escape.is_some() || self.escape_failed {
+            return;
+        }
+        let notifier = self.notifier.clone();
+        let window = Duration::from_millis(self.ui_settings.escape_twice_ms);
+        match EscapeWatch::start(window, move || notifier.send(UiEvent::EscapeTwice)) {
+            Ok(watch) => self.escape = Some(watch),
+            Err(error) => {
+                tracing::warn!(%error, "Esc twice will not stop runs");
+                self.escape_failed = true;
+            }
+        }
+    }
+
     fn handle_prompt(&mut self, actions: Vec<PromptAction>) {
         for action in actions {
             match action {
@@ -343,6 +383,7 @@ impl eframe::App for DendriApp {
             self.handle_event(ctx, event);
         }
         self.run_commands(ctx);
+        self.watch_escape();
         self.save_soon();
         self.shield(false);
         if self.settings.is_dirty() {
@@ -375,12 +416,13 @@ impl eframe::App for DendriApp {
             self.remember_dock(moved);
         }
 
+        let stop_keys = self.ui_settings.stop_keys();
         let prompt_view = PromptView {
             look: &self.look,
             conversation: &mut self.conversation,
             agent: &self.agent,
             mode: self.control.mode,
-            stop_hotkey: &self.ui_settings.stop_hotkey,
+            stop_keys: &stop_keys,
             voice_hotkey: &self.ui_settings.voice_hotkey,
             setup_problem: self.services.bridge_error.as_deref(),
             anchor: self.dock.window_rect(&self.ui_settings),
