@@ -1,0 +1,145 @@
+<#
+    Checks that Dendri's see-through window is truly clear.
+
+    A solid backdrop fills the screen, the release dendri.exe starts over it with
+    its windows allowed in screenshots, and the screen under Dendri's window is
+    captured. The mascot and its shadow sit inside the window, so every pixel on
+    the window's edge must still be exactly the backdrop color. Any tint there,
+    such as a glass or blur backdrop, a frame or a shadow cut off by the edge,
+    fails the check. The capture is saved for the CI artifact either way.
+#>
+param(
+    [string]$Target = "x86_64-pc-windows-msvc",
+    [int]$StartSeconds = 30,
+    [int]$SettleSeconds = 4,
+    [int]$EdgePixels = 3,
+    [string]$Capture = "target/clear-check/clear-check.png"
+)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class DendriClearCheck {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDPIAware();
+}
+"@
+# Window rectangles and the capture then use the same physical pixels.
+$null = [DendriClearCheck]::SetProcessDPIAware()
+
+$exe = Join-Path "target/$Target/release" "dendri.exe"
+# Mirrors AppPaths in dendri-core: the config and data_local folders of dev.Cresmar.Dendri.
+$settings = Join-Path $env:APPDATA "Cresmar\Dendri\config\settings.toml"
+$log = Join-Path $env:LOCALAPPDATA "Cresmar\Dendri\data\logs\dendri.log"
+$drawnLine = "first frame drawn"
+# Matches WINDOW_TITLE in app/src/main.rs.
+$windowTitle = "Dendri"
+$backdropColor = [System.Drawing.Color]::FromArgb(255, 255, 0, 255)
+
+if (-not (Test-Path $exe)) { throw "No release build at $exe" }
+if (Test-Path $log) { Remove-Item $log }
+
+# Keeps any real settings and puts them back afterwards.
+$savedSettings = if (Test-Path $settings) { Get-Content -Raw $settings } else { $null }
+New-Item -ItemType Directory -Force -Path (Split-Path $settings) | Out-Null
+Set-Content -Path $settings -Encoding utf8 -Value @"
+[control]
+ask_before_commands = true
+include_own_ui_in_screenshots = true
+"@
+
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$backdrop = New-Object System.Windows.Forms.Form
+$backdrop.FormBorderStyle = "None"
+$backdrop.StartPosition = "Manual"
+$backdrop.Bounds = $screen
+$backdrop.BackColor = $backdropColor
+$backdrop.ShowInTaskbar = $false
+$backdrop.Show()
+
+function Wait-Pumping([double]$Seconds) {
+    $until = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $until) {
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+function Get-Dendri { Get-Process -Name "dendri" -ErrorAction SilentlyContinue }
+
+$stray = $null
+try {
+    Wait-Pumping 1
+    $null = Start-Process -FilePath $exe -PassThru
+    $deadline = (Get-Date).AddSeconds($StartSeconds)
+    $drawn = $false
+    while ((Get-Date) -lt $deadline -and (Get-Dendri)) {
+        Wait-Pumping 0.5
+        if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch $drawnLine -Quiet)) {
+            $drawn = $true
+            break
+        }
+    }
+    if (-not $drawn) { throw "Dendri never drew its first frame." }
+    Wait-Pumping $SettleSeconds
+
+    $window = [DendriClearCheck]::FindWindow($null, $windowTitle)
+    if ($window -eq [IntPtr]::Zero) { throw "No window titled $windowTitle." }
+    $rect = New-Object DendriClearCheck+Rect
+    if (-not [DendriClearCheck]::GetWindowRect($window, [ref]$rect)) { throw "Could not read the window's position." }
+
+    # Dendri may peek in from the screen's edge, so only the part on screen is checked.
+    $left = [Math]::Max($rect.Left, $screen.Left)
+    $top = [Math]::Max($rect.Top, $screen.Top)
+    $right = [Math]::Min($rect.Right, $screen.Right)
+    $bottom = [Math]::Min($rect.Bottom, $screen.Bottom)
+    $width = $right - $left
+    $height = $bottom - $top
+    if ($width -le 2 * $EdgePixels -or $height -le 2 * $EdgePixels) { throw "Dendri's window is not on the screen." }
+    Write-Host "Dendri's window on screen: $left,$top ${width}x$height"
+
+    $image = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($image)
+    $copy = [System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt
+    $graphics.CopyFromScreen($left, $top, 0, 0, $image.Size, $copy)
+    $graphics.Dispose()
+    New-Item -ItemType Directory -Force -Path (Split-Path $Capture) | Out-Null
+    $image.Save($Capture, [System.Drawing.Imaging.ImageFormat]::Png)
+
+    $backdropArgb = $backdropColor.ToArgb()
+    $stray = 0
+    $firstStray = $null
+    for ($y = 0; $y -lt $height; $y++) {
+        $edgeRow = $y -lt $EdgePixels -or $y -ge $height - $EdgePixels
+        for ($x = 0; $x -lt $width; $x++) {
+            $edgeColumn = $x -lt $EdgePixels -or $x -ge $width - $EdgePixels
+            if (-not ($edgeRow -or $edgeColumn)) { continue }
+            $pixel = $image.GetPixel($x, $y)
+            if ($pixel.ToArgb() -ne $backdropArgb) {
+                $stray++
+                if ($null -eq $firstStray) { $firstStray = "($x,$y) is $pixel" }
+            }
+        }
+    }
+    $image.Dispose()
+    if ($stray -gt 0) { Write-Host "First stray pixel: $firstStray" }
+} finally {
+    Get-Dendri | Stop-Process -Force
+    $backdrop.Close()
+    if ($null -eq $savedSettings) { Remove-Item -ErrorAction SilentlyContinue $settings } else { Set-Content -Path $settings -NoNewline -Value $savedSettings }
+    Write-Host "----- dendri.log -----"
+    if (Test-Path $log) { Get-Content $log | Write-Host }
+    Write-Host "----------------------"
+}
+
+if ($stray -gt 0) { throw "$stray pixels on the edge of Dendri's window are not clear. See $Capture." }
+Write-Host "Every edge pixel of Dendri's window shows the backdrop untouched."

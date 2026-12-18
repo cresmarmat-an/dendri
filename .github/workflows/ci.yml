@@ -75,6 +75,17 @@ jobs:
         shell: pwsh
         run: ./packaging/launch-check.ps1 -Target x86_64-pc-windows-msvc
 
+      - name: Check that Dendri's window is clear
+        shell: pwsh
+        run: ./packaging/clear-check.ps1 -Target x86_64-pc-windows-msvc
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: clear-check
+          path: target/clear-check/clear-check.png
+          if-no-files-found: ignore
+
       - name: Package MSIX
         shell: pwsh
         run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
