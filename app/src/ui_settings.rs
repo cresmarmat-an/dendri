@@ -11,14 +11,16 @@ pub enum DockSide {
 }
 
 /**
-    GPU backend eframe draws with. Glow is the default because it handles
-    transparent windows on every Windows driver; wgpu uses Direct3D 12 or Vulkan.
+    GPU backend eframe draws with. wgpu is the default: on Windows it presents
+    through DirectComposition with per-pixel alpha, which the clear check in CI
+    proves leaves nothing around the mascot. Glow (OpenGL) is the fallback for
+    PCs where Direct3D 12 and Vulkan cannot start.
 */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RendererChoice {
-    #[default]
     Glow,
+    #[default]
     Wgpu,
 }
 
@@ -141,7 +143,7 @@ impl Default for UiSettings {
             hands_free_pause_secs: 2.0,
             show_pointer: true,
             highlight_secs: 8.0,
-            renderer: RendererChoice::Glow,
+            renderer: RendererChoice::Wgpu,
             reduce_motion: false,
             prompt_width: 560.0,
             last_screen: [1920.0, 1080.0],

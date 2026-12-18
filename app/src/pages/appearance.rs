@@ -48,7 +48,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Renderer",
-            "Takes effect after a restart. Use wgpu if windows flicker on your GPU.",
+            "Takes effect after a restart. wgpu keeps everything around Dendri see-through; OpenGL is for GPUs wgpu cannot start on.",
             |ui| {
                 widgets::segmented(
                     ui,

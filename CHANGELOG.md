@@ -6,7 +6,8 @@
 - Dendri acts without asking by default and asks before every terminal command, with a switch for each in Settings, Control and a time limit for commands.
 - A Settings switch to include Dendri in screenshots, off by default.
 - **Act without asking** now turns on and off with one click.
-- Startup logs how long each stage takes, and the see-through windows keep every pixel outside Dendri and its controls fully clear.
+- Startup logs how long each stage takes.
+- No more glass box or shadow around Dendri: the window's own surface is cleared to see-through, the one-pixel shadow strip along its top is gone, and wgpu is the default renderer because it presents with per-pixel alpha. A Windows CI check captures Dendri over a magenta screen and fails on any edge pixel that is not the backdrop. OpenGL stays as the fallback.
 
 ## 0.1.0
 
