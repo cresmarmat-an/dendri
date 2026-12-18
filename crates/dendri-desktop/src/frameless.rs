@@ -30,15 +30,19 @@ mod imp {
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
+    use windows::Win32::Graphics::Gdi::{
+        FillRect, GetStockObject, RedrawWindow, BLACK_BRUSH, HBRUSH, HDC, RDW_ERASE, RDW_ERASENOW,
+        RDW_INVALIDATE,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
         IsWindowVisible, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC,
         GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, STYLESTRUCT,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        WINDOW_LONG_PTR_INDEX, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WNDPROC,
-        WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
+        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
+        WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
+        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -140,13 +144,49 @@ mod imp {
                         frameless_ex_style(change.styleNew, entry.click_through, entry.no_activate);
                 }
             }
+            WM_ERASEBKGND => {
+                clear_surface(hwnd, HDC(wparam.0 as *mut _));
+                return LRESULT(1);
+            }
             WM_NCDESTROY => {
                 guarded().remove(&key(hwnd));
             }
             _ => {}
         }
         // SAFETY: forwarding to the procedure this window had before the guard.
-        unsafe { CallWindowProcW(original, hwnd, message, wparam, lparam) }
+        let result = unsafe { CallWindowProcW(original, hwnd, message, wparam, lparam) };
+        if message == WM_SIZE {
+            erase_now(hwnd);
+        }
+        result
+    }
+
+    /** Fills the window's own GDI surface with black. Windows composes that surface
+    under whatever the renderer presents and, with the transparent window's empty blur
+    region, reads black at alpha 0 as see-through. Left alone it starts out opaque
+    white, which shows as a box everywhere the mascot is not drawn. */
+    fn clear_surface(hwnd: HWND, context: HDC) {
+        let mut client = RECT::default();
+        // SAFETY: the window belongs to this process and `client` outlives the call.
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+            return;
+        }
+        // SAFETY: `context` is the device context Windows handed over with WM_ERASEBKGND,
+        // and a stock brush never needs freeing.
+        unsafe { FillRect(context, &client, HBRUSH(GetStockObject(BLACK_BRUSH).0)) };
+    }
+
+    /// Asks Windows to erase the window's GDI surface right away, through WM_ERASEBKGND.
+    fn erase_now(hwnd: HWND) {
+        // SAFETY: redraw request for a window this process owns.
+        let _ = unsafe {
+            RedrawWindow(
+                Some(hwnd),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW,
+            )
+        };
     }
 
     fn read(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> isize {
@@ -231,6 +271,7 @@ mod imp {
         set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
         set_attribute(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
         set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+        erase_now(hwnd);
         true
     }
 
@@ -506,6 +547,52 @@ mod tests {
             )
         }
         .expect("the test window opens")
+    }
+
+    #[test]
+    fn a_guarded_window_erases_its_surface_to_see_through_black() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC, DeleteObject,
+            FillRect, GetDC, GetPixel, ReleaseDC, SelectObject,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_ERASEBKGND};
+        const WHITE: u32 = 0x00FF_FFFF;
+        const BLACK: u32 = 0;
+
+        let hwnd = winit_like_window(w!("Dendri erase test"));
+        assert!(imp::guard(hwnd));
+        let mut client = RECT::default();
+        // SAFETY: GDI calls on a test window and a memory surface this test owns and frees.
+        unsafe {
+            GetClientRect(hwnd, &mut client).expect("the test window has a client area");
+            let screen = GetDC(None);
+            let surface = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
+            let previous = SelectObject(surface, bitmap.into());
+            let white = CreateSolidBrush(windows::Win32::Foundation::COLORREF(WHITE));
+            FillRect(surface, &client, white);
+            assert_eq!(GetPixel(surface, 0, 0).0, WHITE);
+
+            let handled = SendMessageW(
+                hwnd,
+                WM_ERASEBKGND,
+                Some(WPARAM(surface.0 as usize)),
+                Some(LPARAM(0)),
+            );
+            assert_eq!(handled.0, 1, "the guard takes the erase itself");
+            assert_eq!(GetPixel(surface, 0, 0).0, BLACK);
+            assert_eq!(
+                GetPixel(surface, client.right - 1, client.bottom - 1).0,
+                BLACK
+            );
+
+            SelectObject(surface, previous);
+            let _ = DeleteObject(white.into());
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(surface);
+            ReleaseDC(None, screen);
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     fn frame_bits(hwnd: HWND) -> u32 {
