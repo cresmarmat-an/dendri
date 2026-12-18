@@ -71,6 +71,10 @@ jobs:
       - name: Build release
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
+      - name: Launch the release build
+        shell: pwsh
+        run: ./packaging/launch-check.ps1 -Target x86_64-pc-windows-msvc
+
       - name: Package MSIX
         shell: pwsh
         run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist

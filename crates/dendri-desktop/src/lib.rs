@@ -7,6 +7,7 @@
     so the model never sees Dendri's own UI.
 */
 
+mod alert;
 mod capture;
 mod escape;
 mod frameless;
@@ -19,6 +20,7 @@ mod shield;
 mod single_instance;
 pub mod speech;
 
+pub use alert::show_error;
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
 pub use escape::{DoublePress, EscapeWatch};
 pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through};
