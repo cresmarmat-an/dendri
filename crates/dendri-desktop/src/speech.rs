@@ -1,15 +1,21 @@
 /*!
-    Push-to-talk dictation. On Windows it uses the speech recognizer that ships
+    Dictation and the wake phrase. On Windows it uses the speech recognizer that ships
     with Windows, so there is no key, no account and no model to download. Other
     systems report that voice is not available yet.
 
-    A `Listener` runs on its own thread from `start` until `finish`, reporting
-    words as they are recognized and everything said once it stops.
+    A `Listener` runs on its own thread from `start` until `finish`, or until the
+    user has been quiet for its silence limit, reporting words as they are
+    recognized and everything said once it stops.
+
+    A `WakeWatch` listens for a short wake phrase only, so the user can start
+    talking to Dendri without a shortcut. It matches the phrase against a fixed
+    list instead of dictating, and reports nothing else it hears.
 */
 
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 /// What the listener heard, sent from its own thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,20 +76,22 @@ impl VoiceProblem {
 /// Receives what the listener hears. Called from the listener's thread.
 pub type HeardSink = Arc<dyn Fn(Heard) + Send + Sync>;
 
-/// One push-to-talk session.
+/// One listening session.
 pub struct Listener {
     stop: Option<mpsc::Sender<()>>,
 }
 
 impl Listener {
-    /// Starts listening. Problems arrive through `sink` as `Heard::Failed`.
-    pub fn start(sink: HeardSink) -> Self {
+    /** Starts listening until `finish`, or until the user has been quiet for
+    `silence_limit`. Problems arrive through `sink` as `Heard::Failed`. */
+    pub fn start(sink: HeardSink, silence_limit: Duration) -> Self {
         let (stop, stopped) = mpsc::channel();
         let thread_sink = Arc::clone(&sink);
+        let ended = stop.clone();
         let spawned = thread::Builder::new()
             .name("dendri-voice".into())
             .spawn(move || {
-                let heard = match imp::listen(&thread_sink, &stopped) {
+                let heard = match imp::listen(&thread_sink, &stopped, ended, silence_limit) {
                     Ok(text) => Heard::Final(text),
                     Err(problem) => Heard::Failed(problem),
                 };
@@ -114,6 +122,53 @@ impl Drop for Listener {
     }
 }
 
+/// Called from the watch's thread when the wake phrase is heard, or with why it stopped.
+pub type WakeSink = Arc<dyn Fn(Result<(), VoiceProblem>) + Send + Sync>;
+
+/// What ends one wait of the wake watch's thread.
+#[cfg_attr(not(windows), allow(dead_code))]
+enum WakeSignal {
+    /// The watch was dropped.
+    Stop,
+    /// Windows ended the session; `None` when it may simply start again.
+    Ended(Option<VoiceProblem>),
+}
+
+/// Listens for a wake phrase until dropped.
+pub struct WakeWatch {
+    stop: Option<mpsc::Sender<WakeSignal>>,
+}
+
+impl WakeWatch {
+    /** Starts listening for any of `phrases`. Each match calls `sink` with `Ok`;
+    a problem calls it with `Err` and ends the watch. */
+    pub fn start(phrases: Vec<String>, sink: WakeSink) -> Self {
+        let (stop, signals) = mpsc::channel();
+        let thread_sink = Arc::clone(&sink);
+        let ended = stop.clone();
+        let spawned = thread::Builder::new()
+            .name("dendri-wake".into())
+            .spawn(move || {
+                if let Err(problem) = imp::wake(&phrases, &thread_sink, &signals, ended) {
+                    thread_sink(Err(problem));
+                }
+            });
+        if let Err(error) = spawned {
+            sink(Err(VoiceProblem::Other(error.to_string())));
+        }
+        Self { stop: Some(stop) }
+    }
+}
+
+impl Drop for WakeWatch {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            // The thread may have ended already, which is fine.
+            let _ = stop.send(WakeSignal::Stop);
+        }
+    }
+}
+
 /// Joins recognized phrases with single spaces. Only Windows recognizes speech so far.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn join(phrases: &[String], tail: Option<&str>) -> String {
@@ -130,70 +185,127 @@ fn join(phrases: &[String], tail: Option<&str>) -> String {
 #[cfg(windows)]
 mod imp {
     use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
 
     use windows::core::{Interface, HSTRING};
     use windows::Foundation::{TimeSpan, TypedEventHandler};
     use windows::Media::SpeechRecognition::{
         ISpeechRecognitionConstraint, SpeechContinuousRecognitionCompletedEventArgs,
         SpeechContinuousRecognitionResultGeneratedEventArgs, SpeechContinuousRecognitionSession,
-        SpeechRecognitionHypothesisGeneratedEventArgs, SpeechRecognitionResultStatus,
-        SpeechRecognitionScenario, SpeechRecognitionTopicConstraint, SpeechRecognizer,
+        SpeechRecognitionConfidence, SpeechRecognitionHypothesisGeneratedEventArgs,
+        SpeechRecognitionListConstraint, SpeechRecognitionResultStatus, SpeechRecognitionScenario,
+        SpeechRecognitionTopicConstraint, SpeechRecognizer,
     };
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+    use windows_collections::IIterable;
 
-    use super::{join, Heard, HeardSink, VoiceProblem};
+    use super::{join, Heard, HeardSink, VoiceProblem, WakeSignal, WakeSink};
 
     /// Windows' error when online speech recognition is turned off in privacy settings.
     const SPEECH_PRIVACY_DECLINED: u32 = 0x8004_5509;
     /// Access denied, which the recognizer returns when the microphone is blocked.
     const ACCESS_DENIED: u32 = 0x8007_0005;
-    /// Silence this long ends a session on its own; long enough that holding the key decides.
-    const SILENCE_LIMIT_SECS: i64 = 60;
     /// TimeSpan counts 100 nanosecond ticks.
     const TICKS_PER_SEC: i64 = 10_000_000;
+    /// The wake watch restarts its session after this much silence, so it never times out.
+    const WAKE_SESSION_SECS: u64 = 600;
+    /// A wake session that ends sooner than this counts as a failed start.
+    const WAKE_QUICK_END: Duration = Duration::from_secs(2);
+    /// This many failed starts in a row end the watch with a problem.
+    const WAKE_QUICK_ENDS_ALLOWED: u32 = 3;
 
     struct Shared {
         phrases: Vec<String>,
         problem: Option<VoiceProblem>,
     }
 
-    pub fn listen(sink: &HeardSink, stop: &mpsc::Receiver<()>) -> Result<String, VoiceProblem> {
-        // SAFETY: called once at the start of this thread, which owns no other COM state.
-        if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
-            tracing::debug!(%error, "the voice thread was already initialized");
-        }
+    pub fn listen(
+        sink: &HeardSink,
+        stop: &mpsc::Receiver<()>,
+        ended: mpsc::Sender<()>,
+        silence_limit: Duration,
+    ) -> Result<String, VoiceProblem> {
+        start_thread();
         let recognizer = SpeechRecognizer::new().map_err(problem)?;
-        let result = run(&recognizer, sink, stop);
-        if let Err(error) = recognizer.Close() {
-            tracing::debug!(%error, "could not close the speech recognizer");
-        }
+        let result = run(&recognizer, sink, stop, ended, silence_limit);
+        close(&recognizer);
         result
     }
 
-    fn run(
+    pub fn wake(
+        phrases: &[String],
+        sink: &WakeSink,
+        signals: &mpsc::Receiver<WakeSignal>,
+        ended: mpsc::Sender<WakeSignal>,
+    ) -> Result<(), VoiceProblem> {
+        start_thread();
+        let recognizer = SpeechRecognizer::new().map_err(problem)?;
+        let result = watch_wake(&recognizer, phrases, sink, signals, ended);
+        close(&recognizer);
+        result
+    }
+
+    fn start_thread() {
+        // SAFETY: called once at the start of a thread that owns no other COM state.
+        if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+            tracing::debug!(%error, "the voice thread was already initialized");
+        }
+    }
+
+    fn close(recognizer: &SpeechRecognizer) {
+        if let Err(error) = recognizer.Close() {
+            tracing::debug!(%error, "could not close the speech recognizer");
+        }
+    }
+
+    fn add_constraint(
         recognizer: &SpeechRecognizer,
-        sink: &HeardSink,
-        stop: &mpsc::Receiver<()>,
-    ) -> Result<String, VoiceProblem> {
-        let topic = SpeechRecognitionTopicConstraint::Create(
-            SpeechRecognitionScenario::Dictation,
-            &HSTRING::from("dictation"),
-        )
-        .map_err(problem)?;
+        constraint: &ISpeechRecognitionConstraint,
+    ) -> Result<(), VoiceProblem> {
         recognizer
             .Constraints()
-            .and_then(|constraints| {
-                constraints.Append(&topic.cast::<ISpeechRecognitionConstraint>()?)
-            })
+            .and_then(|constraints| constraints.Append(constraint))
             .map_err(problem)?;
         let compiled = recognizer
             .CompileConstraintsAsync()
             .and_then(|operation| operation.get())
             .map_err(problem)?;
         let status = compiled.Status().map_err(problem)?;
-        if status != SpeechRecognitionResultStatus::Success {
-            return Err(from_status(status));
+        if status == SpeechRecognitionResultStatus::Success {
+            Ok(())
+        } else {
+            Err(from_status(status))
         }
+    }
+
+    fn set_silence_limit(session: &SpeechContinuousRecognitionSession, limit: Duration) {
+        let ticks = i64::try_from(limit.as_secs())
+            .unwrap_or(i64::MAX / TICKS_PER_SEC)
+            .saturating_mul(TICKS_PER_SEC);
+        let silence = TimeSpan { Duration: ticks };
+        if let Err(error) = session.SetAutoStopSilenceTimeout(silence) {
+            tracing::debug!(%error, "could not set the silence limit");
+        }
+    }
+
+    fn run(
+        recognizer: &SpeechRecognizer,
+        sink: &HeardSink,
+        stop: &mpsc::Receiver<()>,
+        ended: mpsc::Sender<()>,
+        silence_limit: Duration,
+    ) -> Result<String, VoiceProblem> {
+        let topic = SpeechRecognitionTopicConstraint::Create(
+            SpeechRecognitionScenario::Dictation,
+            &HSTRING::from("dictation"),
+        )
+        .map_err(problem)?;
+        add_constraint(
+            recognizer,
+            &topic
+                .cast::<ISpeechRecognitionConstraint>()
+                .map_err(problem)?,
+        )?;
 
         let shared = Arc::new(Mutex::new(Shared {
             phrases: Vec::new(),
@@ -201,19 +313,14 @@ mod imp {
         }));
         watch_hypotheses(recognizer, sink, &shared)?;
         let session = recognizer.ContinuousRecognitionSession().map_err(problem)?;
-        let silence = TimeSpan {
-            Duration: SILENCE_LIMIT_SECS * TICKS_PER_SEC,
-        };
-        if let Err(error) = session.SetAutoStopSilenceTimeout(silence) {
-            tracing::debug!(%error, "could not lengthen the silence limit");
-        }
-        watch_results(&session, sink, &shared)?;
+        set_silence_limit(&session, silence_limit);
+        watch_results(&session, sink, &shared, ended)?;
         session
             .StartAsync()
             .and_then(|action| action.get())
             .map_err(problem)?;
 
-        // Either a stop request or the listener being dropped ends the wait.
+        // A stop request, the listener being dropped or the session ending on its own ends the wait.
         let _ = stop.recv();
         if let Err(error) = session.StopAsync().and_then(|action| action.get()) {
             // The session may have ended by itself, such as after long silence.
@@ -255,6 +362,7 @@ mod imp {
         session: &SpeechContinuousRecognitionSession,
         sink: &HeardSink,
         shared: &Arc<Mutex<Shared>>,
+        ended: mpsc::Sender<()>,
     ) -> Result<(), VoiceProblem> {
         let result_sink = Arc::clone(sink);
         let result_shared = Arc::clone(shared);
@@ -281,16 +389,109 @@ mod imp {
             SpeechContinuousRecognitionCompletedEventArgs,
         >::new(move |_, args| {
             let status = args.ok()?.Status()?;
-            let fine = [
-                SpeechRecognitionResultStatus::Success,
-                SpeechRecognitionResultStatus::UserCanceled,
-                SpeechRecognitionResultStatus::TimeoutExceeded,
-            ];
-            if !fine.contains(&status) {
+            if !ended_cleanly(status) {
                 if let Ok(mut shared) = done_shared.lock() {
                     shared.problem = Some(from_status(status));
                 }
             }
+            // The listener may already be finishing, which is fine.
+            let _ = ended.send(());
+            Ok(())
+        });
+        session.Completed(&completed).map(|_| ()).map_err(problem)
+    }
+
+    fn ended_cleanly(status: SpeechRecognitionResultStatus) -> bool {
+        [
+            SpeechRecognitionResultStatus::Success,
+            SpeechRecognitionResultStatus::UserCanceled,
+            SpeechRecognitionResultStatus::TimeoutExceeded,
+        ]
+        .contains(&status)
+    }
+
+    fn watch_wake(
+        recognizer: &SpeechRecognizer,
+        phrases: &[String],
+        sink: &WakeSink,
+        signals: &mpsc::Receiver<WakeSignal>,
+        ended: mpsc::Sender<WakeSignal>,
+    ) -> Result<(), VoiceProblem> {
+        let commands: IIterable<HSTRING> =
+            phrases.iter().map(HSTRING::from).collect::<Vec<_>>().into();
+        let list = SpeechRecognitionListConstraint::Create(&commands).map_err(problem)?;
+        add_constraint(
+            recognizer,
+            &list
+                .cast::<ISpeechRecognitionConstraint>()
+                .map_err(problem)?,
+        )?;
+        let session = recognizer.ContinuousRecognitionSession().map_err(problem)?;
+        set_silence_limit(&session, Duration::from_secs(WAKE_SESSION_SECS));
+        watch_wake_results(&session, sink, ended)?;
+
+        let mut quick_ends = 0;
+        loop {
+            let started = Instant::now();
+            session
+                .StartAsync()
+                .and_then(|action| action.get())
+                .map_err(problem)?;
+            match signals.recv() {
+                Ok(WakeSignal::Ended(None)) => {}
+                Ok(WakeSignal::Ended(Some(problem))) => return Err(problem),
+                Ok(WakeSignal::Stop) | Err(_) => {
+                    if let Err(error) = session.StopAsync().and_then(|action| action.get()) {
+                        tracing::debug!(%error, "the wake session had already stopped");
+                    }
+                    return Ok(());
+                }
+            }
+            quick_ends = if started.elapsed() < WAKE_QUICK_END {
+                quick_ends + 1
+            } else {
+                0
+            };
+            if quick_ends >= WAKE_QUICK_ENDS_ALLOWED {
+                return Err(VoiceProblem::Other(
+                    "Windows kept stopping the wake phrase listener".into(),
+                ));
+            }
+        }
+    }
+
+    fn watch_wake_results(
+        session: &SpeechContinuousRecognitionSession,
+        sink: &WakeSink,
+        ended: mpsc::Sender<WakeSignal>,
+    ) -> Result<(), VoiceProblem> {
+        let result_sink = Arc::clone(sink);
+        let results = TypedEventHandler::<
+            SpeechContinuousRecognitionSession,
+            SpeechContinuousRecognitionResultGeneratedEventArgs,
+        >::new(move |_, args| {
+            let result = args.ok()?.Result()?;
+            let sure = [
+                SpeechRecognitionConfidence::High,
+                SpeechRecognitionConfidence::Medium,
+            ];
+            if result.Status()? == SpeechRecognitionResultStatus::Success
+                && sure.contains(&result.Confidence()?)
+            {
+                result_sink(Ok(()));
+            }
+            Ok(())
+        });
+        session.ResultGenerated(&results).map_err(problem)?;
+
+        let completed = TypedEventHandler::<
+            SpeechContinuousRecognitionSession,
+            SpeechContinuousRecognitionCompletedEventArgs,
+        >::new(move |_, args| {
+            let status = args.ok()?.Status()?;
+            let problem = (!ended_cleanly(status)).then(|| from_status(status));
+            // The watch may already be stopping, which is fine.
+            let _ = ended.send(WakeSignal::Ended(problem));
             Ok(())
         });
         session.Completed(&completed).map(|_| ()).map_err(problem)
@@ -323,10 +524,25 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use std::sync::mpsc;
+    use std::time::Duration;
 
-    use super::{HeardSink, VoiceProblem};
+    use super::{HeardSink, VoiceProblem, WakeSignal, WakeSink};
 
-    pub fn listen(_sink: &HeardSink, _stop: &mpsc::Receiver<()>) -> Result<String, VoiceProblem> {
+    pub fn listen(
+        _sink: &HeardSink,
+        _stop: &mpsc::Receiver<()>,
+        _ended: mpsc::Sender<()>,
+        _silence_limit: Duration,
+    ) -> Result<String, VoiceProblem> {
+        Err(VoiceProblem::Unsupported)
+    }
+
+    pub fn wake(
+        _phrases: &[String],
+        _sink: &WakeSink,
+        _signals: &mpsc::Receiver<WakeSignal>,
+        _ended: mpsc::Sender<WakeSignal>,
+    ) -> Result<(), VoiceProblem> {
         Err(VoiceProblem::Unsupported)
     }
 }
@@ -359,11 +575,26 @@ mod tests {
         let sink: HeardSink = Arc::new(move |heard| {
             let _ = sender.send(heard);
         });
-        let listener = Listener::start(sink);
+        let listener = Listener::start(sink, Duration::from_secs(2));
         listener.finish();
         let heard = receiver
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(5))
             .expect("the listener reports");
         assert_eq!(heard, Heard::Failed(VoiceProblem::Unsupported));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn other_systems_have_no_wake_phrase() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let sink: WakeSink = Arc::new(move |result| {
+            let _ = sender.send(result);
+        });
+        let watch = WakeWatch::start(vec!["Hey Dendri".into()], sink);
+        let result = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the watch reports");
+        assert_eq!(result, Err(VoiceProblem::Unsupported));
+        drop(watch);
     }
 }

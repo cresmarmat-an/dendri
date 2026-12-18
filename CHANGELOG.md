@@ -13,6 +13,7 @@
 - Dendri shows where it points on top of your other apps: its pointer with the current step, click ripples, drag trails, scroll arrows and labeled boxes around what it points out. Clicks pass through, it never takes focus, screenshots leave it out, and Settings, Control can turn it off.
 - Ask-first control by default, with an Act without asking mode, a driving banner, mouse take-over, and a stop from any app by pressing `Esc` twice or `Ctrl+Alt+Escape`. Apps still get their `Esc`, and Dendri's own key presses never count.
 - Voice: hold `Ctrl+Alt+V` or tap the mic to talk, using the speech recognition built into Windows. Dendri starts on the request at your first pause, hears the rest as you go, and only acts once you stop talking. Talking during a task adds to it.
+- Talk without a shortcut, off by default: say "Hey Dendri", or your own wake phrase, then what you need, and a short pause ends it. A mic badge on Dendri shows whenever the microphone is open, even with Dendri tucked into the edge.
 - Works out of the box: Antigravity connects to Dendri's tools on its own after backing up its MCP config, missing or signed-out CLIs get Install and Sign in buttons, and the first reported model is picked on first launch.
 - Spring-based animations, soft shadows that never cut off, premium animated icons, and accents in Dendri's own violet and cyan.
 - Settings window for shortcuts, models, API keys, memory, control, voice, appearance and the theme.

@@ -271,14 +271,18 @@ impl Feed<'_, '_> {
     fn voice(&mut self, ui: &mut Ui, actions: &mut Vec<PromptAction>) {
         let look = self.view.look;
         match &self.view.conversation.voice {
-            VoiceState::Off => {}
-            VoiceState::Listening => {
+            VoiceState::Off | VoiceState::Waiting => {}
+            VoiceState::Listening { hands_free } => {
                 ui.add_space(look.theme.spacing.normal);
                 let appear = self.appear(ui, "listening");
-                let text = format!(
-                    "Listening. Let go of {} or click the mic to send.",
-                    self.view.voice_hotkey
-                );
+                let text = if *hands_free {
+                    "Listening. Pause when you're done.".to_owned()
+                } else {
+                    format!(
+                        "Listening. Let go of {} or click the mic to send.",
+                        self.view.voice_hotkey
+                    )
+                };
                 let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
                     icon_line(ui, look, "mic", look.accent(), 1.0, &text);
                 });

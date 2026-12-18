@@ -148,14 +148,32 @@ pub enum Outcome {
     Failed,
 }
 
-/// Push-to-talk, as the prompt bar shows it.
+/// Voice, as the prompt bar and the mascot show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum VoiceState {
     #[default]
     Off,
-    Listening,
+    /// The microphone is open for the wake phrase only.
+    Waiting,
+    /// Dendri is taking down what the user says.
+    Listening {
+        /// Started by the wake phrase, so a pause ends it instead of a key.
+        hands_free: bool,
+    },
     /// Voice did not work; the bar offers the one fix.
     Problem(VoiceProblem),
+}
+
+impl VoiceState {
+    /// Whether what the user says is being taken down right now.
+    pub fn is_listening(&self) -> bool {
+        matches!(self, Self::Listening { .. })
+    }
+
+    /// Whether the microphone is open at all, for the on-screen indicator.
+    pub fn mic_open(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Listening { .. })
+    }
 }
 
 /// Most marks kept at once; older ones have long faded.

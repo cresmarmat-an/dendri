@@ -247,6 +247,38 @@ pub fn ripples(ui: &Ui, look: &Look, center: Pos2, radius_at_rest: f32, live: f3
 const RIPPLE_RINGS: usize = 2;
 const RIPPLE_SPEED: f32 = 0.9;
 const RIPPLE_REACH: f32 = 0.55;
+/// How strongly the rings show while the microphone only waits for the wake phrase.
+pub const WAITING_RIPPLES: f32 = 0.35;
+
+/** A small round accent badge with an icon, painted over what is already drawn,
+such as the mic on Dendri while the microphone is open. `live` sets how strongly
+rings travel out from it. */
+pub fn badge(ui: &Ui, look: &Look, icon_id: &str, rect: Rect, live: f32) {
+    let (top, bottom, ink) = tone_colors(look, Tone::Accent, 0.0);
+    let painter = ui.painter();
+    paint::raised(
+        painter,
+        look,
+        &Raised {
+            rect,
+            corner: rect.width() / 2.0,
+            top,
+            bottom,
+            lift: 0.0,
+        },
+    );
+    let frame = IconFrame {
+        rect: rect.shrink(rect.width() * 0.23),
+        color: ink,
+        accent: color(look.theme.palette.accent_ink),
+        hover: 0.0,
+        press: 0.0,
+        active: live,
+        time: look.clock(ui.ctx()),
+    };
+    icon::paint(painter, icon_id, &frame);
+    ripples(ui, look, rect.center(), rect.width() / 2.0, live);
+}
 
 /// A round button with an animated icon.
 pub fn icon_button(

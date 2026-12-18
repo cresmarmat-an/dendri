@@ -25,7 +25,7 @@ use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
 use crate::ui_settings::UiSettings;
-use crate::voice::{follow_up, AfterHeard, Voice, VoicePolicy};
+use crate::voice::{follow_up, AfterHeard, Talk, Voice, VoicePolicy};
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -171,12 +171,18 @@ impl DendriApp {
                     self.dock.wake();
                 }
                 (Some(HotkeyAction::Stop), true) => self.stop_run(),
-                (Some(HotkeyAction::Voice), true) => self.start_voice(),
+                (Some(HotkeyAction::Voice), true) => self.listen(Talk::Held),
                 (Some(HotkeyAction::Voice), false) => self.voice.finish(),
                 _ => {}
             },
             UiEvent::EscapeTwice => self.stop_run(),
             UiEvent::Heard { session, heard } => self.heard(session, heard),
+            UiEvent::Woke { watch, result } => {
+                if self.voice.woke(watch, result, &mut self.conversation) {
+                    let pause = self.ui_settings.hands_free_pause();
+                    self.listen(Talk::HandsFree { pause });
+                }
+            }
         }
     }
 
@@ -228,8 +234,8 @@ impl DendriApp {
     }
 
     /// Starts listening with the bar open, so the words show as they are heard.
-    fn start_voice(&mut self) {
-        self.voice.start(&mut self.conversation);
+    fn listen(&mut self, talk: Talk) {
+        self.voice.start(&mut self.conversation, talk);
         self.prompt.show_bar();
         self.dock.wake();
     }
@@ -401,7 +407,7 @@ impl DendriApp {
                     if self.voice.is_listening() {
                         self.voice.finish();
                     } else {
-                        self.start_voice();
+                        self.listen(Talk::Held);
                     }
                 }
                 PromptAction::FixVoice(page) => {
@@ -424,6 +430,8 @@ impl eframe::App for DendriApp {
         }
         self.run_commands(ctx);
         self.watch_escape();
+        self.voice
+            .keep_watch(&mut self.conversation, self.ui_settings.listening_for());
         self.services
             .set_talking(self.ui_settings.act_while_talking && self.voice.is_listening());
         self.save_soon();

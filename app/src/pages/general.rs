@@ -1,10 +1,10 @@
 // Shortcuts, where the mascot sits, and extra instructions for the model.
 use dendri_agent::AgentSettings;
-use egui::{TextEdit, Ui};
+use egui::{Slider, TextEdit, Ui};
 
 use crate::hotkeys::HotkeyAction;
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
-use crate::ui_settings::{DockSide, UiSettings};
+use crate::ui_settings::{DockSide, UiSettings, HANDS_FREE_PAUSE_RANGE};
 use crate::widgets::{self, Tone};
 
 /// A shortcut's row in this page.
@@ -29,6 +29,8 @@ const SHORTCUTS: [ShortcutField; 3] = [
     },
 ];
 const SHORTCUT_SCRATCH: [&str; 3] = ["general.summon", "general.stop", "general.voice"];
+/// Where the wake phrase is kept while it is typed, so the microphone is not reset on every key.
+const WAKE_SCRATCH: &str = "general.wake";
 
 /// Saves `combo` for `action`, clears what was typed for it, and asks for the shortcuts to be set up again.
 fn use_shortcut(ui: &Ui, page: &mut PageContext<'_>, action: HotkeyAction, combo: &str) {
@@ -48,6 +50,67 @@ fn use_shortcut(ui: &Ui, page: &mut PageContext<'_>, action: HotkeyAction, combo
         *slot = combo;
     });
     page.command(Command::ApplyHotkeys);
+}
+
+/** Talking without a shortcut: off by default, and the caption says plainly that
+the microphone stays open and where the words go. */
+fn hands_free(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSettings) {
+    let look = page.look;
+    let mut on = ui_settings.hands_free;
+    let detail = format!(
+        "Say \"{}\" and then what you need. The microphone stays on while this is on, and Dendri shows a mic badge the whole time. What you say after the phrase goes to Windows' online speech recognition, just like holding the shortcut.",
+        ui_settings.wake_phrase
+    );
+    widgets::setting_row(ui, look, "Talk without a shortcut", &detail, |ui| {
+        widgets::toggle(ui, look, &mut on)
+    });
+    if on != ui_settings.hands_free {
+        page.update::<UiSettings>(|settings| settings.hands_free = on);
+    }
+    if !ui_settings.hands_free {
+        return;
+    }
+
+    let mut phrase: String = scratch(ui, WAKE_SCRATCH);
+    if phrase.is_empty() {
+        phrase.clone_from(&ui_settings.wake_phrase);
+    }
+    let field = widgets::setting_row(
+        ui,
+        look,
+        "Wake phrase",
+        "Two or three words you would not say by accident work best.",
+        |ui| {
+            widgets::text_field(
+                ui,
+                look,
+                TextEdit::singleline(&mut phrase).desired_width(180.0),
+            )
+        },
+    );
+    let typed = phrase.trim().to_owned();
+    if field.lost_focus() && !typed.is_empty() && typed != ui_settings.wake_phrase {
+        page.update::<UiSettings>(move |settings| settings.wake_phrase = typed);
+    }
+    set_scratch(ui, WAKE_SCRATCH, phrase);
+
+    let mut pause = ui_settings.hands_free_pause_secs;
+    widgets::setting_row(
+        ui,
+        look,
+        "Pause that ends it",
+        "How long you stay quiet before Dendri takes what you said.",
+        |ui| {
+            ui.add(
+                Slider::new(&mut pause, HANDS_FREE_PAUSE_RANGE)
+                    .suffix(" s")
+                    .step_by(0.5),
+            )
+        },
+    );
+    if pause != ui_settings.hands_free_pause_secs {
+        page.update::<UiSettings>(|settings| settings.hands_free_pause_secs = pause);
+    }
 }
 
 pub fn register() -> Page {
@@ -160,6 +223,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui_settings.act_while_talking = early;
             page.update::<UiSettings>(|settings| settings.act_while_talking = early);
         }
+        hands_free(ui, page, &ui_settings);
         for problem in page.hotkey_problems {
             ui.add_space(look.theme.spacing.tight);
             ui.colored_label(

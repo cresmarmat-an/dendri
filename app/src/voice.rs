@@ -7,22 +7,51 @@
     what was said so far, and every later phrase is handed to that run, so
     Dendri plans and looks while the user is still speaking. Actions wait until
     the user stops (see the executor), so nothing is done on half a sentence.
+
+    Talking without a shortcut is opt-in. While it is on and nothing else is
+    listening, a wake watch keeps the microphone open for the wake phrase only;
+    hearing it starts a session that ends at the next pause, like letting go of
+    the key. The mascot shows a mic badge the whole time the microphone is open.
 */
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use dendri_desktop::speech::{Heard, HeardSink, Listener};
+use dendri_desktop::speech::{Heard, HeardSink, Listener, VoiceProblem, WakeSink, WakeWatch};
 
 use crate::events::{Notifier, UiEvent};
 use crate::state::{Conversation, VoiceState};
 
 /// How a follow-up reads when the last run ended before it heard everything.
 const FOLLOW_UP: &str = "Following up on my last request:";
+/** A held session ends when the key comes up; this silence only ends one that
+was left running, such as after a click on the mic. */
+const HELD_SILENCE_LIMIT: Duration = Duration::from_secs(60);
+
+/// How a listening session ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Talk {
+    /// When the key comes up or the mic is clicked again.
+    Held,
+    /// At the first pause this long, after the wake phrase started it.
+    HandsFree { pause: Duration },
+}
+
+/// The wake watch that is running, and what it listens for.
+struct Wake {
+    _watch: WakeWatch,
+    id: u64,
+    phrase: String,
+}
 
 pub struct Voice {
     notifier: Notifier,
     listener: Option<Listener>,
     session: u64,
+    wake: Option<Wake>,
+    wake_id: u64,
+    /// The phrase whose watch failed; it is not tried again until the setting changes.
+    wake_failed: Option<String>,
     /// What was typed before listening began; speech is added after it.
     typed: String,
     /// Settled words of this session already handed to a run.
@@ -56,6 +85,9 @@ impl Voice {
             notifier,
             listener: None,
             session: 0,
+            wake: None,
+            wake_id: 0,
+            wake_failed: None,
             typed: String::new(),
             handed: String::new(),
             offered: None,
@@ -67,10 +99,12 @@ impl Voice {
     }
 
     /// Starts a session unless one is running. Words go after what is already typed.
-    pub fn start(&mut self, conversation: &mut Conversation) {
+    pub fn start(&mut self, conversation: &mut Conversation, talk: Talk) {
         if self.listener.is_some() {
             return;
         }
+        // One recognizer at a time: the wake watch rests while a session listens.
+        self.wake = None;
         self.session += 1;
         let session = self.session;
         let notifier = self.notifier.clone();
@@ -79,8 +113,72 @@ impl Voice {
         self.typed = conversation.draft.trim_end().to_owned();
         self.handed.clear();
         self.offered = None;
-        self.listener = Some(Listener::start(sink));
-        conversation.voice = VoiceState::Listening;
+        let (silence, hands_free) = match talk {
+            Talk::Held => (HELD_SILENCE_LIMIT, false),
+            Talk::HandsFree { pause } => (pause, true),
+        };
+        self.listener = Some(Listener::start(sink, silence));
+        conversation.voice = VoiceState::Listening { hands_free };
+    }
+
+    /** Keeps the wake watch running while `phrase` is set and nothing else
+    listens, and stops it otherwise. Called every frame. */
+    pub fn keep_watch(&mut self, conversation: &mut Conversation, phrase: Option<&str>) {
+        let Some(phrase) = phrase.map(str::trim).filter(|phrase| !phrase.is_empty()) else {
+            self.wake = None;
+            self.wake_failed = None;
+            if conversation.voice == VoiceState::Waiting {
+                conversation.voice = VoiceState::Off;
+            }
+            return;
+        };
+        if self.listener.is_some() || self.wake_failed.as_deref() == Some(phrase) {
+            return;
+        }
+        // The microphone stays shut while a problem shows, since the badge is not drawn then.
+        if matches!(conversation.voice, VoiceState::Problem(_)) {
+            self.wake = None;
+            return;
+        }
+        self.wake_failed = None;
+        let current = self.wake.as_ref().is_some_and(|wake| wake.phrase == phrase);
+        if !current {
+            self.wake_id += 1;
+            let id = self.wake_id;
+            let notifier = self.notifier.clone();
+            let sink: WakeSink =
+                Arc::new(move |result| notifier.send(UiEvent::Woke { watch: id, result }));
+            self.wake = Some(Wake {
+                _watch: WakeWatch::start(vec![phrase.to_owned()], sink),
+                id,
+                phrase: phrase.to_owned(),
+            });
+        }
+        if conversation.voice == VoiceState::Off {
+            conversation.voice = VoiceState::Waiting;
+        }
+    }
+
+    /** Handles news from the wake watch. True means the phrase was heard and
+    a hands-free session should start now. */
+    pub fn woke(
+        &mut self,
+        watch: u64,
+        result: Result<(), VoiceProblem>,
+        conversation: &mut Conversation,
+    ) -> bool {
+        let Some(wake) = self.wake.as_ref().filter(|wake| wake.id == watch) else {
+            return false;
+        };
+        match result {
+            Ok(()) => self.listener.is_none(),
+            Err(problem) => {
+                self.wake_failed = Some(wake.phrase.clone());
+                self.wake = None;
+                conversation.voice = VoiceState::Problem(problem);
+                false
+            }
+        }
     }
 
     /// Ends the session; the full text arrives as `Heard::Final`.
@@ -98,7 +196,7 @@ impl Voice {
         }
         self.session += 1;
         self.offered = None;
-        if conversation.voice == VoiceState::Listening {
+        if conversation.voice.is_listening() {
             conversation.voice = VoiceState::Off;
         }
     }
@@ -247,7 +345,7 @@ mod tests {
             draft: "please".into(),
             ..Conversation::default()
         };
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         let after = voice.hear(
             session,
@@ -292,7 +390,7 @@ mod tests {
     fn words_after_the_run_ended_follow_up_on_it() {
         let mut voice = voice();
         let mut conversation = running();
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         voice.hear(
             session,
@@ -316,7 +414,7 @@ mod tests {
     fn without_acting_while_talking_nothing_starts_early() {
         let mut voice = voice();
         let mut conversation = Conversation::default();
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         let calm = VoicePolicy {
             act_while_talking: false,
@@ -336,7 +434,7 @@ mod tests {
     fn unused_words_are_offered_again() {
         let mut voice = voice();
         let mut conversation = Conversation::default();
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         voice.hear(
             session,
@@ -377,7 +475,7 @@ mod tests {
             draft: "please".into(),
             ..Conversation::default()
         };
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         let heard = Heard::Final("open notepad".into());
         let after = voice.hear(session, heard, &mut conversation, POLICY);
@@ -391,14 +489,95 @@ mod tests {
     fn words_from_an_old_session_are_ignored() {
         let mut voice = voice();
         let mut conversation = Conversation::default();
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let old = voice.session;
         voice.finish();
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let after = voice.hear(old, Heard::Final("stale".into()), &mut conversation, POLICY);
         assert_eq!(after, AfterHeard::Nothing);
         assert!(conversation.draft.is_empty());
-        assert_eq!(conversation.voice, VoiceState::Listening);
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Listening { hands_free: false }
+        );
+    }
+
+    const PAUSE: Talk = Talk::HandsFree {
+        pause: Duration::from_secs(2),
+    };
+
+    #[test]
+    fn the_wake_phrase_starts_a_session_that_a_pause_ends() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.keep_watch(&mut conversation, Some(" Hey Dendri "));
+        assert_eq!(conversation.voice, VoiceState::Waiting);
+        let first = voice.wake_id;
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert_eq!(voice.wake_id, first, "the same phrase keeps its watch");
+
+        assert!(voice.woke(first, Ok(()), &mut conversation));
+        voice.start(&mut conversation, PAUSE);
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Listening { hands_free: true }
+        );
+        assert!(
+            voice.wake.is_none(),
+            "the watch rests while a session listens"
+        );
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert!(voice.wake.is_none());
+
+        let session = voice.session;
+        voice.hear(
+            session,
+            Heard::Final(String::new()),
+            &mut conversation,
+            POLICY,
+        );
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert_eq!(conversation.voice, VoiceState::Waiting);
+        assert!(voice.wake_id > first);
+        assert!(
+            !voice.woke(first, Ok(()), &mut conversation),
+            "an old watch is ignored"
+        );
+    }
+
+    #[test]
+    fn a_failed_watch_waits_for_the_setting_to_change() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        let id = voice.wake_id;
+        let problem = VoiceProblem::MicrophoneBlocked;
+        assert!(!voice.woke(id, Err(problem.clone()), &mut conversation));
+        assert_eq!(conversation.voice, VoiceState::Problem(problem));
+        conversation.voice = VoiceState::Off;
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert!(voice.wake.is_none(), "the same phrase is not retried");
+        assert_eq!(conversation.voice, VoiceState::Off);
+
+        voice.keep_watch(&mut conversation, None);
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert!(voice.wake.is_some(), "turning it off and on tries again");
+        assert_eq!(conversation.voice, VoiceState::Waiting);
+
+        conversation.voice = VoiceState::Problem(VoiceProblem::SpeechSettingOff);
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        assert!(voice.wake.is_none(), "no open microphone without its badge");
+    }
+
+    #[test]
+    fn turning_hands_free_off_closes_the_microphone() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.keep_watch(&mut conversation, Some("Hey Dendri"));
+        voice.keep_watch(&mut conversation, Some("   "));
+        assert!(voice.wake.is_none());
+        assert_eq!(conversation.voice, VoiceState::Off);
+        assert!(!conversation.voice.mic_open());
     }
 
     #[test]
@@ -408,7 +587,7 @@ mod tests {
             draft: "typed".into(),
             ..Conversation::default()
         };
-        voice.start(&mut conversation);
+        voice.start(&mut conversation, Talk::Held);
         let session = voice.session;
         voice.hear(
             session,

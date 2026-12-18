@@ -79,6 +79,13 @@ only clicks, types or drags once you stop talking, so half a sentence never turn
 action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
 with **Start while I'm talking** in Settings, General.
 
+You can also talk without a shortcut. Turn on **Talk without a shortcut** in Settings, General,
+then say "Hey Dendri" (or a wake phrase of your own) followed by what you need; a short pause
+ends it, the same as letting go of the key. This is off by default because it keeps the
+microphone open: while it is on, a mic badge sits on Dendri, even when Dendri is tucked into the
+screen edge, and the badge pulses harder while Dendri is taking down your words. What you say
+after the wake phrase goes to Windows' online speech recognition, just like push-to-talk.
+
 All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
 that is still running, already owns one, Settings says which and offers a free shortcut you can
 switch to with one click. Only one Dendri runs at a time: opening it again brings the running

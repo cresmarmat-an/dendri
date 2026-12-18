@@ -1013,6 +1013,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows 0.61.3",
+ "windows-collections 0.2.0",
  "xcap",
 ]
 

@@ -47,6 +47,14 @@ pub struct UiSettings {
     pub voice_sends: bool,
     /// Starts working at the first pause while talking and hands it the rest as it comes.
     pub act_while_talking: bool,
+    /** Listens for `wake_phrase` without a shortcut. Off by default, because it
+    keeps the microphone open and sends what follows the phrase to Windows'
+    online speech recognition. */
+    pub hands_free: bool,
+    /// Words that start a hands-free session, such as "Hey Dendri".
+    pub wake_phrase: String,
+    /// Seconds of quiet that end a hands-free session.
+    pub hands_free_pause_secs: f32,
     /// Draws Dendri's pointer, clicks and highlights over other apps while it works.
     pub show_pointer: bool,
     /// Seconds a box Dendri draws around something stays on screen.
@@ -59,7 +67,24 @@ pub struct UiSettings {
     pub last_screen: [f32; 2],
 }
 
+/// Shortest and longest pause that may end a hands-free session, in seconds.
+pub const HANDS_FREE_PAUSE_RANGE: std::ops::RangeInclusive<f32> = 1.0..=6.0;
+
 impl UiSettings {
+    /// The phrase the wake watch listens for, or nothing while hands-free is off.
+    pub fn listening_for(&self) -> Option<&str> {
+        self.hands_free.then_some(self.wake_phrase.as_str())
+    }
+
+    /// How long a pause ends a hands-free session.
+    pub fn hands_free_pause(&self) -> std::time::Duration {
+        let secs = self.hands_free_pause_secs.clamp(
+            *HANDS_FREE_PAUSE_RANGE.start(),
+            *HANDS_FREE_PAUSE_RANGE.end(),
+        );
+        std::time::Duration::from_secs_f32(secs)
+    }
+
     /// Every way to stop a run, in words, such as "Esc twice or Ctrl+Alt+Escape".
     pub fn stop_keys(&self) -> String {
         if self.escape_twice_stops {
@@ -84,6 +109,9 @@ impl Default for UiSettings {
             voice_hotkey: "Ctrl+Alt+V".into(),
             voice_sends: true,
             act_while_talking: true,
+            hands_free: false,
+            wake_phrase: "Hey Dendri".into(),
+            hands_free_pause_secs: 2.0,
             show_pointer: true,
             highlight_secs: 8.0,
             renderer: RendererChoice::Glow,
@@ -122,5 +150,18 @@ mod tests {
         let parsed: UiSettings = toml::from_str("dock_side = \"left\"\n").unwrap();
         assert_eq!(parsed.dock_side, DockSide::Left);
         assert_eq!(parsed.stop_hotkey, UiSettings::default().stop_hotkey);
+    }
+
+    #[test]
+    fn hands_free_is_off_until_turned_on() {
+        let mut settings = UiSettings::default();
+        assert_eq!(settings.listening_for(), None);
+        settings.hands_free = true;
+        assert_eq!(settings.listening_for(), Some("Hey Dendri"));
+        settings.hands_free_pause_secs = 0.0;
+        assert_eq!(
+            settings.hands_free_pause(),
+            std::time::Duration::from_secs_f32(*HANDS_FREE_PAUSE_RANGE.start())
+        );
     }
 }

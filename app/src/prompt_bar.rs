@@ -316,7 +316,8 @@ fn row(
 ) {
     let look = view.look;
     let running = view.conversation.is_running();
-    let listening = view.conversation.voice == VoiceState::Listening;
+    let listening = view.conversation.voice.is_listening();
+    let waiting = view.conversation.voice == VoiceState::Waiting;
     let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
     let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
@@ -331,7 +332,13 @@ fn row(
             voice_tone(listening),
             listening,
         );
-        let live = if listening { 1.0 } else { 0.0 };
+        let live = if listening {
+            1.0
+        } else if waiting {
+            widgets::WAITING_RIPPLES
+        } else {
+            0.0
+        };
         widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
         let voice_hint = format!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
         if voice.on_hover_text(voice_hint).clicked() {

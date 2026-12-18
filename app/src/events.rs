@@ -2,7 +2,7 @@ use std::sync::mpsc;
 
 use async_trait::async_trait;
 use dendri_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
-use dendri_desktop::speech::Heard;
+use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
 
 /// Everything background work reports to the UI thread.
@@ -34,6 +34,11 @@ pub enum UiEvent {
     Heard {
         session: u64,
         heard: Heard,
+    },
+    /// The wake watch heard its phrase, or stopped with a problem; numbered like `Heard`.
+    Woke {
+        watch: u64,
+        result: Result<(), VoiceProblem>,
     },
 }
 

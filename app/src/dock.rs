@@ -12,8 +12,9 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
 
 use crate::look::{color, Look};
 use crate::paint;
-use crate::state::{Conversation, Outcome, VoiceState};
+use crate::state::{Conversation, Outcome};
 use crate::ui_settings::{DockSide, UiSettings};
+use crate::widgets;
 
 /// Share of the window still showing when Dendri is tucked in.
 const PEEK_SHOWING: f32 = 0.42;
@@ -29,6 +30,12 @@ const RESTING_FRAME: Duration = Duration::from_millis(33);
 const STILL_FRAME: Duration = Duration::from_millis(250);
 /// Below this reveal Dendri counts as fully tucked away.
 const TUCKED: f32 = 0.01;
+/// The mic badge's size, as a part of the window.
+const MIC_BADGE: f32 = 0.26;
+/// How far the mic badge's center sits in from the side facing the screen, as a part of the window.
+const MIC_BADGE_INSET: f32 = 0.2;
+/// How far down the window the mic badge's center sits.
+const MIC_BADGE_DOWN: f32 = 0.8;
 
 /// What a click on Dendri asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +308,7 @@ impl Dock {
         let palette = dendri_mascot::theme::palette(&look.theme.mascot);
         let shapes = dendri_mascot::draw(&pose, &palette);
         paint::mascot(painter, window, &shapes);
+        mic_badge(ui, view, window);
     }
 }
 
@@ -324,13 +332,41 @@ fn tucked_position(side: DockSide, rest: Pos2, screen: Vec2, size: f32) -> Pos2 
     Pos2::new(x, rest.y)
 }
 
+/** While the microphone is open, a mic badge sits on the side facing the
+screen, which stays in view even with Dendri tucked into the edge. */
+fn mic_badge(ui: &Ui, view: &DockView<'_>, window: Rect) {
+    let voice = &view.conversation.voice;
+    if !voice.mic_open() {
+        return;
+    }
+    let size = window.width() * MIC_BADGE;
+    let inset = window.width() * MIC_BADGE_INSET;
+    let x = match view.settings.dock_side {
+        DockSide::Left => window.right() - inset,
+        DockSide::Right => window.left() + inset,
+    };
+    let center = Pos2::new(x, window.top() + window.height() * MIC_BADGE_DOWN);
+    let live = if voice.is_listening() {
+        1.0
+    } else {
+        widgets::WAITING_RIPPLES
+    };
+    widgets::badge(
+        ui,
+        view.look,
+        "mic",
+        Rect::from_center_size(center, Vec2::splat(size)),
+        live,
+    );
+}
+
 /// Dendri's mood follows the conversation.
 fn mood_for(view: &DockView<'_>) -> Mood {
     let conversation = view.conversation;
     if conversation.approval.is_some() {
         return Mood::Paused;
     }
-    if conversation.voice == VoiceState::Listening {
+    if conversation.voice.is_listening() {
         return Mood::Listening;
     }
     if conversation.is_running() {
