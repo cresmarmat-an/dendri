@@ -10,6 +10,8 @@ $exe = Join-Path "target/$Target/release" "dendri.exe"
 # Mirrors AppPaths in dendri-core: the data_local folder of dev.Cresmar.Dendri, then logs.
 $log = Join-Path $env:LOCALAPPDATA "Cresmar\Dendri\data\logs\dendri.log"
 $upLine = "window is up"
+# wgpu must run on Direct3D 12 here: Vulkan cannot present a see-through window and crashes some drivers.
+$graphicsLine = "backend=Dx12"
 $failLines = @("Dendri crashed", "Dendri could not start")
 
 if (-not (Test-Path $exe)) { throw "No release build at $exe" }
@@ -49,4 +51,5 @@ if ($alive) {
 if (-not $up) { throw "Dendri's window never came up." }
 if (-not $alive) { throw "Dendri exited after its window came up." }
 if ($failed) { throw "Dendri logged a failure while starting." }
+if (-not (Select-String -Path $log -SimpleMatch $graphicsLine -Quiet)) { throw "Dendri did not draw with Direct3D 12." }
 Write-Host "Dendri started and stayed up."

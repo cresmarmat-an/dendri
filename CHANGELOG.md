@@ -7,6 +7,7 @@
 - A Settings switch to include Dendri in screenshots, off by default.
 - **Act without asking** now turns on and off with one click.
 - Startup logs how long each stage takes.
+- wgpu runs on Direct3D 12 alone on Windows, which fixes a crash at every start on Intel graphics whose Vulkan driver fails. If a graphics driver ever crashes before Dendri draws, the next start switches to OpenGL by itself. The log names the GPU, driver and graphics API.
 - No more glass box or shadow around Dendri: the window's own surface is cleared to see-through, the one-pixel shadow strip along its top is gone, and wgpu is the default renderer because it presents with per-pixel alpha. A Windows CI check captures Dendri over a magenta screen and fails on any edge pixel that is not the backdrop. OpenGL stays as the fallback.
 
 ## 0.1.0

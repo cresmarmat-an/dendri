@@ -20,6 +20,7 @@ mod pointer_layer;
 mod prompt_bar;
 mod services;
 mod settings_window;
+mod start_guard;
 mod state;
 mod ui_settings;
 mod voice;
@@ -38,6 +39,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::app::{DendriApp, Startup};
 use crate::dock::Dock;
+use crate::start_guard::{Pick, StartGuard};
 use crate::ui_settings::{RendererChoice, UiSettings};
 
 const LOG_FILE: &str = "dendri.log";
@@ -110,12 +112,32 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
         tracing::warn!(%error, "theme file has a problem; using the built-in look");
         Theme::built_in()
     });
-    let forced = forced_renderer();
     let mut ui_settings: UiSettings = settings.get();
-    if let Some(renderer) = forced {
-        ui_settings.renderer = renderer;
-    }
-    let renderer = ui_settings.renderer;
+    let died = StartGuard::died(paths.data_dir());
+    let pick = start_guard::pick(ui_settings.renderer, forced_renderer(), &died);
+    let renderer = match pick {
+        Pick::Forced(renderer) | Pick::Saved(renderer) => renderer,
+        Pick::Switched { from, to } => {
+            tracing::warn!(
+                failed = from.name(),
+                next = to.name(),
+                "the last start crashed before the renderer drew anything"
+            );
+            to
+        }
+        Pick::BothFailed => {
+            StartGuard::clear(paths.data_dir());
+            anyhow::bail!(
+                "Dendri's graphics crashed while starting with both Direct3D 12 and OpenGL. \
+                 A newer graphics driver from your PC maker or GPU vendor usually fixes this. \
+                 Dendri will try both again on the next start."
+            );
+        }
+    };
+    ui_settings.renderer = renderer;
+    // Only the saved renderer falls back in this process; a forced or switched one already did.
+    let may_fall_back = matches!(pick, Pick::Saved(_));
+    let start_guard = StartGuard::arm(paths.data_dir(), renderer, &died);
     let options = native_options(&ui_settings);
     tracing::info!(
         renderer = ?ui_settings.renderer,
@@ -128,6 +150,7 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
         settings,
         theme,
         started,
+        start_guard,
     };
 
     let result = eframe::run_native(
@@ -135,7 +158,8 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
         options,
         Box::new(move |creation| {
             // eframe builds the renderer before the app, so reaching here means it works.
-            if forced.is_some() {
+            log_graphics(creation);
+            if !may_fall_back {
                 remember_renderer(&mut startup.settings, renderer);
             }
             let app = DendriApp::new(&creation.egui_ctx, startup)?;
@@ -146,7 +170,7 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
     );
     match result {
         Ok(()) => Ok(Ended::Closed),
-        Err(error) if forced.is_none() && !WINDOW_UP.load(Ordering::SeqCst) => {
+        Err(error) if may_fall_back && !WINDOW_UP.load(Ordering::SeqCst) => {
             tracing::warn!(
                 failed = renderer.name(),
                 next = renderer.other().name(),
@@ -169,6 +193,31 @@ fn forced_renderer() -> Option<RendererChoice> {
         tracing::warn!("{RENDERER_ENV}={value} is not a renderer; using the setting");
     }
     renderer
+}
+
+/// Logs the GPU, driver and graphics API the renderer is using.
+fn log_graphics(creation: &eframe::CreationContext<'_>) {
+    if let Some(state) = &creation.wgpu_render_state {
+        let info = state.adapter.get_info();
+        tracing::info!(
+            backend = ?info.backend,
+            adapter = %info.name,
+            driver = %info.driver,
+            driver_info = %info.driver_info,
+            "graphics adapter"
+        );
+    }
+    if let Some(gl) = &creation.gl {
+        use eframe::glow::HasContext as _;
+        // SAFETY: plain string queries on the context eframe just made current.
+        let (adapter, version) = unsafe {
+            (
+                gl.get_parameter_string(eframe::glow::RENDERER),
+                gl.get_parameter_string(eframe::glow::VERSION),
+            )
+        };
+        tracing::info!(backend = "OpenGL", %adapter, %version, "graphics adapter");
+    }
 }
 
 /// Keeps a renderer that just worked, so the next start goes straight to it.
@@ -267,9 +316,18 @@ fn native_options(ui_settings: &UiSettings) -> eframe::NativeOptions {
     window itself is always opaque, so on Windows wgpu presents through a
     DirectComposition visual, which keeps each pixel's alpha.
     `WGPU_DX12_PRESENTATION_SYSTEM` still overrides it.
+
+    On Windows wgpu uses Direct3D 12 alone. Only Direct3D 12 can present
+    through DirectComposition, so Vulkan there would mean an opaque window,
+    and some Intel Vulkan drivers crash inside their own code while wgpu
+    lists adapters. `WGPU_BACKEND` still overrides the choice.
 */
 fn see_through_wgpu() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    if cfg!(windows) {
+        setup.instance_descriptor.backends =
+            eframe::wgpu::Backends::from_env().unwrap_or(eframe::wgpu::Backends::DX12);
+    }
     setup
         .instance_descriptor
         .backend_options
@@ -313,5 +371,25 @@ fn start_logging(paths: &AppPaths) {
     };
     if let Err(error) = result {
         eprintln!("Dendri could not start logging: {error}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::see_through_wgpu;
+    use eframe::egui_wgpu::WgpuSetup;
+
+    #[test]
+    fn wgpu_on_windows_uses_direct3d_12_alone() {
+        if std::env::var_os("WGPU_BACKEND").is_some() {
+            return;
+        }
+        let WgpuSetup::CreateNew(setup) = see_through_wgpu().wgpu_setup else {
+            panic!("Dendri makes its own wgpu instance");
+        };
+        assert_eq!(
+            setup.instance_descriptor.backends,
+            eframe::wgpu::Backends::DX12
+        );
     }
 }

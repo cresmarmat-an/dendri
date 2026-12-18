@@ -23,6 +23,7 @@ use crate::pointer_layer::{LayerView, PointerLayer};
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
+use crate::start_guard::StartGuard;
 use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
 use crate::ui_settings::UiSettings;
 use crate::voice::{follow_up, AfterHeard, Talk, Voice, VoicePolicy};
@@ -59,6 +60,8 @@ pub struct DendriApp {
     last_shield: Option<Instant>,
     /// When the process started; cleared once the first frame is drawn and its time logged.
     started: Option<Instant>,
+    /// Notes that the renderer is still starting; cleared once frames are on screen.
+    start_guard: Option<StartGuard>,
 }
 
 /// What the app needs to start, gathered before the window exists.
@@ -68,6 +71,8 @@ pub struct Startup {
     pub theme: Theme,
     /// When `main` began, for the startup timings in the log.
     pub started: Instant,
+    /// Cleared once the first frame has been presented, so a driver crash before that falls back.
+    pub start_guard: StartGuard,
 }
 
 impl DendriApp {
@@ -77,6 +82,7 @@ impl DendriApp {
             mut settings,
             theme,
             started,
+            start_guard,
         } = startup;
         let ui_settings: UiSettings = settings.get();
         let agent: AgentSettings = settings.get();
@@ -124,6 +130,7 @@ impl DendriApp {
             changed_at: None,
             last_shield: None,
             started: Some(started),
+            start_guard: Some(start_guard),
         };
         app.refresh_models();
         Ok(app)
@@ -463,6 +470,10 @@ impl eframe::App for DendriApp {
                 elapsed_ms = started.elapsed().as_millis(),
                 "first frame drawn"
             );
+        } else if let Some(guard) = self.start_guard.take() {
+            // The first frame has been presented by now, so the renderer works on this PC.
+            guard.finished();
+            tracing::info!("the renderer is presenting frames");
         }
         let ctx = ui.ctx().clone();
         let was_open = (

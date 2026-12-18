@@ -35,10 +35,11 @@ such as `0x800B010A`. Use the zip until Dendri is in the Store.
 ### If Dendri does not start
 
 Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`, and a
-failed start or a crash shows a message that points to it. When the graphics driver cannot run
-Dendri's default renderer (wgpu, on Direct3D 12 or Vulkan), Dendri starts again with OpenGL and
-keeps that choice. To switch back, pick wgpu under Settings > Appearance > Renderer, or set
-`DENDRI_RENDERER` to `glow` or `wgpu` before starting it.
+failed start or a crash shows a message that points to it. Dendri draws with wgpu on Direct3D 12
+by default. When that cannot start, Dendri starts again with OpenGL and keeps that choice, and when
+the graphics driver crashes before Dendri draws anything, the next start uses OpenGL on its own.
+To switch back, pick wgpu under Settings > Appearance > Renderer, or set `DENDRI_RENDERER` to
+`glow` or `wgpu` before starting it.
 
 ## Models
 
