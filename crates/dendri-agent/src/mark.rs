@@ -42,6 +42,14 @@ impl Mark {
         }
     }
 
+    /// Where Dendri's pointer goes before acting: a drag starts at `from`.
+    pub fn start(&self) -> Option<ScreenPoint> {
+        match self {
+            Mark::Drag { from, .. } => Some(*from),
+            other => other.pointer(),
+        }
+    }
+
     /// A point inside the mark, to tell which display it is on.
     pub fn anchor(&self) -> ScreenPoint {
         match self {
@@ -55,7 +63,8 @@ impl Mark {
 /// When a mark is shown: before Dendri asks to act, or as it acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkStage {
-    /// Waiting for the user's answer; nothing has happened yet.
+    /** Dendri's pointer is on its way, or waits there for the user's answer;
+    nothing has happened yet. */
     Planned,
     /// The action is happening now.
     Doing,

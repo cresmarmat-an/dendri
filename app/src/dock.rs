@@ -109,6 +109,14 @@ impl Dock {
         Rect::from_min_size(position, Vec2::splat(size))
     }
 
+    /** Where Dendri's hands are on the screen, in physical pixels: the small
+    Dendri that points is sent out from here and comes back here. */
+    pub fn home_pixels(&self, settings: &UiSettings, pixels_per_point: f32) -> (i32, i32) {
+        let rect = self.window_rect(settings);
+        let hands = rect.center() * pixels_per_point;
+        (hands.x.round() as i32, hands.y.round() as i32)
+    }
+
     /// The window's starting spot, before the first frame reports the screen size.
     pub fn initial_position(settings: &UiSettings) -> Pos2 {
         let screen = Vec2::from(settings.last_screen);
@@ -302,6 +310,10 @@ impl Dock {
                 DockSide::Right => 1.0,
             },
             talk,
+            hold: 0.0,
+            point: 0.0,
+            walk: 0.0,
+            stride: 0.0,
         };
         let painter = ui.painter();
         let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();

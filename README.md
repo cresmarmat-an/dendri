@@ -70,10 +70,11 @@ while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presse
 Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
 screen after every action and how long it waits for the screen to settle first.
 
-Your mouse stays yours. Dendri has its own pointer: a small Dendri that flies to where it
-points, with its glowing antenna bead on the exact spot. It bobs while it rests, leans as it
-travels, presses down on a click, holds on through a drag and shows its listening rings while
-it waits for your yes. It works controls through Windows UI Automation (press, toggle, select, expand,
+Your mouse stays yours. When a task starts, Dendri sends out a small Dendri that walks across
+the screen to each spot and does the action with its hand: the click happens as it pushes
+down, and a drag starts once it has a grip and ends when it lets go. It walks home when the
+task ends, and shows its listening rings while it waits for your yes. Walks take under a
+second, and an action never waits more than 2.5 seconds for it. It works controls through Windows UI Automation (press, toggle, select, expand,
 scroll and set text) and sends the click or wheel to the window itself where a control has no
 such pattern, so you can keep working while it does. Games and engine canvases such as Unity,
 Unreal, SDL, GLFW and Source only take real mouse input, and every drag needs it too. For those,

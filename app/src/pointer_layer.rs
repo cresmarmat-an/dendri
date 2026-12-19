@@ -1,7 +1,8 @@
 /*!
     Dendri's pointer layer: a clear window over the display Dendri is working on
-    that shows a small Dendri flying to where it points (its antenna bead is the
-    exact spot), the ripple of each click, drag and scroll trails,
+    that shows a small Dendri, sent out from Dendri at the screen edge when a
+    task starts, flying to where it points (the tip of its hand is the exact spot)
+    and back home when the task ends, the ripple of each click, drag and scroll trails,
     and labeled boxes around what it points out. Clicks pass through it, it never
     takes focus, and it is left out of screenshots, so neither the user nor the
     model is ever blocked by it.
@@ -43,6 +44,16 @@ const CHEVRON_SIZE: f32 = 0.7;
 const PRESS_SHARE: f32 = 0.35;
 /// After a click Dendri hops with a burst of sparkles for this long.
 const HOP_SECONDS: f32 = 0.9;
+/// Within this many physical pixels the small Dendri counts as there.
+const ARRIVE_PIXELS: f32 = 1.5;
+/// How sharply it slows down as it nears a spot, per second.
+const SLOW_DOWN_RATE: f32 = 9.0;
+/// Slowest it ever walks, in points per second, so it always gets there.
+const SLOWEST_WALK: f32 = 80.0;
+/// How quickly it starts and stops walking, per second.
+const WALK_BLEND_RATE: f32 = 10.0;
+/// Longest frame step the walk takes, so a stall never makes it jump.
+const LONGEST_STEP: f32 = 0.1;
 /// How long each kind of mark stays, from the theme and the user's settings.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
@@ -67,18 +78,44 @@ impl Timing {
     }
 }
 
-/// Dendri's own pointer: where it is headed and whether it waits for an answer.
+/// What the small Dendri does with its hand when it gets there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// Pushes down, once per click.
+    Press,
+    /// Grabs and holds on, as for a drag.
+    Hold,
+    /// Only goes there, as for a scroll or a move.
+    Visit,
+}
+
+/// Dendri's own pointer: where the small Dendri walks to and what it does there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointerState {
+    /// Where it walks to now, in physical pixels.
     pub target: (i32, i32),
+    /// The tool call this belongs to.
+    pub call: u64,
+    pub stage: MarkStage,
+    pub act: Act,
+    /// Seconds since the action itself happened, once it has.
+    pub doing_for: Option<f32>,
     pub waiting: bool,
     pub opacity: f32,
-    /// How far a click presses Dendri down right now, 0 to 1.
+    /// The run is over and the small Dendri is walking home.
+    pub returning: bool,
+}
+
+/// How the small Dendri's body moves at one moment of an action.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Motion {
     pub press: f32,
-    /// How firmly Dendri holds on through a drag right now, 0 to 1.
-    pub grip: f32,
-    /// Seconds since a click finished pressing, while Dendri still hops for it.
+    pub hold: f32,
+    /// Seconds into the hop after a click.
     pub hop: Option<f32>,
+    /** The hand is down on the spot, so the action may happen now. The app passes
+    this to the executor, which holds each action until it hears it. */
+    pub reached: bool,
 }
 
 /// A short-lived trace of an action.
@@ -134,6 +171,9 @@ pub struct RunState {
     pub waiting: bool,
     /// When the last run ended, to fade out what it left.
     pub ended_at: Option<Instant>,
+    /** Where Dendri sits at the screen edge, in physical pixels. The small
+    Dendri leaves from here and flies back here once the run ends. */
+    pub home: Option<(i32, i32)>,
 }
 
 fn seconds_since(now: Instant, then: Instant) -> f32 {
@@ -159,49 +199,54 @@ fn life_opacity(age: f32, life: f32, timing: &Timing) -> f32 {
     fade_in.min(fade_out)
 }
 
-/// How Dendri moves for the action it last took.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Motion {
-    press: f32,
-    grip: f32,
-    hop: Option<f32>,
-}
-
-/// How far Dendri is pressed down, holds on or hops, from the action it last took.
-fn press_motion(shown: &ShownMark, timing: &Timing, now: Instant) -> Motion {
-    if shown.stage != MarkStage::Doing {
-        return Motion::default();
-    }
-    let age = seconds_since(now, shown.at);
-    match &shown.mark {
-        Mark::Click { count, .. } => {
-            let count = (*count).max(1);
-            let press_length = timing.ripple * PRESS_SHARE;
-            let press = (0..count)
-                .map(|index| {
-                    let local =
-                        (age - index as f32 * RIPPLE_STAGGER * timing.ripple) / press_length;
-                    if (0.0..1.0).contains(&local) {
-                        (local * std::f32::consts::PI).sin()
-                    } else {
-                        0.0
-                    }
-                })
-                .fold(0.0, f32::max);
-            let pressed_until = (count - 1) as f32 * RIPPLE_STAGGER * timing.ripple + press_length;
-            let since = age - pressed_until;
-            let hop = (0.0..HOP_SECONDS).contains(&since).then_some(since);
+/** How the small Dendri moves, from where it is in an action. `arrived_for` is
+how long it has stood on its current target, if it is there yet. */
+pub fn motion(
+    pointer: &PointerState,
+    arrived_for: Option<f32>,
+    timing: &Timing,
+    press_in: f32,
+) -> Motion {
+    let Some(here) = arrived_for.filter(|_| !pointer.returning) else {
+        // A drag keeps its grip all the way along its trail.
+        let holding = pointer.act == Act::Hold && pointer.stage == MarkStage::Doing;
+        return Motion {
+            hold: if holding { 1.0 } else { 0.0 },
+            ..Motion::default()
+        };
+    };
+    let release = timing.ripple * PRESS_SHARE;
+    let ease = |share: f32| egui::emath::easing::cubic_out(share.clamp(0.0, 1.0));
+    match pointer.stage {
+        MarkStage::Planned if pointer.waiting => Motion::default(),
+        MarkStage::Planned => {
+            let share = if press_in > 0.0 { here / press_in } else { 1.0 };
+            let down = ease(share);
             Motion {
-                press,
-                grip: 0.0,
-                hop,
+                press: if pointer.act == Act::Press { down } else { 0.0 },
+                hold: if pointer.act == Act::Hold { down } else { 0.0 },
+                hop: None,
+                reached: share >= 1.0,
             }
         }
-        Mark::Drag { .. } => Motion {
-            grip: (1.0 - age / timing.trail).clamp(0.0, 1.0),
-            ..Motion::default()
-        },
-        _ => Motion::default(),
+        MarkStage::Doing => {
+            let since = pointer.doing_for.unwrap_or(here).min(here);
+            let letting_go = 1.0 - ease(since / release.max(f32::EPSILON));
+            match pointer.act {
+                Act::Press => Motion {
+                    press: letting_go,
+                    hop: (since >= release && since < release + HOP_SECONDS)
+                        .then_some(since - release),
+                    ..Motion::default()
+                },
+                // A drag lets go once it reaches its end.
+                Act::Hold => Motion {
+                    hold: letting_go,
+                    ..Motion::default()
+                },
+                Act::Visit => Motion::default(),
+            }
+        }
     }
 }
 
@@ -226,14 +271,25 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
         };
         let is_newest = marks.last().is_some_and(|last| std::ptr::eq(last, shown));
         if opacity > 0.0 {
-            let motion = press_motion(shown, timing, now);
+            let home = run.home.filter(|_| !run.running);
+            // Before acting it walks to where the action starts, such as a drag's first point.
+            let spot = match shown.stage {
+                MarkStage::Planned => shown.mark.start().unwrap_or(target),
+                MarkStage::Doing => target,
+            };
             scene.pointer = Some(PointerState {
-                target,
+                target: home.unwrap_or(spot),
+                call: shown.call,
+                stage: shown.stage,
+                act: match shown.mark {
+                    Mark::Click { .. } => Act::Press,
+                    Mark::Drag { .. } => Act::Hold,
+                    _ => Act::Visit,
+                },
+                doing_for: (shown.stage == MarkStage::Doing).then(|| seconds_since(now, shown.at)),
                 waiting: run.waiting && is_newest && shown.stage == MarkStage::Planned,
                 opacity,
-                press: motion.press,
-                grip: motion.grip,
-                hop: motion.hop,
+                returning: home.is_some(),
             });
         }
     }
@@ -299,6 +355,85 @@ pub struct LayerView<'a> {
     pub conversation: &'a Conversation,
     pub enabled: bool,
     pub highlight_secs: f32,
+    /// Where Dendri sits at the screen edge, in physical pixels.
+    pub home: Option<(i32, i32)>,
+}
+
+/// Which target the small Dendri arrived at, so a new one restarts the clock.
+type ArrivalKey = (u64, MarkStage, bool, (i32, i32));
+
+/// Where the small Dendri is on screen and how it is walking, in physical pixels.
+#[derive(Debug, Default)]
+struct Walker {
+    at: Option<Pos2>,
+    /// Stride in radians; each half turn is a step.
+    stride: f32,
+    /// 0..=1, how much it is walking rather than standing.
+    walking: f32,
+    heading: Vec2,
+    last_frame: Option<Instant>,
+    arrived: Option<(ArrivalKey, Instant)>,
+}
+
+/// How the walk is paced, in physical pixels.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    speed: f32,
+    slowest: f32,
+    max_seconds: f32,
+    step: f32,
+}
+
+impl Walker {
+    /** Walks toward `target` for the time since the last frame and says how long
+    it has stood there, if it has arrived. A walker not out yet starts at `from`. */
+    fn step(
+        &mut self,
+        target: Pos2,
+        key: ArrivalKey,
+        from: Option<Pos2>,
+        pace: Pace,
+        now: Instant,
+    ) -> Option<f32> {
+        let dt = self
+            .last_frame
+            .map_or(0.0, |last| seconds_since(now, last))
+            .min(LONGEST_STEP);
+        self.last_frame = Some(now);
+        let at = *self.at.get_or_insert(from.unwrap_or(target));
+        let gap = target - at;
+        let distance = gap.length();
+        let moving = distance > ARRIVE_PIXELS;
+        if moving {
+            let hurry = pace.speed.max(distance / pace.max_seconds.max(0.05));
+            let speed = hurry.min(distance * SLOW_DOWN_RATE).max(pace.slowest);
+            let travelled = (speed * dt).min(distance);
+            self.at = Some(at + gap / distance * travelled);
+            self.stride += travelled / pace.step.max(1.0) * std::f32::consts::PI;
+            self.heading = gap / distance;
+            self.arrived = None;
+        } else {
+            self.at = Some(target);
+        }
+        let blend = (WALK_BLEND_RATE * dt).min(1.0);
+        let wanted = if moving { 1.0 } else { 0.0 };
+        self.walking += (wanted - self.walking) * blend;
+        if moving {
+            return None;
+        }
+        match self.arrived {
+            Some((seen, since)) if seen == key => Some(seconds_since(now, since)),
+            _ => {
+                self.arrived = Some((key, now));
+                Some(0.0)
+            }
+        }
+    }
+
+    /// Sends the walker home: the next one starts from where Dendri sits.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[derive(Default)]
@@ -306,6 +441,7 @@ pub struct PointerLayer {
     /// The display the layer covers, in physical pixels.
     area: Option<ScreenRect>,
     pub open: bool,
+    walker: Walker,
 }
 
 impl PointerLayer {
@@ -313,12 +449,15 @@ impl PointerLayer {
         ViewportId::from_hash_of("dendri-pointer-layer")
     }
 
-    /// Shows the layer while there is something to draw; closes it otherwise.
-    pub fn show(&mut self, ctx: &egui::Context, view: LayerView<'_>) {
+    /** Shows the layer while there is something to draw; closes it otherwise.
+    Answers the call whose spot the small Dendri has reached and is pressing
+    on, so its action can happen now. */
+    pub fn show(&mut self, ctx: &egui::Context, view: LayerView<'_>) -> Option<u64> {
         self.open = false;
         // Only Windows has a layer that clicks pass through without blanking it.
         if !cfg!(windows) || !view.enabled {
-            return;
+            self.walker.reset();
+            return None;
         }
         let timing = Timing::new(&view.look.theme.pointer, view.look, view.highlight_secs);
         let conversation = view.conversation;
@@ -326,14 +465,47 @@ impl PointerLayer {
             running: conversation.is_running(),
             waiting: conversation.approval.is_some(),
             ended_at: conversation.outcome.as_ref().map(|(_, at)| *at),
+            home: view.home,
         };
-        let scene = scene(&conversation.marks, run, &timing, Instant::now());
+        let now = Instant::now();
+        let scene = scene(&conversation.marks, run, &timing, now);
+        let style = &view.look.theme.pointer;
+        let walk = scene.pointer.as_ref().map(|pointer| {
+            let to_pixels = |(x, y): (i32, i32)| Pos2::new(x as f32, y as f32);
+            let pixels = ctx.pixels_per_point();
+            let pace = Pace {
+                speed: style.walk_speed * pixels,
+                slowest: SLOWEST_WALK * pixels,
+                max_seconds: style.walk_max_seconds,
+                step: style.step_points * pixels,
+            };
+            // A small Dendri not out yet leaves from home, so Dendri is seen sending it.
+            let from = view.home.map(to_pixels);
+            let key = (pointer.call, pointer.stage, pointer.waiting, pointer.target);
+            let here = if view.look.reduce_motion {
+                self.walker.at = Some(to_pixels(pointer.target));
+                Some(style.press_in_seconds)
+            } else {
+                self.walker
+                    .step(to_pixels(pointer.target), key, from, pace, now)
+            };
+            motion(pointer, here, &timing, style.press_in_seconds)
+        });
+        if scene.pointer.is_none() {
+            self.walker.reset();
+        }
+        let reached = scene
+            .pointer
+            .as_ref()
+            .zip(walk)
+            .filter(|(_, motion)| motion.reached)
+            .map(|(pointer, _)| pointer.call);
         let Some(anchor) = scene.anchor.filter(|_| !scene.is_empty()) else {
             self.area = None;
-            return;
+            return reached;
         };
         let Some(area) = self.area_for(anchor) else {
-            return;
+            return reached;
         };
         self.open = true;
         let label = conversation
@@ -352,6 +524,13 @@ impl PointerLayer {
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([STARTING_SIZE, STARTING_SIZE]);
         let look = view.look;
+        let figure = Figure {
+            at: self.walker.at,
+            walking: self.walker.walking,
+            stride: self.walker.stride,
+            heading: self.walker.heading,
+            motion: walk.unwrap_or_default(),
+        };
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
             let ctx = ui.ctx().clone();
             // Keeps animating; the window closes as soon as nothing is left to show.
@@ -366,9 +545,11 @@ impl PointerLayer {
                 style: &look.theme.pointer,
                 area,
                 pixels_per_point: ctx.pixels_per_point(),
+                figure,
             };
             canvas.draw(&ctx, &scene, label.as_deref());
         });
+        reached
     }
 
     /// The display holding `anchor`, looked up only when the anchor leaves the current one.
@@ -406,14 +587,31 @@ struct Canvas<'a> {
     style: &'a PointerStyle,
     area: ScreenRect,
     pixels_per_point: f32,
+    figure: Figure,
+}
+
+/// The small Dendri this frame: where it stands, how it walks and what its hand does.
+#[derive(Debug, Clone, Copy)]
+struct Figure {
+    /// Physical pixels; `None` before it has a spot.
+    at: Option<Pos2>,
+    walking: f32,
+    stride: f32,
+    heading: Vec2,
+    motion: Motion,
 }
 
 impl Canvas<'_> {
     fn point(&self, (x, y): (i32, i32)) -> Pos2 {
+        self.point_at(Pos2::new(x as f32, y as f32))
+    }
+
+    /// A physical screen position as a point on the layer.
+    fn point_at(&self, at: Pos2) -> Pos2 {
         let scale = self.pixels_per_point.max(f32::EPSILON);
         Pos2::new(
-            (x - self.area.x) as f32 / scale,
-            (y - self.area.y) as f32 / scale,
+            (at.x - self.area.x as f32) / scale,
+            (at.y - self.area.y as f32) / scale,
         )
     }
 
@@ -445,37 +643,38 @@ impl Canvas<'_> {
         }
     }
 
-    /// The small Dendri glides to its target, with the step it is on beside it.
+    /** The small Dendri walks to its target and does the action with its hand,
+    with the step it is on beside it. */
     fn pointer(&self, ctx: &egui::Context, pointer: &PointerState, label: Option<&str>) {
-        let target = self.point(pointer.target);
-        let glide = self.style.glide_seconds;
-        let id = PointerLayer::id().0.with("pointer");
-        let tip = Pos2::new(
-            self.look.glide(ctx, id.with("x"), target.x, glide),
-            self.look.glide(ctx, id.with("y"), target.y, glide),
-        );
+        let figure = self.figure;
+        let Some(at) = figure.at else {
+            return;
+        };
+        let tip = self.point_at(at);
         let fade = pointer.opacity;
         let clock = self.look.clock(ctx);
         let still = self.look.reduce_motion;
         let palette = dendri_mascot::theme::palette(&self.look.theme.mascot);
+        let motion = figure.motion;
         let mut glow_radius = self.style.glow_radius;
         if pointer.waiting {
             let breath = 0.5 + 0.5 * (clock * WAITING_PULSE_HZ * std::f32::consts::TAU).sin();
             glow_radius *= 1.0 + WAITING_PULSE_GROWTH * breath;
         }
-        let resting = pointer.press == 0.0 && pointer.grip == 0.0;
+        let resting = motion.press == 0.0 && motion.hold == 0.0 && figure.walking < 0.05;
         let bob = if still || !resting {
             0.0
         } else {
             self.style.bob_points * (clock * self.style.bob_hz * std::f32::consts::TAU).sin()
         };
-        let travel = target - tip;
+        // It leans into its walk, and stands tilted toward the spot while it works there.
         let lean = if still {
             0.0
         } else {
-            (travel.x * self.style.tilt_per_point)
+            (figure.heading.x * figure.walking * self.style.tilt_per_point * 60.0)
                 .clamp(-self.style.tilt_degrees, self.style.tilt_degrees)
         };
+        let tilt = self.style.figure_tilt_degrees * (1.0 - figure.walking);
         let tip = tip + Vec2::new(0.0, bob);
         paint::glow(
             self.painter,
@@ -484,15 +683,17 @@ impl Canvas<'_> {
             look::color(self.look.theme.palette.glow).gamma_multiply(fade),
         );
         /* Dendri waits for a yes with its listening rings, hops with sparkles
-        after a click, and otherwise works away with its arms while it looks where
-        it is heading. */
-        let (mood, mood_age) = match (pointer.waiting, pointer.hop) {
+        after a click, walks with an easy face and otherwise works away with its
+        free arm while it looks where it is heading. */
+        let (mood, mood_age) = match (pointer.waiting, motion.hop) {
+            _ if pointer.returning => (dendri_mascot::Mood::Idle, 10.0),
             (true, _) => (dendri_mascot::Mood::Listening, 10.0),
             (false, Some(since)) => (dendri_mascot::Mood::Done, since),
-            (false, None) => (dendri_mascot::Mood::Working, 10.0),
+            _ if figure.walking > 0.5 => (dendri_mascot::Mood::Idle, 10.0),
+            _ => (dendri_mascot::Mood::Working, 10.0),
         };
-        let heading = if travel.length() > 1.0 {
-            travel.normalized()
+        let heading = if figure.heading.length() > 0.0 {
+            figure.heading
         } else {
             Vec2::new(-0.4, -0.3)
         };
@@ -501,13 +702,16 @@ impl Canvas<'_> {
             time: if still { 0.0 } else { clock },
             mood_age: if still { 10.0 } else { mood_age },
             look: dendri_mascot::Point::new(heading.x, heading.y),
-            press: pointer.press,
+            press: motion.press,
+            hold: motion.hold,
+            walk: if still { 0.0 } else { figure.walking },
+            stride: figure.stride,
             ..dendri_mascot::Pose::still(mood)
         };
         let placement = paint::Placement {
             origin: tip,
             scale: self.style.figure_size / dendri_mascot::POINTER_UNITS,
-            turn: (lean - self.style.figure_tilt_degrees).to_radians(),
+            turn: (lean + tilt).to_radians(),
             opacity: fade,
         };
         paint::vector(
@@ -516,7 +720,8 @@ impl Canvas<'_> {
             &placement,
         );
         if let Some(text) = label.filter(|text| !text.trim().is_empty()) {
-            let offset = Vec2::splat(self.style.figure_size * 0.6 + self.style.label_gap);
+            // The small Dendri hangs below and right of its hand, so the label goes past it.
+            let offset = Vec2::splat(self.style.figure_size * 1.1 + self.style.label_gap);
             self.pill(tip + offset, text, fade, false);
         }
     }
@@ -667,7 +872,12 @@ mod tests {
     }
 
     fn shown(mark: Mark, stage: MarkStage, at: Instant) -> ShownMark {
-        ShownMark { mark, stage, at }
+        ShownMark {
+            mark,
+            stage,
+            at,
+            call: 1,
+        }
     }
 
     fn running() -> RunState {
@@ -675,7 +885,37 @@ mod tests {
             running: true,
             waiting: false,
             ended_at: None,
+            home: None,
         }
+    }
+
+    #[test]
+    fn the_small_dendri_flies_home_when_the_run_ends() {
+        let start = Instant::now();
+        let marks = [shown(
+            Mark::Click {
+                at: (100, 200),
+                count: 1,
+            },
+            MarkStage::Doing,
+            start,
+        )];
+        let home = Some((1880, 640));
+        let working = RunState { home, ..running() };
+        let out = scene(&marks, working, &timing(), start).pointer.unwrap();
+        assert_eq!(out.target, (100, 200));
+        assert!(!out.returning);
+        let ended = RunState {
+            running: false,
+            waiting: false,
+            ended_at: Some(start + Duration::from_secs(1)),
+            home,
+        };
+        let back = scene(&marks, ended, &timing(), start + Duration::from_secs(1))
+            .pointer
+            .unwrap();
+        assert_eq!(back.target, (1880, 640));
+        assert!(back.returning);
     }
 
     #[test]
@@ -721,6 +961,7 @@ mod tests {
             running: false,
             waiting: false,
             ended_at: Some(start + Duration::from_secs(3)),
+            home: None,
         };
         let fading = scene(
             &marks,
@@ -779,92 +1020,138 @@ mod tests {
         assert!(scene(&marks, running(), &timing(), start).pointer.is_none());
     }
 
-    #[test]
-    fn a_click_presses_dendri_down_then_lets_go() {
-        let start = Instant::now();
-        let marks = [shown(
-            Mark::Click {
-                at: (40, 40),
-                count: 1,
-            },
-            MarkStage::Doing,
-            start,
-        )];
-        let press_at = |millis: u64| {
-            scene(
-                &marks,
-                running(),
-                &timing(),
-                start + Duration::from_millis(millis),
-            )
-            .pointer
-            .map_or(0.0, |pointer| pointer.press)
-        };
-        let deepest = press_at(87);
-        assert!(deepest > 0.9, "the press peaks halfway, got {deepest}");
-        assert!(press_at(10) < deepest);
-        assert_eq!(press_at(400), 0.0, "Dendri lets go before the ripple ends");
-        let hop_at = |millis: u64| {
-            scene(
-                &marks,
-                running(),
-                &timing(),
-                start + Duration::from_millis(millis),
-            )
-            .pointer
-            .and_then(|pointer| pointer.hop)
-        };
-        assert_eq!(hop_at(87), None, "no hop while still pressed");
-        assert!(hop_at(400).is_some(), "Dendri hops once the press is over");
-        assert_eq!(hop_at(3000), None, "the hop ends");
+    const PRESS_IN: f32 = 0.14;
+
+    fn pointer(act: Act, stage: MarkStage, doing_for: Option<f32>) -> PointerState {
+        PointerState {
+            target: (40, 40),
+            call: 7,
+            stage,
+            act,
+            doing_for,
+            waiting: false,
+            opacity: 1.0,
+            returning: false,
+        }
     }
 
     #[test]
-    fn a_drag_holds_on_and_lets_go_as_the_trail_fades() {
+    fn nothing_happens_until_dendri_gets_there() {
+        let walking = motion(
+            &pointer(Act::Press, MarkStage::Planned, None),
+            None,
+            &timing(),
+            PRESS_IN,
+        );
+        assert_eq!(walking, Motion::default());
+        assert!(!walking.reached, "the click waits for the walk");
+    }
+
+    #[test]
+    fn the_click_happens_as_the_hand_reaches_the_bottom() {
+        let planned = pointer(Act::Press, MarkStage::Planned, None);
+        let halfway = motion(&planned, Some(PRESS_IN / 2.0), &timing(), PRESS_IN);
+        assert!(halfway.press > 0.0 && halfway.press < 1.0);
+        assert!(!halfway.reached);
+        let bottom = motion(&planned, Some(PRESS_IN), &timing(), PRESS_IN);
+        assert!(bottom.press > 0.99);
+        assert!(bottom.reached, "the executor may click now");
+        assert_eq!(bottom.hold, 0.0);
+    }
+
+    #[test]
+    fn after_the_click_the_hand_comes_up_and_dendri_hops() {
+        let release = timing().ripple * PRESS_SHARE;
+        let at = |since: f32| {
+            motion(
+                &pointer(Act::Press, MarkStage::Doing, Some(since)),
+                Some(since),
+                &timing(),
+                PRESS_IN,
+            )
+        };
+        assert!(at(0.0).press > 0.99, "still down the moment it clicks");
+        assert!(at(release / 2.0).press < at(0.0).press);
+        assert_eq!(at(release + 0.01).press, 0.0);
+        assert_eq!(at(release / 2.0).hop, None);
+        assert!(at(release + 0.1).hop.is_some());
+        assert_eq!(at(release + HOP_SECONDS + 0.1).hop, None);
+    }
+
+    #[test]
+    fn a_drag_grips_first_holds_along_the_way_and_lets_go_at_the_end() {
+        let planned = pointer(Act::Hold, MarkStage::Planned, None);
+        let gripped = motion(&planned, Some(PRESS_IN), &timing(), PRESS_IN);
+        assert!(gripped.hold > 0.99 && gripped.reached);
+        assert_eq!(gripped.press, 0.0);
+        let dragging = pointer(Act::Hold, MarkStage::Doing, Some(0.2));
+        assert_eq!(motion(&dragging, None, &timing(), PRESS_IN).hold, 1.0);
+        let landed = motion(&dragging, Some(1.0), &timing(), PRESS_IN);
+        assert_eq!(landed.hold, 0.0, "it lets go once it reaches the end");
+    }
+
+    #[test]
+    fn waiting_for_a_yes_holds_the_press() {
+        let asking = PointerState {
+            waiting: true,
+            ..pointer(Act::Press, MarkStage::Planned, None)
+        };
+        let standing = motion(&asking, Some(5.0), &timing(), PRESS_IN);
+        assert_eq!(standing, Motion::default());
+    }
+
+    #[test]
+    fn a_planned_drag_walks_to_where_it_starts() {
         let start = Instant::now();
         let marks = [shown(
             Mark::Drag {
-                from: (0, 0),
+                from: (10, 10),
+                to: (90, 90),
+            },
+            MarkStage::Planned,
+            start,
+        )];
+        let planned = scene(&marks, running(), &timing(), start).pointer.unwrap();
+        assert_eq!(planned.target, (10, 10));
+        assert_eq!(planned.act, Act::Hold);
+        let doing = [shown(
+            Mark::Drag {
+                from: (10, 10),
                 to: (90, 90),
             },
             MarkStage::Doing,
             start,
         )];
-        let grip_at = |millis: u64| {
-            scene(
-                &marks,
-                running(),
-                &timing(),
-                start + Duration::from_millis(millis),
-            )
-            .pointer
-            .map_or(0.0, |pointer| pointer.grip)
-        };
-        assert!(grip_at(0) > 0.99);
-        assert!(grip_at(500) < grip_at(100));
-        assert_eq!(grip_at(1500), 0.0);
+        let dragging = scene(&doing, running(), &timing(), start).pointer.unwrap();
+        assert_eq!(dragging.target, (90, 90));
     }
 
     #[test]
-    fn a_planned_click_neither_presses_nor_grips() {
+    fn the_walker_gets_there_and_counts_from_arrival() {
+        let pace = Pace {
+            speed: 900.0,
+            slowest: 80.0,
+            max_seconds: 0.9,
+            step: 26.0,
+        };
+        let mut walker = Walker::default();
         let start = Instant::now();
-        let marks = [shown(
-            Mark::Click {
-                at: (3, 3),
-                count: 1,
-            },
-            MarkStage::Planned,
-            start,
-        )];
-        let pointer = scene(
-            &marks,
-            running(),
-            &timing(),
-            start + Duration::from_millis(80),
-        )
-        .pointer
-        .expect("the pointer shows where it will click");
-        assert_eq!((pointer.press, pointer.grip), (0.0, 0.0));
+        let target = Pos2::new(800.0, 300.0);
+        let key = (1, MarkStage::Planned, false, (800, 300));
+        let mut here = None;
+        for frame in 0..200 {
+            let now = start + Duration::from_millis(frame * 16);
+            here = walker.step(target, key, Some(Pos2::new(0.0, 0.0)), pace, now);
+            if here.is_some() {
+                assert!(frame * 16 <= 1600, "the walk took too long");
+                break;
+            }
+        }
+        assert_eq!(here, Some(0.0));
+        assert_eq!(walker.at, Some(target));
+        assert!(walker.stride > 0.0, "it took steps");
+        let later = walker.step(target, key, None, pace, start + Duration::from_secs(5));
+        assert!(later.is_some_and(|seconds| seconds > 0.0));
     }
 
     #[test]

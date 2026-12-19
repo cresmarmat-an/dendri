@@ -185,6 +185,8 @@ pub struct ShownMark {
     pub mark: Mark,
     pub stage: MarkStage,
     pub at: Instant,
+    /// Which tool call it belongs to, so the pointer layer can say when it gets there.
+    pub call: u64,
 }
 
 /// The prompt, the run in progress and what it has said and done.
@@ -294,7 +296,7 @@ impl Conversation {
                 self.glimpse = Some(glimpse);
                 self.glimpse_version += 1;
             }
-            RunEvent::Mark { mark, stage } => {
+            RunEvent::Mark { mark, stage, call } => {
                 if self.marks.len() >= MARK_BACKLOG {
                     self.marks.remove(0);
                 }
@@ -302,6 +304,7 @@ impl Conversation {
                     mark,
                     stage,
                     at: Instant::now(),
+                    call,
                 });
             }
         }

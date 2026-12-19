@@ -161,6 +161,16 @@ impl Services {
             .spawn(async move { executor.set_control(control).await });
     }
 
+    /// Whether actions wait for Dendri's pointer to reach their spot and press.
+    pub fn set_pointer_shown(&self, shown: bool) {
+        self.executor.set_pointer_shown(shown);
+    }
+
+    /// Dendri's pointer reached call `call` and is pressing, so its action may happen.
+    pub fn pointer_reached(&self, call: u64) {
+        self.executor.pointer_reached(call);
+    }
+
     /// Tells tool calls whether the user is still speaking, so actions wait for the rest.
     pub fn set_talking(&self, talking: bool) {
         self.executor.set_talking(talking);

@@ -5,7 +5,7 @@
 - Dendri talks back: replies are read aloud as they stream in, in a voice that ships with Windows, and its mouth, arm and antenna move while it speaks. Talking to it, `Esc` twice, the stop shortcut or a new request cuts it off. Settings, Voice picks when it speaks, the voice, speed and volume.
 - Follow-ups carry your last few requests and Dendri's answers, so "now save it" knows what "it" is. A quiet spell of 15 minutes starts a new conversation; Settings, General can change or turn this off.
 - A new persona: calm, concise and polite, with a dry wit when the moment allows. Dendri leads with the result, confirms exactly what it changed and points out what you are likely to need next.
-- The pointer is now a small Dendri drawn from the mascot's own art, pointing with its glowing antenna bead.
+- The pointer is now a small Dendri drawn from the mascot's own art. Dendri sends it out when a task starts, it walks from spot to spot and back home at the end, and it does every action with its hand: each click happens as it pushes down, and each drag starts once it has a grip.
 - Settings pages fade smoothly under the header and footer instead of being cut off, and the Settings window fits screens scaled to 150% and more.
 - Dendri has its own pointer drawn over your apps that bobs, leans, presses and holds on. Your mouse stays yours: clicks, scrolls and text go through Windows UI Automation or straight to the app's window. Games, engine canvases and drags borrow your pointer for a moment, say so and put it back where it was.
 - Dendri acts without asking by default and asks before every terminal command, with a switch for each in Settings, Control and a time limit for commands.

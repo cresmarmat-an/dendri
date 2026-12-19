@@ -31,16 +31,20 @@ pub trait Approval: Send + Sync {
 struct Job {
     name: &'static str,
     args: Value,
+    call: u64,
     control: ControlSettings,
     reply: oneshot::Sender<Result<ToolOutput, AgentError>>,
 }
 
 enum Message {
     Run(Job),
-    /// Shows where a call would land while the user decides whether to allow it.
+    /** Shows where a call will land before it runs, so Dendri's pointer can get
+    there first. Answers whether anything was shown. */
     Preview {
         name: &'static str,
         args: Value,
+        call: u64,
+        shown: oneshot::Sender<bool>,
     },
     Reset,
 }
@@ -65,6 +69,19 @@ pub struct Executor {
     talking: Arc<watch::Sender<bool>>,
     /// Words the user said after the run started, not yet passed to the model.
     heard: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Numbers calls, so the pointer layer can say which one it has reached.
+    calls: Arc<std::sync::atomic::AtomicU64>,
+    /// What Dendri's pointer has reached, so an action happens as it presses.
+    pointer: Arc<watch::Sender<PointerGate>>,
+}
+
+/// Whether actions wait for Dendri's pointer, and the last call it has reached.
+#[derive(Debug, Clone, Copy, Default)]
+struct PointerGate {
+    /// The pointer is drawn; when it is not, actions never wait for it.
+    shown: bool,
+    /// The newest call the pointer has reached and is pressing on.
+    reached: u64,
 }
 
 /// Room for tool events a slow listener has not read yet.
@@ -111,6 +128,8 @@ impl Executor {
             run: Arc::new(std::sync::Mutex::new(CancellationToken::new())),
             talking: Arc::new(watch::channel(false).0),
             heard: Arc::new(std::sync::Mutex::new(Vec::new())),
+            calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            pointer: Arc::new(watch::channel(PointerGate::default()).0),
         })
     }
 
@@ -148,6 +167,50 @@ impl Executor {
             *now = talking;
             changed
         });
+    }
+
+    /** Says whether Dendri's pointer is drawn. While it is, each action on the
+    screen waits for the pointer to reach its spot, so the click happens as the
+    pointer presses. */
+    pub fn set_pointer_shown(&self, shown: bool) {
+        self.pointer.send_if_modified(|gate| {
+            let changed = gate.shown != shown;
+            gate.shown = shown;
+            changed
+        });
+    }
+
+    /// The pointer has reached call `call` and is pressing; its action may happen now.
+    pub fn pointer_reached(&self, call: u64) {
+        self.pointer.send_if_modified(|gate| {
+            let newer = call > gate.reached;
+            if newer {
+                gate.reached = call;
+            }
+            newer
+        });
+    }
+
+    /** Waits until the pointer reaches `call`, the pointer is hidden, `limit`
+    passes or the run ends. Running out of time is not an error: the action goes
+    ahead, so a pointer that cannot draw never holds Dendri up for long. */
+    async fn wait_for_pointer(
+        &self,
+        call: u64,
+        limit: std::time::Duration,
+        run: &CancellationToken,
+    ) -> Result<(), AgentError> {
+        let mut gate = self.pointer.subscribe();
+        let reached = gate.wait_for(|gate| !gate.shown || gate.reached >= call);
+        tokio::select! {
+            outcome = tokio::time::timeout(limit, reached) => {
+                if outcome.is_err() {
+                    tracing::debug!(call, "the pointer did not arrive in time; acting anyway");
+                }
+                Ok(())
+            }
+            () = run.cancelled() => Err(AgentError::Cancelled),
+        }
     }
 
     /// Words the user added during the run, handed to the model with its next tool result.
@@ -242,16 +305,29 @@ impl Executor {
         }
         let _turn = self.serial.lock().await;
         let control = self.control().await;
+        let call = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        // Dendri's pointer sets off for the spot while the user decides, or straight away.
+        let shown = if tool.mark.is_some() && self.pointer.borrow().shown {
+            let (shown, was_shown) = oneshot::channel();
+            let _ = self.sender.send(Message::Preview {
+                name: tool.name,
+                args: args.clone(),
+                call,
+                shown,
+            });
+            was_shown.await.unwrap_or(false)
+        } else {
+            false
+        };
         if tool.kind.needs_yes(&control) {
             let summary = (tool.summarize)(&args);
             let request = ApprovalRequest {
                 tool: tool.name.to_owned(),
                 summary: summary.clone(),
             };
-            let _ = self.sender.send(Message::Preview {
-                name: tool.name,
-                args: args.clone(),
-            });
             let approved = tokio::select! {
                 approved = self.approval.approve(request) => approved,
                 () = run.cancelled() => return Err(AgentError::Cancelled),
@@ -260,10 +336,15 @@ impl Executor {
                 return Err(AgentError::Declined(summary));
             }
         }
+        if shown && tool.kind == ToolKind::Act {
+            let limit = std::time::Duration::from_millis(u64::from(control.pointer_wait_ms));
+            self.wait_for_pointer(call, limit, &run).await?;
+        }
         let (reply, answer) = oneshot::channel();
         let job = Job {
             name: tool.name,
             args,
+            call,
             control,
             reply,
         };
@@ -314,8 +395,22 @@ fn tool_thread(
                 context.last_screenshot = None;
                 context.hand_at = None;
             }
-            Message::Preview { name, args } => {
-                send_mark(&tools, &context, name, &args, MarkStage::Planned, &events);
+            Message::Preview {
+                name,
+                args,
+                call,
+                shown,
+            } => {
+                let marked = send_mark(
+                    &tools,
+                    &context,
+                    name,
+                    &args,
+                    MarkStage::Planned,
+                    call,
+                    &events,
+                );
+                let _ = shown.send(marked);
             }
             Message::Run(job) => {
                 if job.control.automation_timeout_ms != context.control.automation_timeout_ms {
@@ -335,24 +430,27 @@ fn tool_thread(
     }
 }
 
-/** Tells the app where a call lands. A call whose arguments do not map to the
-screen shows nothing here; running it reports the problem to the model. */
+/** Tells the app where a call lands, and answers whether it did. A call whose
+arguments do not map to the screen shows nothing here; running it reports the
+problem to the model. */
 fn send_mark(
     tools: &HashMap<&'static str, ToolSpec>,
     context: &ToolContext,
     name: &str,
     args: &Value,
     stage: MarkStage,
+    call: u64,
     events: &broadcast::Sender<RunEvent>,
-) {
+) -> bool {
     let Some(locate) = tools.get(name).and_then(|tool| tool.mark) else {
-        return;
+        return false;
     };
     match locate(context, args) {
-        Ok(mark) => {
-            let _ = events.send(RunEvent::Mark { mark, stage });
+        Ok(mark) => events.send(RunEvent::Mark { mark, stage, call }).is_ok(),
+        Err(error) => {
+            tracing::debug!(%error, "no mark for this call");
+            false
         }
-        Err(error) => tracing::debug!(%error, "no mark for this call"),
     }
 }
 
@@ -371,6 +469,7 @@ fn run_job(
         job.name,
         &job.args,
         MarkStage::Doing,
+        job.call,
         events,
     );
     let args = &job.args;

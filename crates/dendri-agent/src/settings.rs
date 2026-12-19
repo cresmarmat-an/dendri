@@ -101,6 +101,9 @@ pub struct ControlSettings {
     pub real_input_apps: Vec<String>,
     /// Window classes or program names that ignore posted mouse messages; Dendri tries UI Automation, then the real pointer.
     pub automation_only_apps: Vec<String>,
+    /** Longest an action waits for Dendri's pointer to walk to its spot and press,
+    in milliseconds. After that it goes ahead anyway. */
+    pub pointer_wait_ms: u32,
     /// How long Dendri waits for one app to answer UI Automation, in milliseconds.
     pub automation_timeout_ms: u32,
 }
@@ -141,6 +144,7 @@ impl Default for ControlSettings {
                 "Windows.UI.Composition.DesktopWindowContentBridge",
                 "DesktopWindowXamlSource",
             ]),
+            pointer_wait_ms: 2500,
             automation_timeout_ms: 2000,
         }
     }

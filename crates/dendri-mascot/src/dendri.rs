@@ -20,6 +20,26 @@ const WAVE_PERIOD: f32 = 9.0;
 const WAVE_LENGTH: f32 = 1.4;
 const ARM_REST: f32 = 0.42;
 const ARM_RAISED: f32 = 2.35;
+/// The free arm flung up and out with the effort of a press or a drag.
+const ARM_REACH: f32 = 2.5;
+/// The pointing arm reaches up and out to the left, like a system pointer.
+const ARM_POINT: f32 = 2.3;
+/// Distance from the shoulder to the middle of an arm, and half its length.
+const ARM_OFFSET: f32 = 15.0;
+const ARM_HALF_LENGTH: f32 = 18.0;
+/// How much shorter the pointing arm gets at the bottom of a press, so the body leans in.
+const PRESS_SHORTEN: f32 = 0.3;
+/// How much longer it gets while holding on, as the body pulls back.
+const HOLD_STRETCH: f32 = 0.18;
+/// How high a foot lifts on each step, and how far it reaches forward and back.
+const STEP_LIFT: f32 = 13.0;
+const STEP_REACH: f32 = 10.0;
+/// How far the body rises on each step.
+const WALK_BOB: f32 = 4.0;
+/// How far the free arm swings with the steps, in radians.
+const WALK_ARM_SWING: f32 = 0.45;
+/// How far into a press Dendri squeezes its eyes shut with the effort.
+const SQUINT_FROM: f32 = 0.35;
 /// How far Dendri leans out of the screen edge to peek, in radians, when fully tucked.
 const PEEK_TILT: f32 = 0.38;
 /// Dendri leans from the bottom of its body, like ducking out from behind a wall.
@@ -66,6 +86,17 @@ pub struct Pose {
     /** 0..=1, how much Dendri is talking. The app eases it in when speech starts
     and out when it ends or is cut off, so the mouth settles instead of snapping. */
     pub talk: f32,
+    /** 0..=1, how hard Dendri holds on, as its pointer does through a drag: arms
+    up, body stretched, antenna bent back by the pull and a determined face. */
+    pub hold: f32,
+    /** 0..=1, how far Dendri reaches its left hand out to point, as its pointer
+    does: the hand is what presses and holds. */
+    pub point: f32,
+    /** 0..=1, how much Dendri is walking, and where it is in its stride in
+    radians: each half turn is one step. Feet lift in turn, the body bobs and
+    the free arm swings. */
+    pub walk: f32,
+    pub stride: f32,
 }
 
 impl Pose {
@@ -80,6 +111,10 @@ impl Pose {
             tuck: 0.0,
             edge: 0.0,
             talk: 0.0,
+            hold: 0.0,
+            point: 0.0,
+            walk: 0.0,
+            stride: 0.0,
         }
     }
 }
@@ -123,6 +158,13 @@ struct Motion {
     /// Arm angles away from hanging straight down, in radians.
     arm_left: f32,
     arm_right: f32,
+    /// 0..=1, how far the left arm points; it is drawn in front of the body then.
+    point: f32,
+    /// Length of the pointing arm, 1 at rest.
+    point_length: f32,
+    /// 0..=1, how much Dendri is walking, and its stride in radians.
+    walk: f32,
+    stride: f32,
     /// Antenna length (1 at rest) and lean (radians, positive leans right).
     reach: f32,
     lean: f32,
@@ -139,18 +181,23 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
 
 /** How tall Dendri's pointer is from the antenna bead to the feet, in design
 units, so the app can scale it to a size in points. */
-pub const POINTER_UNITS: f32 = 180.0;
+pub const POINTER_UNITS: f32 = 200.0;
 
 /** Dendri as its own pointer: the whole mascot in the air, without its ground
-shadow, moved so the center of its antenna bead sits at the origin. The bead is
-the spot Dendri points at and clicks, so the app places the origin there. */
+shadow, reaching out its left hand, moved so the tip of that hand sits at the
+origin. The hand is what presses and holds, so the app places the origin on
+the spot Dendri acts on. */
 pub fn draw_pointer(pose: &Pose, palette: &Palette) -> Vec<Shape> {
-    let mut shapes = draw_parts(pose, palette, false);
-    let motion = motion(pose, palette);
-    let bead = placed(pose, &motion, bead_center(&motion));
+    let pose = Pose {
+        point: 1.0,
+        ..*pose
+    };
+    let mut shapes = draw_parts(&pose, palette, false);
+    let motion = motion(&pose, palette);
+    let tip = placed(&pose, &motion, hand_tip(&motion));
     shapes
         .iter_mut()
-        .for_each(|shape| move_shape(shape, -bead.x, -bead.y));
+        .for_each(|shape| move_shape(shape, -tip.x, -tip.y));
     shapes
 }
 
@@ -167,6 +214,7 @@ fn draw_parts(pose: &Pose, palette: &Palette, grounded: bool) -> Vec<Shape> {
     antenna(&mut shapes, pose, &motion, palette);
     body(&mut shapes, &motion, palette);
     face(&mut shapes, pose, &motion, palette);
+    hand(&mut shapes, pose, &motion, palette);
     effects(&mut shapes, pose, &motion, palette);
     // The ground shadow stays on the ground; everything above it leans.
     if motion.peek.abs() > f32::EPSILON {
@@ -208,10 +256,6 @@ fn antenna_ends(motion: &Motion) -> (Point, Point) {
     (root, bead)
 }
 
-fn bead_center(motion: &Motion) -> Point {
-    antenna_ends(motion).1
-}
-
 /// 0..=1, how far into the occasional idle wave Dendri is.
 fn idle_wave(time: f32) -> f32 {
     let phase = time.rem_euclid(WAVE_PERIOD);
@@ -228,6 +272,10 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let tuck = pose.tuck.clamp(0.0, 1.0);
     let hover = pose.hover.clamp(0.0, 1.0);
     let press = pose.press.clamp(0.0, 1.0);
+    let hold = pose.hold.clamp(0.0, 1.0);
+    let effort = press.max(hold);
+    // Holding on, Dendri tugs a little, as if the thing it drags pulls back.
+    let tug = hold * (time * 7.0).sin();
     let breath_speed = match pose.mood {
         Mood::Working => 2.4,
         Mood::Listening | Mood::Thinking => 1.4,
@@ -287,6 +335,15 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
             (resting, resting + (waving - resting) * wave)
         }
     };
+    // Pressing or holding, the free arm goes up and out with the effort.
+    let reach_up = |angle: f32, wobble: f32| angle + (ARM_REACH - angle) * effort + 0.08 * wobble;
+    let point = pose.point.clamp(0.0, 1.0);
+    let arm_left = reach_up(arm_left, tug) * (1.0 - point) + (ARM_POINT + 0.04 * tug) * point;
+    let arm_right = reach_up(arm_right, -tug);
+    let point_length = 1.0 - PRESS_SHORTEN * press + HOLD_STRETCH * hold;
+    let walk = pose.walk.clamp(0.0, 1.0);
+    // The free arm swings with the steps, against the leading foot.
+    let arm_right = arm_right + walk * WALK_ARM_SWING * pose.stride.cos();
     let (reach, lean) = match pose.mood {
         Mood::Listening => (1.08, -0.1),
         Mood::Error | Mood::Paused => (0.85, 0.55),
@@ -297,16 +354,25 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         ),
     };
     Motion {
-        center: BODY_CENTER.offset(shake, -lift - 1.5 * breath + 6.0 * press),
-        squash_x: 1.0 - 0.012 * breath + 0.07 * press,
-        squash_y: 1.0 + 0.02 * breath - 0.09 * press,
+        center: BODY_CENTER.offset(
+            shake,
+            -lift - 1.5 * breath + 6.0 * press + 2.0 * tug
+                - walk * WALK_BOB * pose.stride.sin().abs(),
+        ),
+        squash_x: 1.0 - 0.012 * breath + 0.07 * press - 0.04 * hold,
+        squash_y: 1.0 + 0.02 * breath - 0.09 * press + 0.06 * hold,
         lift,
         tint,
         signal: signal.clamp(0.0, 1.0),
         arm_left,
         arm_right,
+        point,
+        point_length,
+        walk,
+        stride: pose.stride,
         reach,
-        lean,
+        // Holding on, the antenna bends back as if the drag pulls on it.
+        lean: lean - 0.22 * hold + 0.06 * tug,
         peek: peek + 0.025 * phrase,
         speech,
     }
@@ -446,7 +512,14 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
 fn feet(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     let tones = limb_tones(palette, motion);
     for side in [-1.0_f32, 1.0] {
-        let foot = motion.center.offset(side * 23.0, 55.0);
+        // Feet take turns: one lifts and swings forward while the other carries the body.
+        let phase = motion.stride + if side < 0.0 { 0.0 } else { PI };
+        let lift = motion.walk * STEP_LIFT * phase.sin().max(0.0);
+        let swing = motion.walk * STEP_REACH * phase.cos();
+        let foot = motion.center.offset(
+            side * 23.0 + swing,
+            55.0 - lift + motion.walk * WALK_BOB * motion.stride.sin().abs(),
+        );
         vinyl(
             shapes,
             ellipse(foot, 19.0, 11.0, side * 0.08, SMALL_SEGMENTS),
@@ -457,19 +530,82 @@ fn feet(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     }
 }
 
+/// Where one arm sits: its middle, the direction it points and its length.
+struct Arm {
+    middle: Point,
+    direction: Point,
+    half_length: f32,
+    angle: f32,
+    side: f32,
+}
+
+fn arm(motion: &Motion, side: f32, angle: f32, length: f32) -> Arm {
+    let shoulder = motion.center.offset(
+        side * (BODY_RADIUS_X - 10.0) * motion.squash_x,
+        8.0 * motion.squash_y,
+    );
+    let direction = Point::new(side * angle.sin(), angle.cos());
+    let offset = ARM_OFFSET * length;
+    Arm {
+        middle: shoulder.offset(direction.x * offset, direction.y * offset),
+        direction,
+        half_length: ARM_HALF_LENGTH * length,
+        angle,
+        side,
+    }
+}
+
+fn pointing_arm(motion: &Motion) -> Arm {
+    arm(motion, -1.0, motion.arm_left, motion.point_length)
+}
+
+/// The tip of the pointing hand, where Dendri's pointer presses and holds.
+fn hand_tip(motion: &Motion) -> Point {
+    let arm = pointing_arm(motion);
+    arm.middle.offset(
+        arm.direction.x * arm.half_length,
+        arm.direction.y * arm.half_length,
+    )
+}
+
+fn draw_arm(shapes: &mut Vec<Shape>, arm: &Arm, tones: Tones) {
+    // `rotated` turns clockwise, so a negative turn swings the arm outward on the right.
+    let outline = ellipse(
+        arm.middle,
+        12.5,
+        arm.half_length,
+        -arm.side * arm.angle,
+        SMALL_SEGMENTS,
+    );
+    vinyl(shapes, outline, arm.middle.offset(-7.0, -8.0), 26.0, tones);
+}
+
+/// Both arms behind the body, except a pointing arm, which `hand` draws in front.
 fn arms(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     let tones = limb_tones(palette, motion);
-    for (side, angle) in [(-1.0_f32, motion.arm_left), (1.0, motion.arm_right)] {
-        let shoulder = motion.center.offset(
-            side * (BODY_RADIUS_X - 10.0) * motion.squash_x,
-            8.0 * motion.squash_y,
-        );
-        let direction = Point::new(side * angle.sin(), angle.cos());
-        let middle = shoulder.offset(direction.x * 15.0, direction.y * 15.0);
-        // `rotated` turns clockwise, so a negative turn swings the arm outward on the right.
-        let outline = ellipse(middle, 12.5, 18.0, -side * angle, SMALL_SEGMENTS);
-        vinyl(shapes, outline, middle.offset(-7.0, -8.0), 26.0, tones);
+    if motion.point < 0.5 {
+        draw_arm(shapes, &arm(motion, -1.0, motion.arm_left, 1.0), tones);
     }
+    draw_arm(shapes, &arm(motion, 1.0, motion.arm_right, 1.0), tones);
+}
+
+/** The pointing arm, in front of the body so the hand reads clearly, with a
+cyan touch glow at the fingertip while it presses or holds. */
+fn hand(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
+    if motion.point < 0.5 {
+        return;
+    }
+    let pointing = pointing_arm(motion);
+    draw_arm(shapes, &pointing, limb_tones(palette, motion));
+    let touch = pose.press.max(pose.hold).clamp(0.0, 1.0);
+    let tip = hand_tip(motion);
+    glow(
+        shapes,
+        tip,
+        10.0 + 8.0 * touch,
+        palette.spark,
+        0.25 + 0.7 * touch,
+    );
 }
 
 fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
@@ -605,10 +741,13 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
     };
     // Peeking from the edge, Dendri's eyes go a little wider, curious.
     let curious = 1.0 + 0.12 * pose.tuck.clamp(0.0, 1.0);
+    let squint = pose.press.clamp(0.0, 1.0) > SQUINT_FROM;
+    // Holding on, the eyes narrow in concentration.
+    let focus = 1.0 - 0.45 * pose.hold.clamp(0.0, 1.0);
     let openness = match pose.mood {
         Mood::Paused => 0.35,
         Mood::Error => 0.6,
-        _ => blink_openness(pose.time) * curious,
+        _ => blink_openness(pose.time) * curious * focus,
     };
     let gaze = Point::new(look.x * 5.0, look.y * 4.0);
     for side in [-1.0_f32, 1.0] {
@@ -625,6 +764,21 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
             },
         });
         let eye = center.offset(side * 19.0 + gaze.x, gaze.y);
+        if squint {
+            // Eyes squeezed shut with effort: two chevrons pointing at each other.
+            let points = vec![
+                eye.offset(side * 5.0, -3.8),
+                eye.offset(-side * 4.5, 0.0),
+                eye.offset(side * 5.0, 3.8),
+            ];
+            shapes.push(Shape::Stroke {
+                points,
+                width: 4.0,
+                color: palette.eye,
+                closed: false,
+            });
+            continue;
+        }
         if pose.mood == Mood::Done {
             let arc = (0..=12)
                 .map(|step| {
@@ -662,6 +816,24 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
 }
 
 fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, anchor: Point, palette: &Palette) {
+    if pose.press.clamp(0.0, 1.0) > SQUINT_FROM {
+        // A small, tight mouth while pushing.
+        shapes.push(Shape::Fill {
+            outline: ellipse(anchor.offset(0.0, 2.0), 3.5, 3.0, 0.0, 12),
+            paint: Paint::Solid(palette.eye),
+        });
+        return;
+    }
+    if pose.hold.clamp(0.0, 1.0) > 0.3 {
+        // A flat, set mouth while holding on.
+        shapes.push(Shape::Stroke {
+            points: vec![anchor.offset(-6.0, 1.0), anchor.offset(6.0, 1.0)],
+            width: 3.2,
+            color: palette.eye,
+            closed: false,
+        });
+        return;
+    }
     let talking = !matches!(pose.mood, Mood::Done | Mood::Error | Mood::Listening);
     if talking && motion.speech > 0.08 {
         // An open, rounded mouth whose height follows the syllables.
@@ -934,6 +1106,10 @@ mod tests {
                         tuck,
                         edge,
                         talk: 1.0 - tuck,
+                        hold: press,
+                        point: 0.0,
+                        walk: hover,
+                        stride: time * 3.0,
                     };
                     let (min, max) = bounds(&draw(&pose, &palette()));
                     assert!(
@@ -950,7 +1126,65 @@ mod tests {
     }
 
     #[test]
-    fn the_pointer_points_with_its_antenna_bead() {
+    fn walking_lifts_the_feet_in_turn() {
+        let foot_heights = |stride: f32| {
+            let motion = motion(
+                &Pose {
+                    walk: 1.0,
+                    stride,
+                    ..Pose::still(Mood::Working)
+                },
+                &palette(),
+            );
+            let left = motion.walk * STEP_LIFT * stride.sin().max(0.0);
+            let right = motion.walk * STEP_LIFT * (stride + PI).sin().max(0.0);
+            (left, right)
+        };
+        let (left, right) = foot_heights(PI / 2.0);
+        assert!(left > 0.0 && right == 0.0);
+        let (left, right) = foot_heights(3.0 * PI / 2.0);
+        assert!(right > 0.0 && left == 0.0);
+        let still = draw(&Pose::still(Mood::Working), &palette());
+        let walking = draw(
+            &Pose {
+                walk: 1.0,
+                stride: 1.0,
+                ..Pose::still(Mood::Working)
+            },
+            &palette(),
+        );
+        assert_ne!(still, walking);
+    }
+
+    #[test]
+    fn pressing_and_holding_change_the_pose() {
+        let rest = Pose {
+            time: 1.0,
+            ..Pose::still(Mood::Working)
+        };
+        let pressing = Pose { press: 1.0, ..rest };
+        let holding = Pose { hold: 1.0, ..rest };
+        let resting = draw_pointer(&rest, &palette());
+        assert_ne!(draw_pointer(&pressing, &palette()), resting);
+        assert_ne!(draw_pointer(&holding, &palette()), resting);
+        assert_ne!(
+            draw_pointer(&pressing, &palette()),
+            draw_pointer(&holding, &palette())
+        );
+        let motion_held = motion(&holding, &palette());
+        let motion_rest = motion(&rest, &palette());
+        assert!(
+            motion_held.arm_left > motion_rest.arm_left,
+            "arms reach up to hold on"
+        );
+        assert!(
+            motion_held.squash_y > motion_rest.squash_y,
+            "the body stretches"
+        );
+    }
+
+    #[test]
+    fn the_pointer_points_with_its_hand() {
         for mood in ALL {
             for step in 0..60 {
                 let pose = Pose {
@@ -960,8 +1194,9 @@ mod tests {
                     ..Pose::still(mood)
                 };
                 let shapes = draw_pointer(&pose, &palette());
-                assert_eq!(shapes.len() + 1, draw(&pose, &palette()).len());
-                // The bead is the last plain round fill of the antenna; its center is the origin.
+                // No ground shadow, one more fill for the touch glow.
+                assert_eq!(shapes.len(), draw(&pose, &palette()).len());
+                // The touch glow at the fingertip is centered on the origin.
                 let beads = shapes.iter().filter(|shape| match shape {
                     Shape::Fill { outline, .. } => {
                         let middle = crate::centroid(outline);

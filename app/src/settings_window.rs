@@ -156,6 +156,10 @@ impl SettingsWindow {
             tuck: 0.0,
             edge: 0.0,
             talk: 0.0,
+            hold: 0.0,
+            point: 0.0,
+            walk: 0.0,
+            stride: 0.0,
         };
         let palette = dendri_mascot::theme::palette(&look.theme.mascot);
         paint::mascot(

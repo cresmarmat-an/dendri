@@ -177,8 +177,15 @@ pub struct PointerStyle {
     pub ripple_seconds: f32,
     /// How long a drag or scroll trail stays.
     pub trail_seconds: f32,
-    /// How long the pointer takes to reach a new spot.
-    pub glide_seconds: f32,
+    /// How fast the small Dendri walks, in points per second.
+    pub walk_speed: f32,
+    /// Longest a walk between two spots may take; far spots are walked to faster.
+    pub walk_max_seconds: f32,
+    /// Distance covered by one step, in points.
+    pub step_points: f32,
+    /** How long the small Dendri takes to push its hand down or get its grip once
+    it arrives. The click or drag happens at the end of it. */
+    pub press_in_seconds: f32,
     /// How long the pointer stays after the last action.
     pub linger_seconds: f32,
     pub box_width: f32,
@@ -190,8 +197,8 @@ pub struct PointerStyle {
     pub label_gap: f32,
     /// Height of the small Dendri that points, from its antenna bead to its feet.
     pub figure_size: f32,
-    /** How far that Dendri leans back, counterclockwise in degrees, so its antenna
-    points up and to the left like a system pointer. */
+    /** How far that Dendri leans clockwise, in degrees, so its pointing hand is
+    up and to the left like a system pointer and its body stays clear of the spot. */
     pub figure_tilt_degrees: f32,
     /// How far the resting pointer bobs up and down.
     pub bob_points: f32,

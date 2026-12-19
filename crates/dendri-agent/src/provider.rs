@@ -82,8 +82,13 @@ pub enum RunEvent {
     },
     /// Dendri looked at the screen; a small copy for the live view.
     Looked(Glimpse),
-    /// Where the current call lands on screen, for the pointer layer.
-    Mark { mark: Mark, stage: MarkStage },
+    /** Where a call lands on screen, for the pointer layer. `call` numbers the
+    call, so the layer can say when Dendri's pointer has reached it. */
+    Mark {
+        mark: Mark,
+        stage: MarkStage,
+        call: u64,
+    },
     /// The last tool call finished; `false` when it failed or was declined.
     ToolFinished { ok: bool, detail: String },
     /// A note about the run itself, such as which model answered.

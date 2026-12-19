@@ -516,6 +516,9 @@ impl eframe::App for DendriApp {
             .keep_watch(&mut self.conversation, self.ui_settings.listening_for());
         self.services
             .set_talking(self.ui_settings.act_while_talking && self.voice.is_listening());
+        // Only Windows draws the pointer layer, so only there do actions wait for it.
+        self.services
+            .set_pointer_shown(cfg!(windows) && self.ui_settings.show_pointer);
         self.save_soon();
         self.shield(false);
         if self.settings.is_dirty() {
@@ -581,8 +584,14 @@ impl eframe::App for DendriApp {
             conversation: &self.conversation,
             enabled: self.ui_settings.show_pointer,
             highlight_secs: self.ui_settings.highlight_secs,
+            home: Some(
+                self.dock
+                    .home_pixels(&self.ui_settings, ctx.pixels_per_point()),
+            ),
         };
-        self.pointer.show(&ctx, layer_view);
+        if let Some(call) = self.pointer.show(&ctx, layer_view) {
+            self.services.pointer_reached(call);
+        }
 
         if self.settings_window.open {
             let settings_view = SettingsView {
