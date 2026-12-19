@@ -41,6 +41,12 @@ pub enum VoiceProblem {
     LanguageUnsupported,
     /// This system has no speech recognizer Dendri can use yet.
     Unsupported,
+    /// The microphone stayed silent the whole time Dendri listened.
+    NoSound {
+        microphone: String,
+    },
+    /// There was sound, but Windows made out no words in it.
+    NoWords,
     Other(String),
 }
 
@@ -58,6 +64,12 @@ impl VoiceProblem {
                 "Windows has no dictation for your display language yet.".to_owned()
             }
             Self::Unsupported => "Voice works on Windows for now.".to_owned(),
+            Self::NoSound { microphone } => format!(
+                "Dendri heard no sound from {microphone}. Check that it isn't muted and that it's the microphone Windows records from."
+            ),
+            Self::NoWords => {
+                "Dendri heard you, but Windows made out no words. Check that Windows' speech language matches the language you speak.".to_owned()
+            }
             Self::Other(detail) => format!("Voice stopped: {detail}"),
         }
     }
@@ -68,6 +80,8 @@ impl VoiceProblem {
             Self::SpeechSettingOff => Some("ms-settings:privacy-speech"),
             Self::MicrophoneBlocked => Some("ms-settings:privacy-microphone"),
             Self::LanguageUnsupported => Some("ms-settings:regionlanguage"),
+            Self::NoSound { .. } => Some("ms-settings:sound"),
+            Self::NoWords => Some("ms-settings:speech"),
             Self::Unsupported | Self::Other(_) => None,
         }
     }

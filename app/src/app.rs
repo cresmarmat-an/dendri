@@ -514,6 +514,7 @@ impl eframe::App for DendriApp {
         self.narrate();
         self.voice
             .keep_watch(&mut self.conversation, self.ui_settings.listening_for());
+        self.voice.sample_mic(&mut self.conversation);
         self.services
             .set_talking(self.ui_settings.act_while_talking && self.voice.is_listening());
         // Only Windows draws the pointer layer, so only there do actions wait for it.

@@ -209,6 +209,8 @@ pub struct Conversation {
     /// Counts runs, so a new run's feed animates in fresh.
     pub run: u64,
     pub voice: VoiceState,
+    /// How loud the microphone is right now, 0 to 1, while Dendri listens.
+    pub mic_level: f32,
     /// What Dendri pointed at this run, oldest first, for the pointer layer.
     pub marks: Vec<ShownMark>,
 }

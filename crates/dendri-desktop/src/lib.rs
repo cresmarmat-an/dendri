@@ -13,6 +13,7 @@ mod escape;
 mod frameless;
 mod input;
 pub mod launch;
+pub mod mic;
 #[cfg(windows)]
 mod own;
 mod pointer;

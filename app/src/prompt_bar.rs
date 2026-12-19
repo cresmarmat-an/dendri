@@ -332,8 +332,9 @@ fn row(
             voice_tone(listening),
             listening,
         );
+        // The rings swell with the microphone's level, so the user sees Dendri hears them.
         let live = if listening {
-            1.0
+            mic_rings(view.conversation.mic_level)
         } else if waiting {
             widgets::WAITING_RIPPLES
         } else {
@@ -384,6 +385,12 @@ fn side_align(side: DockSide) -> Align {
         DockSide::Right => Align::Max,
         DockSide::Left => Align::Min,
     }
+}
+
+/** Ring strength for a microphone level: a steady glow that rises with the
+voice. Speech peaks sit low on the meter, so the level is lifted before use. */
+pub fn mic_rings(level: f32) -> f32 {
+    0.45 + 0.55 * level.clamp(0.0, 1.0).sqrt()
 }
 
 fn voice_tone(listening: bool) -> Tone {

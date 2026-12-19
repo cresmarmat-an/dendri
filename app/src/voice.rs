@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use dendri_desktop::mic::MicMeter;
 use dendri_desktop::speech::{Heard, HeardSink, Listener, VoiceProblem, WakeSink, WakeWatch};
 
 use crate::events::{Notifier, UiEvent};
@@ -24,6 +25,10 @@ use crate::state::{Conversation, VoiceState};
 
 /// How a follow-up reads when the last run ended before it heard everything.
 const FOLLOW_UP: &str = "Following up on my last request:";
+/// Below this peak the microphone counts as silent.
+const SOUND_FLOOR: f32 = 0.02;
+/// A session shorter than this, such as a stray tap on the mic, ends without a message.
+const SHORTEST_TRY: Duration = Duration::from_millis(1200);
 /** A held session ends when the key comes up; this silence only ends one that
 was left running, such as after a click on the mic. */
 const HELD_SILENCE_LIMIT: Duration = Duration::from_secs(60);
@@ -58,6 +63,12 @@ pub struct Voice {
     handed: String,
     /// Settled words offered to the app, kept until it says whether it used them.
     offered: Option<String>,
+    /// The microphone's level while a session listens.
+    meter: Option<MicMeter>,
+    /// The loudest the microphone got this session, to tell silence from unclear words.
+    loudest: f32,
+    /// When this session started listening.
+    started: Option<std::time::Instant>,
 }
 
 /// What the user wants voice to do, from their settings.
@@ -91,7 +102,18 @@ impl Voice {
             typed: String::new(),
             handed: String::new(),
             offered: None,
+            meter: None,
+            loudest: 0.0,
+            started: None,
         }
+    }
+
+    /** Reads the microphone's level for the listening indicator. Called every
+    frame; the level is 0 while nothing listens. */
+    pub fn sample_mic(&mut self, conversation: &mut Conversation) {
+        let level = self.meter.as_ref().map_or(0.0, MicMeter::level);
+        self.loudest = self.loudest.max(level);
+        conversation.mic_level = level;
     }
 
     pub fn is_listening(&self) -> bool {
@@ -118,6 +140,9 @@ impl Voice {
             Talk::HandsFree { pause } => (pause, true),
         };
         self.listener = Some(Listener::start(sink, silence));
+        self.meter = Some(MicMeter::start());
+        self.loudest = 0.0;
+        self.started = Some(std::time::Instant::now());
         conversation.voice = VoiceState::Listening { hands_free };
     }
 
@@ -196,6 +221,8 @@ impl Voice {
         }
         self.session += 1;
         self.offered = None;
+        self.meter = None;
+        conversation.mic_level = 0.0;
         if conversation.voice.is_listening() {
             conversation.voice = VoiceState::Off;
         }
@@ -251,10 +278,23 @@ impl Voice {
             }
             Heard::Final(words) => {
                 self.listener = None;
+                let meter = self.meter.take();
+                // A hands-free session just heard the wake phrase, so the microphone works.
+                let held = conversation.voice == VoiceState::Listening { hands_free: false };
                 conversation.voice = VoiceState::Off;
+                conversation.mic_level = 0.0;
                 let rest = self.unsent(&words);
                 if rest.is_empty() {
                     conversation.draft.clear();
+                    // Nothing heard at all says why, instead of quietly doing nothing.
+                    let tried = self
+                        .started
+                        .is_some_and(|started| started.elapsed() >= SHORTEST_TRY);
+                    if held && tried && words.trim().is_empty() && self.handed.is_empty() {
+                        let problem = self.why_nothing(meter.as_ref());
+                        tracing::warn!(problem = %problem.message(), "listening heard no words");
+                        conversation.voice = VoiceState::Problem(problem);
+                    }
                     return AfterHeard::Nothing;
                 }
                 if conversation.is_running() {
@@ -277,10 +317,27 @@ impl Voice {
             }
             Heard::Failed(problem) => {
                 self.listener = None;
+                self.meter = None;
+                conversation.mic_level = 0.0;
+                tracing::warn!(problem = %problem.message(), "listening stopped");
                 conversation.draft.clone_from(&self.typed);
                 conversation.voice = VoiceState::Problem(problem);
                 AfterHeard::Nothing
             }
+        }
+    }
+
+    /// Why a session heard nothing: a silent microphone, or sound with no words in it.
+    fn why_nothing(&self, meter: Option<&MicMeter>) -> VoiceProblem {
+        if self.loudest >= SOUND_FLOOR {
+            return VoiceProblem::NoWords;
+        }
+        match meter.and_then(MicMeter::device) {
+            Some(Err(_)) => VoiceProblem::MicrophoneBlocked,
+            Some(Ok(name)) => VoiceProblem::NoSound { microphone: name },
+            None => VoiceProblem::NoSound {
+                microphone: "your microphone".to_owned(),
+            },
         }
     }
 
@@ -466,6 +523,82 @@ mod tests {
     fn voice() -> Voice {
         let (notifier, _events) = Notifier::new(egui::Context::default());
         Voice::new(notifier)
+    }
+
+    /// A held session that has listened long enough to count as a real try.
+    fn tried_for_a_while(voice: &mut Voice, conversation: &mut Conversation) -> u64 {
+        voice.start(conversation, Talk::Held);
+        voice.meter = None;
+        voice.started = std::time::Instant::now().checked_sub(SHORTEST_TRY * 2);
+        voice.session
+    }
+
+    #[test]
+    fn hearing_nothing_after_a_real_try_says_why() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        let session = tried_for_a_while(&mut voice, &mut conversation);
+        let after = voice.hear(session, Heard::Final(" ".into()), &mut conversation, POLICY);
+        assert_eq!(after, AfterHeard::Nothing);
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Problem(VoiceProblem::NoSound {
+                microphone: "your microphone".into()
+            })
+        );
+        assert_eq!(conversation.mic_level, 0.0);
+    }
+
+    #[test]
+    fn sound_without_words_is_told_apart_from_silence() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        let session = tried_for_a_while(&mut voice, &mut conversation);
+        voice.loudest = SOUND_FLOOR * 3.0;
+        voice.hear(
+            session,
+            Heard::Final(String::new()),
+            &mut conversation,
+            POLICY,
+        );
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Problem(VoiceProblem::NoWords)
+        );
+    }
+
+    #[test]
+    fn a_stray_tap_or_a_hands_free_session_ends_quietly() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        voice.hear(
+            session,
+            Heard::Final(String::new()),
+            &mut conversation,
+            POLICY,
+        );
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Off,
+            "a tap shorter than a real try"
+        );
+
+        voice.start(&mut conversation, PAUSE);
+        voice.started = std::time::Instant::now().checked_sub(SHORTEST_TRY * 2);
+        let session = voice.session;
+        voice.hear(
+            session,
+            Heard::Final(String::new()),
+            &mut conversation,
+            POLICY,
+        );
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Off,
+            "the wake phrase proved the microphone"
+        );
     }
 
     #[test]

@@ -94,8 +94,12 @@ pass straight through all of it and it never takes focus. Screenshots leave Dend
 Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri uses the speech
 recognition built into Windows, so there is no key or download. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
-first. If Windows' online speech recognition is off, or the microphone is blocked, Dendri says
-which one and opens the right Windows settings page with one click.
+first. While Dendri listens, the rings around the mic move with your voice, so you can see that
+it hears you. If Windows' online speech recognition is off, the microphone is blocked, the
+microphone stays silent, or Windows hears sound but makes out no words, Dendri says which one,
+names the microphone it listened to and opens the right Windows settings page with one click.
+The log (`%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`) names the microphone and why
+each listening session ended.
 
 Dendri does not wait for you to finish. At your first pause it starts on what you said so far,
 looking at the screen and planning, and every later phrase is handed to it as you speak. It

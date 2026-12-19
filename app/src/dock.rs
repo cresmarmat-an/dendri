@@ -368,7 +368,7 @@ fn mic_badge(ui: &Ui, view: &DockView<'_>, window: Rect) {
     };
     let center = Pos2::new(x, window.top() + window.height() * MIC_BADGE_DOWN);
     let live = if voice.is_listening() {
-        1.0
+        crate::prompt_bar::mic_rings(view.conversation.mic_level)
     } else {
         widgets::WAITING_RIPPLES
     };

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Voice input shows that it hears you: the rings around the mic move with your microphone's level while Dendri listens. A session that heard nothing no longer ends silently. Dendri says whether the microphone stayed silent (and names it), was blocked, or picked up sound with no words in it, with the Windows settings page that fixes it, and the log names the microphone and why each session ended.
+- Dendri's desktop tools now work with the OpenAI (Codex) CLI out of the box. Codex was declining them under its approval settings; Dendri now clears its own tools for Codex and nothing else, and still asks before terminal commands.
 - Dendri talks back: replies are read aloud as they stream in, in a voice that ships with Windows, and its mouth, arm and antenna move while it speaks. Talking to it, `Esc` twice, the stop shortcut or a new request cuts it off. Settings, Voice picks when it speaks, the voice, speed and volume.
 - Follow-ups carry your last few requests and Dendri's answers, so "now save it" knows what "it" is. A quiet spell of 15 minutes starts a new conversation; Settings, General can change or turn this off.
 - A new persona: calm, concise and polite, with a dry wit when the moment allows. Dendri leads with the result, confirms exactly what it changed and points out what you are likely to need next.
