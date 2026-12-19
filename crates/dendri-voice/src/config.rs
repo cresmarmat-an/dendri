@@ -1,0 +1,116 @@
+//! What `assets/voice/voice.toml` says about the voice's files and voices.
+
+use serde::Deserialize;
+
+use crate::VoiceError;
+
+/// The voice description built into Dendri.
+const BUILT_IN: &str = include_str!("../../../assets/voice/voice.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct VoiceConfig {
+    pub model: Model,
+    pub runtime: Runtimes,
+    pub lexicon: Lexicon,
+    pub pauses: Pauses,
+    pub voices: Vec<VoiceEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Model {
+    pub file: String,
+    pub sample_rate: u32,
+    pub max_tokens: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Runtimes {
+    pub windows: Runtime,
+    pub linux: Runtime,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Runtime {
+    /// The library file Dendri loads from the voice folder.
+    pub library: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Lexicon {
+    pub gold: String,
+    pub silver: String,
+    pub vocab: String,
+}
+
+/// Silence after punctuation, in seconds.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Pauses {
+    pub sentence: f32,
+    pub clause: f32,
+}
+
+/// One voice Dendri offers.
+#[derive(Debug, Clone, Deserialize)]
+pub struct VoiceEntry {
+    /// Stable id to store in settings.
+    pub id: String,
+    /// Name to show.
+    pub name: String,
+    /// The voice pack in the voice folder.
+    pub file: String,
+    /// The voice's natural pace; the user's rate multiplies it.
+    pub speed: f32,
+}
+
+impl VoiceConfig {
+    pub fn built_in() -> Result<Self, VoiceError> {
+        Self::parse(BUILT_IN)
+    }
+
+    fn parse(text: &str) -> Result<Self, VoiceError> {
+        let config: Self =
+            toml::from_str(text).map_err(|error| VoiceError::Config(error.to_string()))?;
+        if config.voices.is_empty() {
+            return Err(VoiceError::Config("voice.toml lists no voices".into()));
+        }
+        if config.model.max_tokens == 0 || config.model.sample_rate == 0 {
+            return Err(VoiceError::Config(
+                "the model's token limit and sample rate must be above zero".into(),
+            ));
+        }
+        Ok(config)
+    }
+
+    /// The runtime for the system Dendri was built for.
+    pub fn runtime(&self) -> &Runtime {
+        if cfg!(windows) {
+            &self.runtime.windows
+        } else {
+            &self.runtime.linux
+        }
+    }
+
+    pub fn voice(&self, id: &str) -> Option<&VoiceEntry> {
+        self.voices.iter().find(|voice| voice.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_description_reads_and_has_a_default_voice() {
+        let config = VoiceConfig::built_in().expect("voice.toml is valid");
+        let first = &config.voices[0];
+        assert!(config.voice(&first.id).is_some());
+        assert!(first.speed > 0.0);
+        assert!(config.model.max_tokens > 2);
+    }
+
+    #[test]
+    fn a_description_without_voices_is_refused() {
+        let text = BUILT_IN.split("[[voices]]").next().unwrap_or_default();
+        assert!(VoiceConfig::parse(text).is_err());
+    }
+}

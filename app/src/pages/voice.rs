@@ -8,7 +8,7 @@ use crate::widgets::{self, Tone};
 
 /// The installed voices, listed once per visit to the page because listing them is slow.
 const VOICES_SCRATCH: &str = "voice.installed";
-/// Shown for the empty voice id, which follows the system's choice.
+/// Shown for the empty voice id when only Windows' voices are installed.
 const SYSTEM_VOICE: &str = "Windows default";
 
 pub fn register() -> Page {
@@ -92,27 +92,33 @@ fn voice_choice(
         return;
     }
     let mut chosen = speech.voice.clone();
-    let shown = installed
+    // The empty id is Dendri's own voice when it is installed, so it is not listed twice.
+    let own = installed.iter().find(|voice| voice.built_in());
+    let default_name = own.map_or(SYSTEM_VOICE.to_owned(), |voice| voice.name.clone());
+    let others: Vec<&VoiceInfo> = installed
+        .iter()
+        .filter(|voice| Some(*voice) != own)
+        .collect();
+    let shown = others
         .iter()
         .find(|voice| voice.id == chosen)
-        .map_or(SYSTEM_VOICE.to_owned(), label);
-    widgets::setting_row(
-        ui,
-        look,
-        "Voice",
-        "Voices that come with Windows. More can be added in Windows' speech settings.",
-        |ui| {
-            ComboBox::from_id_salt("voice.choice")
-                .selected_text(shown)
-                .width(220.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, String::new(), SYSTEM_VOICE);
-                    for voice in installed {
-                        ui.selectable_value(&mut chosen, voice.id.clone(), label(voice));
-                    }
-                })
-        },
-    );
+        .map_or(default_name.clone(), |voice| label(voice));
+    let help = if own.is_some() {
+        "Dendri's own voice works offline. Voices that come with Windows are here too."
+    } else {
+        "Voices that come with Windows. More can be added in Windows' speech settings."
+    };
+    widgets::setting_row(ui, look, "Voice", help, |ui| {
+        ComboBox::from_id_salt("voice.choice")
+            .selected_text(shown)
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, String::new(), default_name.as_str());
+                for voice in &others {
+                    ui.selectable_value(&mut chosen, voice.id.clone(), label(voice));
+                }
+            })
+    });
     if chosen != speech.voice {
         page.update::<SpeechSettings>(move |settings| settings.voice = chosen);
         page.command(Command::SpeakSample);

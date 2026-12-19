@@ -11,7 +11,9 @@
 #>
 param(
     [string]$Target = "x86_64-pc-windows-msvc",
-    [string]$OutDir = "dist"
+    [string]$OutDir = "dist",
+    # Dendri's own voice, filled by: python tools/voice/fetch.py --into target/voice
+    [string]$VoiceDir = "target\voice"
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,6 +79,11 @@ foreach ($exe in @("dendri.exe", "dendri-bridge.exe")) {
     Copy-Item $source $Stage
 }
 Copy-Item -Recurse (Join-Path $PackagingDir "Assets") (Join-Path $Stage "Assets")
+$Voice = Join-Path $Root $VoiceDir
+if (-not (Test-Path (Join-Path $Voice "voice.toml"))) {
+    throw "Dendri's voice is missing from $Voice. Run: python tools/voice/fetch.py --into $VoiceDir"
+}
+Copy-Item -Recurse $Voice (Join-Path $Stage "voice")
 
 $manifest = Get-Content (Join-Path $PackagingDir "AppxManifest.xml") -Raw
 foreach ($key in $Values.Keys) {

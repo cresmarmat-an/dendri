@@ -1,0 +1,44 @@
+/*!
+    Dendri's own voice, which runs offline with nothing to install. English text
+    becomes phonemes through the pronunciation dictionaries the Kokoro model was
+    trained with, and the Kokoro model (Apache-2.0) turns them into speech
+    through ONNX Runtime (MIT).
+
+    Every file the voice needs, and every voice it offers, is listed once in
+    `assets/voice/voice.toml`. The large files, the model and the runtime, are
+    downloaded when Dendri is built and sit in a `voice` folder beside the app.
+*/
+
+mod audio;
+mod config;
+mod engine;
+pub mod g2p;
+mod pack;
+
+pub use audio::wav;
+pub use config::{VoiceConfig, VoiceEntry};
+pub use engine::{voice_dir, Engine, Speech};
+
+#[derive(Debug, thiserror::Error)]
+pub enum VoiceError {
+    #[error("the voice settings are invalid: {0}")]
+    Config(String),
+    #[error("Dendri's voice files are not installed")]
+    NotInstalled,
+    #[error("could not read {file}: {source}")]
+    File {
+        file: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("the voice pack {0} is damaged")]
+    Pack(String),
+    #[error("the speech model failed: {0}")]
+    Model(String),
+}
+
+impl From<ort::Error> for VoiceError {
+    fn from(error: ort::Error) -> Self {
+        Self::Model(error.to_string())
+    }
+}

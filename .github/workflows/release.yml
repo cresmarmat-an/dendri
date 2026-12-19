@@ -20,6 +20,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Fetch Dendri's voice
+        run: python tools/voice/fetch.py --into target/voice
+
       - name: Build release
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
@@ -37,8 +40,9 @@ jobs:
         run: |
           Copy-Item target/x86_64-pc-windows-msvc/release/dendri.exe dist/
           Copy-Item target/x86_64-pc-windows-msvc/release/dendri-bridge.exe dist/
-          Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe -DestinationPath dist/dendri-windows-x64.zip
-          Remove-Item dist/dendri.exe, dist/dendri-bridge.exe
+          Copy-Item -Recurse target/voice dist/voice
+          Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe, dist/voice -DestinationPath dist/dendri-windows-x64.zip
+          Remove-Item -Recurse dist/dendri.exe, dist/dendri-bridge.exe, dist/voice
 
       - uses: actions/upload-artifact@v7
         with:

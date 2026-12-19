@@ -37,6 +37,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # The tests speak a line with Dendri's own voice, so its model and runtime are fetched.
+      - name: Fetch Dendri's voice
+        run: python3 tools/voice/fetch.py
+
       - name: Format
         run: cargo fmt --all -- --check
 
@@ -61,6 +65,11 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch Dendri's voice
+        run: |
+          python tools/voice/fetch.py
+          python tools/voice/fetch.py --into target/voice
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

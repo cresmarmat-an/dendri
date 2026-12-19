@@ -2,13 +2,15 @@
     Dendri's spoken voice. This is the one place that turns text into speech, so a
     different engine only has to replace what is behind `Speaker` and `voices`.
 
-    On Windows it uses the voices that ship with Windows, so it works with no key,
-    account or download. Other systems have no voice yet: `voices` is empty and
-    `Speaker` stays silent.
+    On Windows Dendri speaks with its own offline voice (`dendri_voice`) when the
+    voice files are installed beside the app, and with the voices that ship with
+    Windows otherwise, or when the user picks one of those. Other systems have
+    no voice yet: `voices` is empty and `Speaker` stays silent.
 
-    A `Speaker` owns a thread that speaks queued lines in order. `stop` drops the
-    queue and silences the current line at once, so the user can cut Dendri off
-    by talking or pressing Esc twice.
+    A `Speaker` owns two threads. The maker turns queued lines into audio ahead
+    of time, so the next sentence is ready when the current one ends; the player
+    plays them in order. `stop` drops the queue and silences the current line at
+    once, so the user can cut Dendri off by talking or pressing Esc twice.
 */
 
 use std::collections::VecDeque;
@@ -16,6 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
+
+/// Ids of Dendri's own voices start with this.
+pub const BUILT_IN_PREFIX: &str = "dendri:";
 
 /// One installed voice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,12 +33,20 @@ pub struct VoiceInfo {
     pub language: String,
 }
 
+impl VoiceInfo {
+    /// Whether this is one of Dendri's own voices rather than a Windows one.
+    pub fn built_in(&self) -> bool {
+        self.id.starts_with(BUILT_IN_PREFIX)
+    }
+}
+
 /// How lines are spoken.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Delivery {
-    /// Voice id from `voices`; empty or unknown uses the system default.
+    /** Voice id from `voices`; empty uses Dendri's own voice when it is
+    installed and the system default otherwise. */
     pub voice: String,
-    /// 1.0 is normal speed; the engine accepts 0.5 to 6.0.
+    /// 1.0 is normal speed; Windows voices accept 0.5 to 6.0, Dendri's own 0.5 to 2.0.
     pub rate: f64,
     /// 0.0 is silent, 1.0 is full volume.
     pub volume: f64,
@@ -71,7 +84,7 @@ fn clamp_or(value: f64, low: f64, high: f64, fallback: f64) -> f64 {
     }
 }
 
-/// What the speaking thread is asked to do.
+/// What the player thread is told.
 enum Signal {
     #[cfg_attr(not(windows), allow(dead_code))]
     Say(String, Delivery),
@@ -79,33 +92,58 @@ enum Signal {
     /// The current line finished playing.
     #[cfg_attr(not(windows), allow(dead_code))]
     Ended,
+    /// Load the voice this delivery uses, ahead of its first line.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Prepare(Delivery),
+    /// The maker finished a line: WAV bytes, or None when it could not be made.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Made {
+        line: u64,
+        audio: Option<Vec<u8>>,
+    },
 }
 
-/// Speaks lines on its own thread until dropped.
+/// Speaks lines on its own threads until dropped.
 pub struct Speaker {
     signals: mpsc::Sender<Signal>,
-    speaking: Arc<AtomicBool>,
+    state: Arc<SpeakingState>,
+}
+
+/// What the player thread reports back to the `Speaker`.
+#[derive(Default)]
+struct SpeakingState {
+    /// A line is playing or waiting to.
+    busy: AtomicBool,
+    /// Sound is coming out right now, which is what the mascot's mouth follows.
+    audible: AtomicBool,
+}
+
+impl SpeakingState {
+    fn quiet(&self) {
+        self.busy.store(false, Ordering::Relaxed);
+        self.audible.store(false, Ordering::Relaxed);
+    }
 }
 
 impl Speaker {
-    /// Starts the speaking thread. If it cannot start, every call is a quiet no-op.
+    /// Starts the speaking threads. If they cannot start, every call is a quiet no-op.
     pub fn start() -> Self {
         let (signals, received) = mpsc::channel();
-        let speaking = Arc::new(AtomicBool::new(false));
-        let thread_speaking = Arc::clone(&speaking);
-        let ended = signals.clone();
+        let state = Arc::new(SpeakingState::default());
+        let thread_state = Arc::clone(&state);
+        let back = signals.clone();
         let spawned = thread::Builder::new()
             .name("dendri-speaker".into())
             .spawn(move || {
-                if let Err(error) = imp::speak_lines(&received, ended, &thread_speaking) {
+                if let Err(error) = imp::play_lines(&received, back, &thread_state) {
                     tracing::warn!(%error, "Dendri's voice is off");
                 }
-                thread_speaking.store(false, Ordering::Relaxed);
+                thread_state.quiet();
             });
         if let Err(error) = spawned {
             tracing::warn!(%error, "could not start Dendri's voice");
         }
-        Self { signals, speaking }
+        Self { signals, state }
     }
 
     /// Queues a line after anything already queued.
@@ -120,49 +158,94 @@ impl Speaker {
             .send(Signal::Say(line.to_owned(), delivery.clamped()));
     }
 
+    /** Loads the voice `delivery` uses in the background, so the first line
+    spoken with it starts without waiting for the voice to load. */
+    pub fn prepare(&self, delivery: &Delivery) {
+        let _ = self.signals.send(Signal::Prepare(delivery.clamped()));
+    }
+
     /// Silences the current line and drops the queue.
     pub fn stop(&self) {
-        self.speaking.store(false, Ordering::Relaxed);
+        self.state.quiet();
         let _ = self.signals.send(Signal::Stop);
     }
 
     /// True while a line is playing or waiting to.
     pub fn is_speaking(&self) -> bool {
-        self.speaking.load(Ordering::Relaxed)
+        self.state.busy.load(Ordering::Relaxed)
+    }
+
+    /// True only while sound is playing, which is what the mascot's mouth follows.
+    pub fn is_audible(&self) -> bool {
+        self.state.audible.load(Ordering::Relaxed)
     }
 }
 
-/// Lines waiting to be spoken, in order. Only Windows speaks so far.
+/// One queued line and its audio once the maker has it.
 #[cfg_attr(not(windows), allow(dead_code))]
+struct Queued {
+    id: u64,
+    volume: f64,
+    /// None while being made; Some(None) when making it failed.
+    audio: Option<Option<Vec<u8>>>,
+}
+
+/// Lines waiting to be played, in order. Only Windows speaks so far.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Default)]
 struct Queue {
-    lines: VecDeque<(String, Delivery)>,
+    lines: VecDeque<Queued>,
+    next_id: u64,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Queue {
-    fn new() -> Self {
-        Self {
-            lines: VecDeque::new(),
+    /// Adds a line and returns its id, which the maker's answer will carry.
+    fn push(&mut self, volume: f64) -> u64 {
+        self.next_id += 1;
+        self.lines.push_back(Queued {
+            id: self.next_id,
+            volume,
+            audio: None,
+        });
+        self.next_id
+    }
+
+    /// Stores the maker's audio; answers for dropped lines are ignored.
+    fn fill(&mut self, id: u64, audio: Option<Vec<u8>>) {
+        if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
+            line.audio = Some(audio);
         }
     }
 
-    /// Applies a signal; returns false when it asks to stop the current line.
-    fn take(&mut self, signal: Signal) -> bool {
-        match signal {
-            Signal::Say(line, delivery) => {
-                self.lines.push_back((line, delivery));
-                true
+    /** The next line ready to play with its volume, skipping lines that failed.
+    None while the front line is still being made. */
+    fn next_ready(&mut self) -> Option<(Vec<u8>, f64)> {
+        loop {
+            match self.lines.front()?.audio {
+                None => return None,
+                Some(None) => {
+                    self.lines.pop_front();
+                }
+                Some(Some(_)) => {
+                    let line = self.lines.pop_front()?;
+                    return line.audio.flatten().map(|audio| (audio, line.volume));
+                }
             }
-            Signal::Stop => {
-                self.lines.clear();
-                false
-            }
-            Signal::Ended => true,
         }
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines.is_empty()
     }
 }
 
-/** The installed voices, best first: the system default, then by language and
+/** Dendri's own voices when their files are installed beside the app, then the
+voices that ship with Windows: the system default first, then by language and
 name. Asked on a thread of its own, so the caller's thread is never set up for
 the speech engine. Slow enough that callers should keep the answer. */
 pub fn voices() -> Vec<VoiceInfo> {
@@ -183,37 +266,76 @@ pub fn voices() -> Vec<VoiceInfo> {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::thread;
 
+    use dendri_voice::{Engine, VoiceConfig};
     use windows::core::{Interface, HSTRING};
     use windows::Foundation::TypedEventHandler;
     use windows::Media::Core::MediaSource;
     use windows::Media::Playback::{
-        IMediaPlaybackSource, MediaPlayer, MediaPlayerAudioCategory, MediaPlayerFailedEventArgs,
+        IMediaPlaybackSource, MediaPlaybackState, MediaPlayer, MediaPlayerAudioCategory,
+        MediaPlayerFailedEventArgs,
     };
     use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation};
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-    use super::{Delivery, Queue, Signal, VoiceInfo};
+    use super::{Delivery, Queue, Signal, SpeakingState, VoiceInfo, BUILT_IN_PREFIX};
+
+    /// The language of Dendri's own voices.
+    const BUILT_IN_LANGUAGE: &str = "en-US";
+    /// How the made audio is labeled for playback.
+    const AUDIO_TYPE: &str = "audio/wav";
+
+    /** A line for the maker, tagged with the stop count it was asked under. An
+    order with no line only loads the voice. */
+    struct Order {
+        line: Option<u64>,
+        stops: u64,
+        text: String,
+        delivery: Delivery,
+    }
 
     pub fn voices() -> windows::core::Result<Vec<VoiceInfo>> {
         start_thread();
+        let mut found = built_in_voices();
         let default_id = SpeechSynthesizer::DefaultVoice()
             .and_then(|voice| voice.Id())
             .map(|id| id.to_string())
             .unwrap_or_default();
-        let mut found: Vec<VoiceInfo> = SpeechSynthesizer::AllVoices()?
+        let mut system: Vec<VoiceInfo> = SpeechSynthesizer::AllVoices()?
             .into_iter()
             .filter_map(|voice| info(&voice).ok())
             .collect();
-        found.sort_by(|a, b| {
+        system.sort_by(|a, b| {
             (b.id == default_id)
                 .cmp(&(a.id == default_id))
                 .then_with(|| a.language.cmp(&b.language))
                 .then_with(|| a.name.cmp(&b.name))
         });
+        found.extend(system);
         Ok(found)
+    }
+
+    /// Dendri's own voices, when their files are installed.
+    fn built_in_voices() -> Vec<VoiceInfo> {
+        let Ok(config) = VoiceConfig::built_in() else {
+            return Vec::new();
+        };
+        if dendri_voice::voice_dir(&config).is_none() {
+            return Vec::new();
+        }
+        config
+            .voices
+            .iter()
+            .map(|voice| VoiceInfo {
+                id: voice.id.clone(),
+                name: voice.name.clone(),
+                language: BUILT_IN_LANGUAGE.to_owned(),
+            })
+            .collect()
     }
 
     fn info(voice: &VoiceInformation) -> windows::core::Result<VoiceInfo> {
@@ -231,18 +353,29 @@ mod imp {
         }
     }
 
-    pub fn speak_lines(
+    pub fn play_lines(
         signals: &mpsc::Receiver<Signal>,
-        ended: mpsc::Sender<Signal>,
-        speaking: &AtomicBool,
+        back: mpsc::Sender<Signal>,
+        state: &SpeakingState,
     ) -> windows::core::Result<()> {
         start_thread();
-        let synthesizer = SpeechSynthesizer::new()?;
+        let stops = Arc::new(AtomicU64::new(0));
+        let (orders, taken) = mpsc::channel::<Order>();
+        let maker_stops = Arc::clone(&stops);
+        let made = back.clone();
+        let maker = thread::Builder::new()
+            .name("dendri-voice-maker".into())
+            .spawn(move || make_lines(&taken, &made, &maker_stops));
+        if let Err(error) = maker {
+            tracing::warn!(%error, "could not start the voice maker");
+            return Ok(());
+        }
+
         let player = MediaPlayer::new()?;
         if let Err(error) = player.SetAudioCategory(MediaPlayerAudioCategory::Speech) {
             tracing::debug!(%error, "could not mark playback as speech");
         }
-        let finished = ended.clone();
+        let finished = back.clone();
         let ended_token = player.MediaEnded(&TypedEventHandler::<
             MediaPlayer,
             windows::core::IInspectable,
@@ -255,130 +388,236 @@ mod imp {
             MediaPlayerFailedEventArgs,
         >::new(move |_, _| {
             tracing::warn!("a spoken line could not be played");
-            let _ = ended.send(Signal::Ended);
+            let _ = back.send(Signal::Ended);
             Ok(())
         }))?;
 
-        let result = serve(&synthesizer, &player, signals, speaking);
+        let result = serve(&player, signals, &orders, &stops, state);
 
         let _ = player.RemoveMediaEnded(ended_token);
         let _ = player.RemoveMediaFailed(failed_token);
         let _ = player.Close();
-        let _ = synthesizer.Close();
         result
     }
 
-    /// Speaks queued lines until every sender is gone.
+    /// Plays made lines in order until every sender is gone.
     fn serve(
-        synthesizer: &SpeechSynthesizer,
         player: &MediaPlayer,
         signals: &mpsc::Receiver<Signal>,
-        speaking: &AtomicBool,
+        orders: &mpsc::Sender<Order>,
+        stops: &AtomicU64,
+        state: &SpeakingState,
     ) -> windows::core::Result<()> {
-        let mut queue = Queue::new();
-        let mut voice = String::new();
+        let mut queue = Queue::default();
+        let mut playing = false;
         loop {
-            let Some((line, delivery)) = queue.lines.pop_front() else {
-                speaking.store(false, Ordering::Relaxed);
-                match signals.recv() {
-                    Ok(signal) => {
-                        queue.take(signal);
-                        continue;
+            if !playing {
+                if let Some((audio, volume)) = queue.next_ready() {
+                    match play(player, &audio, volume) {
+                        Ok(()) => playing = true,
+                        Err(error) => tracing::warn!(%error, "could not play a spoken line"),
                     }
-                    Err(_) => return Ok(()),
-                }
-            };
-            speaking.store(true, Ordering::Relaxed);
-            configure(synthesizer, &delivery, &mut voice);
-            let source = match synthesize(synthesizer, &line) {
-                Ok(source) => source,
-                Err(error) => {
-                    tracing::warn!(%error, "could not speak a line");
                     continue;
                 }
-            };
-            // A stop that came in while the line was being made means it is not wanted.
-            if !drain(signals, &mut queue) {
-                continue;
             }
-            player.SetVolume(delivery.volume)?;
-            player.SetSource(&source)?;
-            player.Play()?;
-            if !wait_until_played(signals, &mut queue) {
-                let _ = player.Pause();
-            }
-        }
-    }
-
-    fn configure(synthesizer: &SpeechSynthesizer, delivery: &Delivery, current: &mut String) {
-        if delivery.voice != *current {
-            let chosen = SpeechSynthesizer::AllVoices().ok().and_then(|all| {
-                all.into_iter()
-                    .find(|voice| voice.Id().is_ok_and(|id| id == delivery.voice.as_str()))
-            });
-            let voice = match chosen {
-                Some(voice) => Some(voice),
-                None => SpeechSynthesizer::DefaultVoice().ok(),
+            state
+                .busy
+                .store(playing || !queue.is_empty(), Ordering::Relaxed);
+            state.audible.store(playing, Ordering::Relaxed);
+            let Ok(signal) = signals.recv() else {
+                return Ok(());
             };
-            if let Some(voice) = voice {
-                if let Err(error) = synthesizer.SetVoice(&voice) {
-                    tracing::debug!(%error, "could not change the voice");
+            match signal {
+                Signal::Say(text, delivery) => {
+                    let line = queue.push(delivery.volume);
+                    state.busy.store(true, Ordering::Relaxed);
+                    let order = Order {
+                        line: Some(line),
+                        stops: stops.load(Ordering::Relaxed),
+                        text,
+                        delivery,
+                    };
+                    // The maker only goes away with this thread.
+                    let _ = orders.send(order);
                 }
-            }
-            current.clone_from(&delivery.voice);
-        }
-        if let Ok(options) = synthesizer.Options() {
-            if let Err(error) = options.SetSpeakingRate(delivery.rate) {
-                tracing::debug!(%error, "could not set the speaking rate");
-            }
-        }
-    }
-
-    fn synthesize(
-        synthesizer: &SpeechSynthesizer,
-        line: &str,
-    ) -> windows::core::Result<IMediaPlaybackSource> {
-        let stream = synthesizer
-            .SynthesizeTextToStreamAsync(&HSTRING::from(line))?
-            .get()?;
-        let content_type = stream.ContentType()?;
-        MediaSource::CreateFromStream(&stream, &content_type)?.cast()
-    }
-
-    /// Takes every waiting signal; false if one of them was a stop.
-    fn drain(signals: &mpsc::Receiver<Signal>, queue: &mut Queue) -> bool {
-        let mut keep = true;
-        while let Ok(signal) = signals.try_recv() {
-            if matches!(signal, Signal::Ended) {
-                continue;
-            }
-            keep &= queue.take(signal);
-        }
-        keep
-    }
-
-    /// Waits for the line to end; false if it was stopped first.
-    fn wait_until_played(signals: &mpsc::Receiver<Signal>, queue: &mut Queue) -> bool {
-        loop {
-            match signals.recv() {
-                Ok(Signal::Ended) => return true,
-                Ok(signal) => {
-                    if !queue.take(signal) {
-                        return false;
+                Signal::Prepare(delivery) => {
+                    let order = Order {
+                        line: None,
+                        stops: stops.load(Ordering::Relaxed),
+                        text: String::new(),
+                        delivery,
+                    };
+                    let _ = orders.send(order);
+                }
+                Signal::Made { line, audio } => queue.fill(line, audio),
+                Signal::Stop => {
+                    stops.fetch_add(1, Ordering::Relaxed);
+                    queue.clear();
+                    if playing {
+                        let _ = player.Pause();
+                        playing = false;
                     }
                 }
-                Err(_) => return false,
+                // A line that ended just before a newer one started is not the newer one ending.
+                Signal::Ended => playing = still_playing(player),
             }
+        }
+    }
+
+    fn still_playing(player: &MediaPlayer) -> bool {
+        player
+            .PlaybackSession()
+            .and_then(|session| session.PlaybackState())
+            .is_ok_and(|state| state == MediaPlaybackState::Playing)
+    }
+
+    fn play(player: &MediaPlayer, audio: &[u8], volume: f64) -> windows::core::Result<()> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+        writer.WriteBytes(audio)?;
+        writer.StoreAsync()?.get()?;
+        writer.FlushAsync()?.get()?;
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let source: IMediaPlaybackSource =
+            MediaSource::CreateFromStream(&stream, &HSTRING::from(AUDIO_TYPE))?.cast()?;
+        player.SetVolume(volume)?;
+        player.SetSource(&source)?;
+        player.Play()
+    }
+
+    /** Makes each ordered line into WAV audio, skipping lines asked for before the
+    latest stop. Dendri's own voice loads on its first line and stays loaded; if
+    it cannot load, Windows' voice speaks instead. */
+    fn make_lines(orders: &mpsc::Receiver<Order>, made: &mpsc::Sender<Signal>, stops: &AtomicU64) {
+        start_thread();
+        let mut maker = Maker::default();
+        while let Ok(order) = orders.recv() {
+            let Some(line) = order.line else {
+                maker.prepare(&order.delivery);
+                continue;
+            };
+            if order.stops != stops.load(Ordering::Relaxed) {
+                continue;
+            }
+            let audio = maker.make(&order.text, &order.delivery);
+            let answer = Signal::Made { line, audio };
+            if made.send(answer).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Whether a delivery asks for Dendri's own voice rather than a Windows one.
+    fn wants_own(delivery: &Delivery) -> bool {
+        delivery.voice.is_empty() || delivery.voice.starts_with(BUILT_IN_PREFIX)
+    }
+
+    #[derive(Default)]
+    struct Maker {
+        engine: Option<Engine>,
+        /// Set once Dendri's own voice failed to load, so it is not retried every line.
+        engine_failed: bool,
+        synthesizer: Option<SpeechSynthesizer>,
+        /// The Windows voice the synthesizer is set to, once one is.
+        system_voice: Option<String>,
+    }
+
+    impl Maker {
+        fn prepare(&mut self, delivery: &Delivery) {
+            if wants_own(delivery) {
+                self.engine();
+            }
+        }
+
+        fn make(&mut self, text: &str, delivery: &Delivery) -> Option<Vec<u8>> {
+            let own = wants_own(delivery);
+            if own {
+                if let Some(engine) = self.engine() {
+                    match engine.speak(text, &delivery.voice, delivery.rate as f32) {
+                        Ok(speech) => {
+                            return Some(dendri_voice::wav(&speech.samples, speech.sample_rate))
+                        }
+                        Err(error) => tracing::warn!(%error, "Dendri's voice could not say a line"),
+                    }
+                }
+            }
+            let system = if own { "" } else { delivery.voice.as_str() };
+            match self.system_line(text, system, delivery.rate) {
+                Ok(audio) => Some(audio),
+                Err(error) => {
+                    tracing::warn!(%error, "could not speak a line");
+                    None
+                }
+            }
+        }
+
+        fn engine(&mut self) -> Option<&mut Engine> {
+            if self.engine.is_none() && !self.engine_failed {
+                match Engine::load() {
+                    Ok(engine) => self.engine = Some(engine),
+                    Err(error) => {
+                        tracing::warn!(%error, "Dendri's own voice is unavailable; using Windows' voice");
+                        self.engine_failed = true;
+                    }
+                }
+            }
+            self.engine.as_mut()
+        }
+
+        fn system_line(
+            &mut self,
+            text: &str,
+            voice: &str,
+            rate: f64,
+        ) -> windows::core::Result<Vec<u8>> {
+            let synthesizer = match &self.synthesizer {
+                Some(synthesizer) => synthesizer.clone(),
+                None => {
+                    let created = SpeechSynthesizer::new()?;
+                    self.synthesizer = Some(created.clone());
+                    created
+                }
+            };
+            if self.system_voice.as_deref() != Some(voice) {
+                let chosen = SpeechSynthesizer::AllVoices().ok().and_then(|all| {
+                    all.into_iter()
+                        .find(|candidate| candidate.Id().is_ok_and(|id| id == voice))
+                });
+                let picked = match chosen {
+                    Some(picked) => Some(picked),
+                    None => SpeechSynthesizer::DefaultVoice().ok(),
+                };
+                if let Some(picked) = picked {
+                    if let Err(error) = synthesizer.SetVoice(&picked) {
+                        tracing::debug!(%error, "could not change the voice");
+                    }
+                }
+                self.system_voice = Some(voice.to_owned());
+            }
+            if let Ok(options) = synthesizer.Options() {
+                if let Err(error) = options.SetSpeakingRate(rate) {
+                    tracing::debug!(%error, "could not set the speaking rate");
+                }
+            }
+            let stream = synthesizer
+                .SynthesizeTextToStreamAsync(&HSTRING::from(text))?
+                .get()?;
+            let size = u32::try_from(stream.Size()?).unwrap_or(u32::MAX);
+            let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+            reader.LoadAsync(size)?.get()?;
+            let mut audio = vec![0; size as usize];
+            reader.ReadBytes(&mut audio)?;
+            Ok(audio)
         }
     }
 }
 
 #[cfg(not(windows))]
 mod imp {
-    use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;
 
-    use super::{Signal, VoiceInfo};
+    use super::{Signal, SpeakingState, VoiceInfo};
 
     /// This system has no voices Dendri can use yet.
     pub fn voices() -> Result<Vec<VoiceInfo>, String> {
@@ -386,12 +625,14 @@ mod imp {
     }
 
     /// No voice here yet: lines are taken and dropped so callers never block.
-    pub fn speak_lines(
+    pub fn play_lines(
         signals: &mpsc::Receiver<Signal>,
-        _ended: mpsc::Sender<Signal>,
-        _speaking: &AtomicBool,
+        _back: mpsc::Sender<Signal>,
+        state: &SpeakingState,
     ) -> Result<(), String> {
-        while signals.recv().is_ok() {}
+        while signals.recv().is_ok() {
+            state.quiet();
+        }
         Ok(())
     }
 }
@@ -421,14 +662,39 @@ mod tests {
     }
 
     #[test]
+    fn lines_play_in_order_once_made_and_failed_ones_are_skipped() {
+        let mut queue = Queue::default();
+        let first = queue.push(1.0);
+        let second = queue.push(0.5);
+        let third = queue.push(0.8);
+        queue.fill(second, Some(vec![2]));
+        assert_eq!(
+            queue.next_ready(),
+            None,
+            "the first line is still being made"
+        );
+        queue.fill(first, None);
+        assert_eq!(
+            queue.next_ready(),
+            Some((vec![2], 0.5)),
+            "a failed line is skipped"
+        );
+        assert_eq!(queue.next_ready(), None);
+        queue.fill(third, Some(vec![3]));
+        queue.fill(99, Some(vec![9]));
+        assert_eq!(queue.next_ready(), Some((vec![3], 0.8)));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
     fn a_stop_drops_every_waiting_line() {
-        let mut queue = Queue::new();
-        assert!(queue.take(Signal::Say("one".into(), Delivery::default())));
-        assert!(queue.take(Signal::Say("two".into(), Delivery::default())));
-        assert_eq!(queue.lines.len(), 2);
-        assert!(!queue.take(Signal::Stop));
-        assert!(queue.lines.is_empty());
-        assert!(queue.take(Signal::Ended));
+        let mut queue = Queue::default();
+        let line = queue.push(1.0);
+        queue.push(1.0);
+        queue.clear();
+        queue.fill(line, Some(vec![1]));
+        assert!(queue.is_empty());
+        assert_eq!(queue.next_ready(), None);
     }
 
     #[test]
@@ -438,17 +704,36 @@ mod tests {
         speaker.say("Testing.", &Delivery::default());
         speaker.stop();
         assert!(!speaker.is_speaking());
+        assert!(!speaker.is_audible());
     }
 
-    /** On Windows, every listed voice can turn a short line into audio. CI images
-    may have no voices, in which case there is nothing to check. */
+    #[test]
+    fn built_in_voices_are_told_apart() {
+        let own = VoiceInfo {
+            id: format!("{BUILT_IN_PREFIX}young"),
+            name: "Dendri".into(),
+            language: "en-US".into(),
+        };
+        assert!(own.built_in());
+        let system = VoiceInfo {
+            id: "HKEY_LOCAL_MACHINE\\voice".into(),
+            ..own
+        };
+        assert!(!system.built_in());
+    }
+
+    /** On Windows, every listed Windows voice can turn a short line into audio. CI
+    images may have no voices, in which case there is nothing to check. */
     #[cfg(windows)]
     #[test]
     fn installed_voices_can_speak() {
         use windows::core::HSTRING;
         use windows::Media::SpeechSynthesis::SpeechSynthesizer;
 
-        let found = voices();
+        let found: Vec<VoiceInfo> = voices()
+            .into_iter()
+            .filter(|voice| !voice.built_in())
+            .collect();
         for voice in &found {
             assert!(!voice.id.is_empty());
             assert!(!voice.name.is_empty());

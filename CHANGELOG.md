@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## 0.1.0
+
+- Dendri has its own voice: young, natural and offline, with no account, key or download. It is the Kokoro speech model with a blend of its voices, spoken as it is with no pitch change, and it ships in a `voice` folder beside the app. The next sentence is made while the current one plays, and Dendri's mouth now moves only while sound is actually playing. The voices that come with Windows stay in Settings, Voice, and Dendri falls back to one if its own voice is missing.
 - Voice input shows that it hears you: the rings around the mic move with your microphone's level while Dendri listens. A session that heard nothing no longer ends silently. Dendri says whether the microphone stayed silent (and names it), was blocked, or picked up sound with no words in it, with the Windows settings page that fixes it, and the log names the microphone and why each session ended.
 - Dendri's desktop tools now work with the OpenAI (Codex) CLI out of the box. Codex was declining them under its approval settings; Dendri now clears its own tools for Codex and nothing else, and still asks before terminal commands.
-- Dendri talks back: replies are read aloud as they stream in, in a voice that ships with Windows, and its mouth, arm and antenna move while it speaks. Talking to it, `Esc` twice, the stop shortcut or a new request cuts it off. Settings, Voice picks when it speaks, the voice, speed and volume.
+- Dendri talks back: replies are read aloud as they stream in, and its mouth, arm and antenna move while it speaks. Talking to it, `Esc` twice, the stop shortcut or a new request cuts it off. Settings, Voice picks when it speaks, the voice, speed and volume.
 - Follow-ups carry your last few requests and Dendri's answers, so "now save it" knows what "it" is. A quiet spell of 15 minutes starts a new conversation; Settings, General can change or turn this off.
 - A new persona: calm, concise and polite, with a dry wit when the moment allows. Dendri leads with the result, confirms exactly what it changed and points out what you are likely to need next.
 - The pointer is now a small Dendri drawn from the mascot's own art. Dendri sends it out when a task starts, it walks from spot to spot and back home at the end, and it does every action with its hand: each click happens as it pushes down, and each drag starts once it has a grip.
@@ -16,9 +19,6 @@
 - Startup logs how long each stage takes.
 - wgpu runs on Direct3D 12 alone on Windows, which fixes a crash at every start on Intel graphics whose Vulkan driver fails. If a graphics driver ever crashes before Dendri draws, the next start switches to OpenGL by itself. The log names the GPU, driver and graphics API.
 - No more glass box or shadow around Dendri: the window's own surface is cleared to see-through, the one-pixel shadow strip along its top is gone, and wgpu is the default renderer because it presents with per-pixel alpha. A Windows CI check captures Dendri over a magenta screen and fails on any edge pixel that is not the backdrop. OpenGL stays as the fallback.
-
-## 0.1.0
-
 - Dendri, a violet vinyl toy, peeks out from the screen edge with a tilt, waves on hover, dozes when idle and opens the prompt bar on click or with `Ctrl+Alt+Space`.
 - The prompt bar is one clean row beside Dendri: the prompt, send, voice and settings, with Dendri's progress as bubbles underneath and no window behind any of it. You pick the model in Settings, where the list shows only the models each CLI or API reports.
 - Memory: Dendri keeps one-line notes about how you work, on your computer only, and sends the ones that fit each request. Settings, Memory shows every note to edit or delete, forgets everything on request and can be switched off. Anything that looks like a password, key, code or account number is never kept.

@@ -44,7 +44,7 @@ pub const LIMIT_RANGE: std::ops::RangeInclusive<usize> = 120..=4000;
 #[serde(default)]
 pub struct SpeechSettings {
     pub speak_replies: SpeakReplies,
-    /// Voice id from the installed voices; empty uses the system's default voice.
+    /// Voice id from the installed voices; empty uses Dendri's own voice, or Windows' default without it.
     pub voice: String,
     /// 1.0 is normal speed.
     pub rate: f32,
@@ -115,9 +115,14 @@ impl Narrator {
         }
     }
 
-    /// A new request: silences the last reply and decides whether this one is read out.
-    pub fn begin(&mut self, speaks: bool) {
+    /** A new request: silences the last reply and decides whether this one is
+    read out. A reply that will be read out gets the voice ready while the
+    request runs, so the first sentence is not held up by loading it. */
+    pub fn begin(&mut self, speaks: bool, settings: &SpeechSettings) {
         self.speaker.stop();
+        if speaks {
+            self.speaker.prepare(&settings.delivery());
+        }
         self.active = speaks;
         self.sentences = 0;
         self.chars = 0;
@@ -163,6 +168,11 @@ impl Narrator {
 
     pub fn is_speaking(&self) -> bool {
         self.speaker.is_speaking()
+    }
+
+    /// True only while sound is playing, which is what the mascot's mouth follows.
+    pub fn is_audible(&self) -> bool {
+        self.speaker.is_audible()
     }
 }
 
@@ -429,7 +439,7 @@ mod tests {
             ..SpeechSettings::default()
         };
         let mut narrator = Narrator::new();
-        narrator.begin(true);
+        narrator.begin(true, &SpeechSettings::default());
         let reply = "This sentence is about sixty characters long, give or take. ".repeat(6);
         narrator.follow(&reply, false, &settings);
         assert!(
@@ -438,7 +448,7 @@ mod tests {
         );
         assert!(narrator.chars <= *LIMIT_RANGE.start());
         assert!(narrator.sentences < 6);
-        narrator.begin(false);
+        narrator.begin(false, &SpeechSettings::default());
         narrator.follow("Not read.", true, &settings);
         assert_eq!(narrator.sentences, 0);
     }

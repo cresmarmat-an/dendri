@@ -1,0 +1,60 @@
+# Dendri's own offline voice. Every file the voice needs and every voice it offers is
+# listed here once: the app reads it to speak, and tools/voice/fetch.py reads it to
+# download the large files and build the voice packs.
+
+# The Kokoro speech model (Apache-2.0), downloaded when building because it is too big for git.
+[model]
+file = "kokoro-v1.0.int8.onnx"
+url = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
+sha256 = "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb"
+sample_rate = 24000
+# The most phoneme tokens the model takes at once.
+max_tokens = 510
+
+# Kokoro's stock voices, used only to build Dendri's own voice packs.
+[styles]
+url = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+sha256 = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+
+# ONNX Runtime (MIT), which runs the model. `files` are taken from the archive into the
+# voice folder; the first is saved as `library`, the file Dendri loads, the rest keep their
+# names. `license` is saved as onnxruntime-LICENSE.txt, since the MIT license must travel with it.
+[runtime.windows]
+url = "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-1.31.0.zip"
+sha256 = "3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195"
+library = "onnxruntime.dll"
+files = [
+    "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll",
+    "onnxruntime-win-x64-1.31.0/lib/onnxruntime_providers_shared.dll",
+]
+license = "onnxruntime-win-x64-1.31.0/LICENSE"
+
+[runtime.linux]
+url = "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz"
+sha256 = "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57"
+library = "libonnxruntime.so"
+files = ["onnxruntime-linux-x64-1.31.0/lib/libonnxruntime.so.1.31.0"]
+license = "onnxruntime-linux-x64-1.31.0/LICENSE"
+
+# The pronunciation dictionaries (Apache-2.0, from the misaki project Kokoro was trained with).
+[lexicon]
+gold = "us_gold.json"
+silver = "us_silver.json"
+vocab = "vocab.json"
+
+# Silence added after punctuation, in seconds.
+[pauses]
+sentence = 0.25
+clause = 0.1
+
+# The first voice is Dendri's default. A pack is Kokoro voices blended by weight,
+# spoken as they are with no pitch change.
+[[voices]]
+id = "dendri:young"
+name = "Dendri"
+file = "young.voice"
+speed = 1.05
+blend = [
+    { voice = "am_eric", weight = 0.55 },
+    { voice = "af_heart", weight = 0.45 },
+]

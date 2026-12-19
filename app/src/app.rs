@@ -355,7 +355,8 @@ impl DendriApp {
         };
         match self.services.run(spec) {
             Ok(cancel) => {
-                self.narrator.begin(self.speech.speaks(by_voice));
+                self.narrator
+                    .begin(self.speech.speaks(by_voice), &self.speech);
                 self.asked = prompt;
                 self.conversation.begin(cancel);
                 self.conversation.draft.clear();
@@ -551,7 +552,7 @@ impl eframe::App for DendriApp {
             conversation: &self.conversation,
             prompt_open: self.prompt.open,
             mode: self.control.mode,
-            speaking: self.narrator.is_speaking(),
+            speaking: self.narrator.is_audible(),
         };
         let (action, moved) = self.dock.show(ui, &view);
         match action {

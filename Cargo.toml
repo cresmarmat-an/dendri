@@ -5,6 +5,7 @@ members = [
     "crates/dendri-core",
     "crates/dendri-mascot",
     "crates/dendri-desktop",
+    "crates/dendri-voice",
     "crates/dendri-agent",
     "app",
     "tools/brand",
@@ -22,6 +23,7 @@ dendri-build = { path = "crates/dendri-build" }
 dendri-core = { path = "crates/dendri-core" }
 dendri-mascot = { path = "crates/dendri-mascot" }
 dendri-desktop = { path = "crates/dendri-desktop" }
+dendri-voice = { path = "crates/dendri-voice" }
 dendri-agent = { path = "crates/dendri-agent" }
 anyhow = "1.0.105"
 async-trait = "0.1"

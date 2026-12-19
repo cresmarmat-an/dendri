@@ -24,7 +24,7 @@ once the Windows version is stable.
 ## Installing
 
 Download `dendri-windows-x64.zip` from the [latest release](https://github.com/cresmarmat-an/dendri/releases/latest),
-extract it, keep `dendri.exe` and `dendri-bridge.exe` in the same folder and run `dendri.exe`. The
+extract it, keep `dendri.exe`, `dendri-bridge.exe` and the `voice` folder together and run `dendri.exe`. The
 programs are not code-signed yet, so the first launch may show a Windows SmartScreen warning;
 choose More info, then Run anyway.
 
@@ -114,8 +114,11 @@ microphone open: while it is on, a mic badge sits on Dendri, even when Dendri is
 screen edge, and the badge pulses harder while Dendri is taking down your words. What you say
 after the wake phrase goes to Windows' online speech recognition, just like push-to-talk.
 
-Dendri talks back. Replies are read aloud as they come in, in one of the voices that ship with
-Windows, while Dendri's mouth and antenna move with the words. Code, tables and links stay on
+Dendri talks back. Replies are read aloud as they come in, in Dendri's own young voice, while
+Dendri's mouth and antenna move with the sound. The voice runs offline on your PC with no
+account or key: it is the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app,
+reading English through the pronunciation dictionaries it was trained with. The voices that ship
+with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
 while the microphone is open, so Dendri never hears itself. Settings, Voice picks when replies
@@ -158,6 +161,13 @@ cargo build --release -p dendri -p dendri-agent
 The release build puts `dendri.exe` and `dendri-bridge.exe` in `target/release`. The CLIs start
 `dendri-bridge` to reach the screen and input tools, so keep the two files together.
 
+Dendri's own voice needs its model and ONNX Runtime, which are too large for git.
+`python tools/voice/fetch.py` downloads them into `assets/voice`, checking each against the
+SHA-256 in [assets/voice/voice.toml](assets/voice/voice.toml), where debug builds and the tests
+find them; `--into <folder>` fills a `voice` folder to put beside a release build. Every voice
+file and voice pack is listed once in that `voice.toml`, and `--packs` rebuilds the packs from
+the blends it lists.
+
 On Linux, install the libraries listed in [.github/workflows/ci.yml](.github/workflows/ci.yml)
 first.
 
@@ -190,7 +200,7 @@ git tag YOUR_TAG
 git push origin YOUR_TAG
 ```
 
-The release workflow then builds a zip of the two executables for running Dendri directly and
+The release workflow then builds a zip of the two executables and the `voice` folder for running Dendri directly and
 the MSIX package for the Store, and attaches them to a GitHub Release with a `SHA256SUMS` file.
 The release notes are that version's changelog section followed by
 [packaging/release-install.md](packaging/release-install.md), which tells people which file
