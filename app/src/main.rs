@@ -8,11 +8,13 @@
 
 mod app;
 mod dock;
+mod edge_mask;
 mod events;
 mod feed;
 mod hotkeys;
 mod icon;
 mod look;
+mod narrator;
 mod page;
 mod paint;
 mod picker;

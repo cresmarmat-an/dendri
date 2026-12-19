@@ -57,6 +57,8 @@ pub struct DockView<'a> {
     pub conversation: &'a Conversation,
     pub prompt_open: bool,
     pub mode: ControlMode,
+    /// Dendri is reading a reply aloud, so it comes out of the edge and talks.
+    pub speaking: bool,
 }
 
 pub struct Dock {
@@ -142,7 +144,7 @@ impl Dock {
             .on_hover_cursor(CursorIcon::PointingHand);
 
         let busy = view.conversation.is_running() || view.conversation.approval.is_some();
-        if response.hovered() || busy || view.prompt_open || self.grab.is_some() {
+        if response.hovered() || busy || view.speaking || view.prompt_open || self.grab.is_some() {
             self.last_used = Instant::now();
         }
         let peek_after = view.settings.peek_after_secs;
@@ -249,6 +251,12 @@ impl Dock {
     ) {
         let ctx = ui.ctx();
         let look = view.look;
+        let talk = look.ease(
+            ctx,
+            response.id.with("talk"),
+            view.speaking,
+            look.theme.motion.fast,
+        );
         let mood = mood_for(view);
         if mood != self.mood {
             self.mood = mood;
@@ -293,6 +301,7 @@ impl Dock {
                 DockSide::Left => -1.0,
                 DockSide::Right => 1.0,
             },
+            talk,
         };
         let painter = ui.painter();
         let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();
@@ -375,6 +384,10 @@ fn mood_for(view: &DockView<'_>) -> Mood {
         } else {
             Mood::Thinking
         };
+    }
+    // A spoken reply gets Dendri's talking face rather than the finished grin.
+    if view.speaking {
+        return Mood::Idle;
     }
     if let Some((outcome, at)) = conversation.outcome {
         if at.elapsed().as_secs_f32() < OUTCOME_SECONDS {

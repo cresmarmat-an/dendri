@@ -58,14 +58,15 @@ tight = 6.0
 normal = 10.0
 loose = 16.0
 window_padding = 18.0
+scroll_fade = 36.0
 
-# What Dendri draws over your apps while it works: its own hand as a pointer,
-# the ripple of a click, drag and scroll trails, and labeled boxes around what
-# it points out. Sizes are points, times are seconds. Colors come from the
-# palette and the mascot: violet limbs and rim for the hand, the cyan bead for
-# its fingertip and ripples, the violet body for boxes. The hand bobs while it
-# rests, leans as it travels, presses on a click, closes into a fist on a drag
-# and pulses in the accent color while it waits for your yes.
+# What Dendri draws over your apps while it works: a small Dendri as its own
+# pointer, the ripple of a click, drag and scroll trails, and labeled boxes
+# around what it points out. Sizes are points, times are seconds. Colors come
+# from the palette and the mascot. The small Dendri points with its glowing
+# antenna bead, bobs while it rests, leans as it travels, presses down on a
+# click, holds on through a drag and shows its listening rings while it waits
+# for your yes.
 [pointer]
 ring_radius = 13.0
 ring_width = 2.5
@@ -80,9 +81,8 @@ box_padding = 4.0
 box_fill = 0.10
 label_max_width = 280.0
 label_gap = 10.0
-hand_size = 9.0
-hand_outline = 1.6
-press_depth = 0.18
+figure_size = 52.0
+figure_tilt_degrees = 35.0
 bob_points = 1.3
 bob_hz = 0.7
 tilt_degrees = 16.0

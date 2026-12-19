@@ -30,6 +30,8 @@ pub enum Command {
     ApplyHotkeys,
     /// Reload the theme file and motion preference.
     ReloadLook,
+    /// Read a short line aloud in the chosen voice.
+    SpeakSample,
     Quit,
 }
 

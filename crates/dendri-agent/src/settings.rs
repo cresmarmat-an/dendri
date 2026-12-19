@@ -5,7 +5,7 @@ use dendri_desktop::ImageFormat;
 use serde::{Deserialize, Serialize};
 
 /// Which model Dendri talks to, and how.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     /// Provider id, such as `claude-cli` or `byok:<profile id>`. Empty means none picked yet.
@@ -18,6 +18,24 @@ pub struct AgentSettings {
     pub cli_paths: BTreeMap<String, String>,
     /// Your own API endpoints. Keys live in the system's credential store, not here.
     pub byok: Vec<ByokProfile>,
+    /// Earlier exchanges sent along with a follow-up, so "it" and "that" make sense. 0 sends none.
+    pub follow_up_turns: usize,
+    /// Minutes of quiet after which the next request starts a new conversation.
+    pub follow_up_minutes: u64,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            model: String::new(),
+            custom_instructions: String::new(),
+            cli_paths: BTreeMap::new(),
+            byok: Vec::new(),
+            follow_up_turns: 4,
+            follow_up_minutes: 15,
+        }
+    }
 }
 
 impl SettingsSection for AgentSettings {

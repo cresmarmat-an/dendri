@@ -165,7 +165,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Show where Dendri points",
-            "Draws Dendri's hand, each click and the boxes it puts around things over your other apps. Your clicks pass through it.",
+            "Draws a small Dendri where it points, each click and the boxes it puts around things over your other apps. Your clicks pass through it.",
             |ui| widgets::toggle(ui, look, &mut ui_settings.show_pointer),
         );
         if ui_settings.show_pointer {

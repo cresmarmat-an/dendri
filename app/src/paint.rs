@@ -314,17 +314,6 @@ pub fn controls_room(look: &Look) -> egui::Margin {
     }
 }
 
-/** A strip that fades from `edge` at one end to transparent at the other, used
-to soften where a scroll area cuts its content off. `edge_at_top` picks the end. */
-pub fn edge_fade(painter: &Painter, rect: Rect, edge: Color32, edge_at_top: bool) {
-    let (top, bottom) = if edge_at_top {
-        (edge, Color32::TRANSPARENT)
-    } else {
-        (Color32::TRANSPARENT, edge)
-    };
-    painter.add(gradient_shape(rect, 0.0, top, bottom, 0.0));
-}
-
 /// The upper half of a rounded rectangle's outline, for the lit edge.
 fn top_arc(rect: Rect, corner: f32) -> Vec<Pos2> {
     let corner = corner.max(0.0);
@@ -410,18 +399,56 @@ fn mascot_color(value: dendri_mascot::Color) -> Color32 {
 /// Draws mascot shapes, designed in a `DESIGN_SIZE` square, into `rect`.
 pub fn mascot(painter: &Painter, rect: Rect, shapes: &[MascotShape]) {
     let scale = rect.width().min(rect.height()) / DESIGN_SIZE;
-    let origin = rect.center() - Vec2::splat(DESIGN_SIZE * scale / 2.0);
-    let to_screen = |point: Point| origin + Vec2::new(point.x, point.y) * scale;
-    let to_design = |position: Pos2| {
-        let local = (position - origin) / scale;
-        Point::new(local.x, local.y)
+    let placement = Placement {
+        origin: rect.center() - Vec2::splat(DESIGN_SIZE * scale / 2.0),
+        scale,
+        turn: 0.0,
+        opacity: 1.0,
     };
+    vector(painter, shapes, &placement);
+}
+
+/// Where vector art in design units lands on screen.
+pub struct Placement {
+    /// Where the design's origin lands.
+    pub origin: Pos2,
+    /// Points per design unit.
+    pub scale: f32,
+    /// Clockwise turn around the origin, in radians.
+    pub turn: f32,
+    /// Multiplies every color's opacity, for fading the art in and out.
+    pub opacity: f32,
+}
+
+impl Placement {
+    fn to_screen(&self, point: Point) -> Pos2 {
+        let (sin, cos) = self.turn.sin_cos();
+        let turned = Vec2::new(point.x * cos - point.y * sin, point.x * sin + point.y * cos);
+        self.origin + turned * self.scale
+    }
+
+    fn to_design(&self, position: Pos2) -> Point {
+        let local = (position - self.origin) / self.scale.max(f32::EPSILON);
+        let (sin, cos) = (-self.turn).sin_cos();
+        Point::new(local.x * cos - local.y * sin, local.x * sin + local.y * cos)
+    }
+
+    fn color(&self, value: dendri_mascot::Color) -> Color32 {
+        mascot_color(value).gamma_multiply(self.opacity.clamp(0.0, 1.0))
+    }
+}
+
+/// Draws vector art from the mascot crate, such as Dendri as its pointer, at `placement`.
+pub fn vector(painter: &Painter, shapes: &[MascotShape], placement: &Placement) {
     let feather = pixel(painter);
     for shape in shapes {
         match shape {
             MascotShape::Fill { outline, paint } => {
-                let screen: Vec<Pos2> = outline.iter().map(|point| to_screen(*point)).collect();
-                let center = to_screen(centroid(outline));
+                let screen: Vec<Pos2> = outline
+                    .iter()
+                    .map(|point| placement.to_screen(*point))
+                    .collect();
+                let center = placement.to_screen(centroid(outline));
                 let rings = if matches!(paint, Paint::Solid(_)) {
                     1
                 } else {
@@ -429,7 +456,7 @@ pub fn mascot(painter: &Painter, rect: Rect, shapes: &[MascotShape]) {
                 };
                 let mut mesh = Mesh::default();
                 fill_polygon(&mut mesh, center, &screen, rings, feather, |position| {
-                    mascot_color(paint.color_at(to_design(position)))
+                    placement.color(paint.color_at(placement.to_design(position)))
                 });
                 painter.add(Shape::mesh(mesh));
             }
@@ -439,8 +466,11 @@ pub fn mascot(painter: &Painter, rect: Rect, shapes: &[MascotShape]) {
                 color,
                 closed,
             } => {
-                let screen: Vec<Pos2> = points.iter().map(|point| to_screen(*point)).collect();
-                let stroke = Stroke::new(width * scale, mascot_color(*color));
+                let screen: Vec<Pos2> = points
+                    .iter()
+                    .map(|point| placement.to_screen(*point))
+                    .collect();
+                let stroke = Stroke::new(width * placement.scale, placement.color(*color));
                 if *closed {
                     painter.add(Shape::closed_line(screen, stroke));
                     continue;
@@ -501,5 +531,22 @@ mod tests {
         assert_eq!(mesh.vertices.len(), 1 + 2 * count + count);
         assert_eq!(mesh.indices.len(), 3 * (count + 2 * count + 2 * count));
         assert!(mesh.is_valid());
+    }
+
+    #[test]
+    fn a_placement_maps_design_units_both_ways() {
+        let placement = Placement {
+            origin: Pos2::new(40.0, 60.0),
+            scale: 0.5,
+            turn: 0.3,
+            opacity: 1.0,
+        };
+        let point = Point::new(12.0, -30.0);
+        let back = placement.to_design(placement.to_screen(point));
+        assert!((back.x - point.x).abs() < 1e-3 && (back.y - point.y).abs() < 1e-3);
+        assert_eq!(
+            placement.to_screen(Point::new(0.0, 0.0)),
+            Pos2::new(40.0, 60.0)
+        );
     }
 }

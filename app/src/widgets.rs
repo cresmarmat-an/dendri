@@ -10,6 +10,7 @@ use egui::{
     Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText,
 };
 
+use crate::edge_mask::{self, EdgeMask};
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
 use crate::paint::{self, Raised};
@@ -674,8 +675,6 @@ pub struct ScrollSpec<'a> {
     pub max_height: f32,
     /// Follows new content as it arrives, for streaming text.
     pub stick_to_bottom: bool,
-    /// The color behind the list at a screen height, so its edges fade into it.
-    pub backdrop: &'a dyn Fn(f32) -> Color32,
 }
 
 /** A vertical scroll area that never cuts off the shadows inside it.
@@ -683,7 +682,8 @@ pub struct ScrollSpec<'a> {
 The content is inset by the room a raised control's shadow needs, and the
 area itself reaches out by the same amount on the sides, so content lines up
 where it would without the inset. Where content runs past the top or bottom,
-the edge fades into the backdrop instead of ending in a hard line. */
+it fades to clear instead of ending in a hard line, so whatever is behind the
+list shows through. */
 pub fn scroll<R>(
     ui: &mut Ui,
     look: &Look,
@@ -703,19 +703,24 @@ pub fn scroll<R>(
             .max_rect(outer)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    let layer = child.layer_id();
+    let mut painted = None;
     let output = ScrollArea::vertical()
         .id_salt(spec.id_salt)
         .max_height(spec.max_height + room.sum().y)
         .auto_shrink([false, true])
         .stick_to_bottom(spec.stick_to_bottom)
         .show(&mut child, |ui| {
-            egui::Frame::NONE
+            let from = edge_mask::next_shape(ui.ctx(), layer);
+            let inner = egui::Frame::NONE
                 .inner_margin(room)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     add_contents(ui)
                 })
-                .inner
+                .inner;
+            painted = Some((from, edge_mask::next_shape(ui.ctx(), layer)));
+            inner
         });
     let used = child.min_rect();
     ui.advance_cursor_after_rect(Rect::from_min_max(
@@ -725,25 +730,17 @@ pub fn scroll<R>(
     let view = output.inner_rect;
     let offset = output.state.clamped_offset().y;
     let hidden_below = output.content_size.y - view.height() - offset;
-    let fade = f32::from(room.bottom).max(look.theme.spacing.loose);
-    let painter = ui.painter();
-    let strip = |top: f32| {
-        Rect::from_min_max(
-            Pos2::new(view.left(), top),
-            Pos2::new(view.right(), top + fade),
-        )
-    };
+    let fade = look.theme.spacing.scroll_fade.max(f32::from(room.bottom));
     /* The fade grows in with the distance scrolled, so a list resting at its top
-    or bottom shows no veil at all. */
-    let top_amount = (offset / fade).clamp(0.0, 1.0);
-    if top_amount > 0.0 {
-        let edge = (spec.backdrop)(view.top()).gamma_multiply(top_amount);
-        paint::edge_fade(painter, strip(view.top()), edge, true);
-    }
-    let bottom_amount = (hidden_below / fade).clamp(0.0, 1.0);
-    if bottom_amount > 0.0 {
-        let edge = (spec.backdrop)(view.bottom()).gamma_multiply(bottom_amount);
-        paint::edge_fade(painter, strip(view.bottom() - fade), edge, false);
+    or bottom shows no fade at that end at all. */
+    let mask = EdgeMask {
+        view,
+        fade,
+        top: (offset / fade).clamp(0.0, 1.0),
+        bottom: (hidden_below / fade).clamp(0.0, 1.0),
+    };
+    if let Some((from, to)) = painted {
+        edge_mask::apply(ui.ctx(), layer, from, to, &mask);
     }
     output.inner
 }

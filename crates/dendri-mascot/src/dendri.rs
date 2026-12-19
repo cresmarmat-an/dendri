@@ -26,6 +26,10 @@ const PEEK_TILT: f32 = 0.38;
 const PEEK_PIVOT: Point = Point::new(128.0, 214.0);
 /// The small rocking while it peeks, in radians.
 const PEEK_ROCK: f32 = 0.035;
+/// Mouth openings per second while talking, roughly a relaxed speaking pace.
+const SYLLABLE_RATE: f32 = 5.2;
+/// Talking nods follow phrases, which are slower than syllables.
+const PHRASE_RATE: f32 = 1.3;
 
 /// What Dendri is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -59,6 +63,9 @@ pub struct Pose {
     /** Which screen edge Dendri tucks into: -1 left, 1 right, 0 none. A tucked Dendri
     leans out from that edge toward the middle of the screen to peek. */
     pub edge: f32,
+    /** 0..=1, how much Dendri is talking. The app eases it in when speech starts
+    and out when it ends or is cut off, so the mouth settles instead of snapping. */
+    pub talk: f32,
 }
 
 impl Pose {
@@ -72,6 +79,7 @@ impl Pose {
             press: 0.0,
             tuck: 0.0,
             edge: 0.0,
+            talk: 0.0,
         }
     }
 }
@@ -120,13 +128,38 @@ struct Motion {
     lean: f32,
     /// Whole-body lean out of the screen edge, clockwise in radians.
     peek: f32,
+    /// 0..=1, how far the mouth is open while talking.
+    speech: f32,
 }
 
 /// Draws Dendri for one frame, back to front, in `DESIGN_SIZE` units.
 pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
+    draw_parts(pose, palette, true)
+}
+
+/** How tall Dendri's pointer is from the antenna bead to the feet, in design
+units, so the app can scale it to a size in points. */
+pub const POINTER_UNITS: f32 = 180.0;
+
+/** Dendri as its own pointer: the whole mascot in the air, without its ground
+shadow, moved so the center of its antenna bead sits at the origin. The bead is
+the spot Dendri points at and clicks, so the app places the origin there. */
+pub fn draw_pointer(pose: &Pose, palette: &Palette) -> Vec<Shape> {
+    let mut shapes = draw_parts(pose, palette, false);
+    let motion = motion(pose, palette);
+    let bead = placed(pose, &motion, bead_center(&motion));
+    shapes
+        .iter_mut()
+        .for_each(|shape| move_shape(shape, -bead.x, -bead.y));
+    shapes
+}
+
+fn draw_parts(pose: &Pose, palette: &Palette, grounded: bool) -> Vec<Shape> {
     let motion = motion(pose, palette);
     let mut shapes = Vec::with_capacity(64);
-    ground_shadow(&mut shapes, &motion, palette);
+    if grounded {
+        ground_shadow(&mut shapes, &motion, palette);
+    }
     let body_start = shapes.len();
     rings(&mut shapes, pose, &motion, palette);
     feet(&mut shapes, &motion, palette);
@@ -141,7 +174,7 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
             .iter_mut()
             .for_each(|shape| rotate_shape(shape, PEEK_PIVOT, motion.peek));
     }
-    let zoom = 1.0 + 0.045 * pose.hover.clamp(0.0, 1.0);
+    let zoom = hover_zoom(pose);
     if (zoom - 1.0).abs() > f32::EPSILON {
         let pivot = Point::new(DESIGN_SIZE / 2.0, DESIGN_SIZE / 2.0);
         shapes
@@ -149,6 +182,34 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
             .for_each(|shape| scale_shape(shape, pivot, zoom));
     }
     shapes
+}
+
+fn hover_zoom(pose: &Pose) -> f32 {
+    1.0 + 0.045 * pose.hover.clamp(0.0, 1.0)
+}
+
+/// Where a point of the upright body lands after the peek lean and hover zoom.
+fn placed(pose: &Pose, motion: &Motion, point: Point) -> Point {
+    let leaned = point.rotated(PEEK_PIVOT, motion.peek);
+    leaned.scaled(
+        Point::new(DESIGN_SIZE / 2.0, DESIGN_SIZE / 2.0),
+        hover_zoom(pose),
+    )
+}
+
+/// The antenna's root on the crown and the bead's center, before any lean of the body.
+fn antenna_ends(motion: &Motion) -> (Point, Point) {
+    let root = motion
+        .center
+        .offset(0.0, -BODY_RADIUS_Y * motion.squash_y + 5.0);
+    let bead = root
+        .offset(5.0, -46.0 * motion.reach)
+        .rotated(root, motion.lean);
+    (root, bead)
+}
+
+fn bead_center(motion: &Motion) -> Point {
+    antenna_ends(motion).1
 }
 
 /// 0..=1, how far into the occasional idle wave Dendri is.
@@ -174,7 +235,10 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         _ => 1.0 - 0.4 * tuck,
     };
     let breath = (time * TAU / 3.2 * breath_speed).sin();
-    let mut lift = 4.0 * hover;
+    let talk = pose.talk.clamp(0.0, 1.0);
+    let speech = talk * syllable(time);
+    let phrase = talk * (time * TAU * PHRASE_RATE / 2.0).sin();
+    let mut lift = 4.0 * hover + 2.5 * speech;
     let mut shake = 0.0;
     match pose.mood {
         Mood::Working => lift += 4.0 * (time * 6.0).sin().abs(),
@@ -197,7 +261,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Listening => 0.9,
         Mood::Paused => 0.2,
         Mood::Error => 0.3,
-        _ => 0.6 + 0.12 * (time * 1.3).sin() + 0.3 * hover - 0.35 * tuck,
+        _ => 0.6 + 0.12 * (time * 1.3).sin() + 0.3 * hover - 0.35 * tuck + 0.35 * speech,
     };
     let wave = (hover.max(idle_wave(time)) * (1.0 - tuck)).min(1.0);
     let flap = 0.35 * (time * 9.0).sin();
@@ -209,6 +273,14 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         }
         Mood::Listening => (ARM_REST + 0.25, ARM_REST + 0.25),
         Mood::Error | Mood::Paused => (ARM_REST - 0.2, ARM_REST - 0.2),
+        // Talking, Dendri gestures a little with one arm in time with its phrases.
+        _ if talk > 0.0 => {
+            let resting = ARM_REST - 0.25 * tuck + 0.04 * breath;
+            (
+                resting + 0.05 * phrase,
+                resting + talk * 0.35 + 0.2 * phrase,
+            )
+        }
         _ => {
             let resting = ARM_REST - 0.25 * tuck + 0.04 * breath;
             let waving = ARM_RAISED + flap;
@@ -219,9 +291,9 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Listening => (1.08, -0.1),
         Mood::Error | Mood::Paused => (0.85, 0.55),
         _ => (
-            1.0 + 0.05 * hover - 0.06 * tuck,
+            1.0 + 0.05 * hover - 0.06 * tuck + 0.03 * speech,
             // The antenna trails behind the lean, so the peek reads as motion.
-            0.08 * (time * 1.5).sin() + 0.25 * edge * tuck,
+            0.08 * (time * 1.5).sin() + 0.25 * edge * tuck + 0.06 * phrase,
         ),
     };
     Motion {
@@ -235,8 +307,19 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         arm_right,
         reach,
         lean,
-        peek,
+        peek: peek + 0.025 * phrase,
+        speech,
     }
+}
+
+/** 0..=1, how open the mouth is at `time` while talking. Two unrelated rates
+keep it from looking like a metronome, and the slow envelope leaves short
+closed gaps between words. */
+fn syllable(time: f32) -> f32 {
+    let syllables = (time * TAU * SYLLABLE_RATE / 2.0).sin().abs();
+    let texture = 0.5 + 0.5 * (time * TAU * 3.1).sin();
+    let words = (0.5 + 0.5 * (time * TAU * 0.9).sin()).powf(0.6);
+    (syllables * (0.55 + 0.45 * texture) * (0.35 + 0.65 * words)).clamp(0.0, 1.0)
 }
 
 fn tinted(color: Color, motion: &Motion) -> Color {
@@ -392,12 +475,7 @@ fn arms(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
 fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
     /* A tall, thin stalk straight up from the crown, bending only near the
     top, so it reads as an antenna and never as a fuse. */
-    let root = motion
-        .center
-        .offset(0.0, -BODY_RADIUS_Y * motion.squash_y + 5.0);
-    let bead = root
-        .offset(5.0, -46.0 * motion.reach)
-        .rotated(root, motion.lean);
+    let (root, bead) = antenna_ends(motion);
     let mut stalk = vec![root];
     stalk.extend(cubic(
         root,
@@ -574,10 +652,36 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
             });
         }
     }
-    mouth(shapes, pose, center.offset(gaze.x * 0.5, 17.0), palette);
+    mouth(
+        shapes,
+        pose,
+        motion,
+        center.offset(gaze.x * 0.5, 17.0),
+        palette,
+    );
 }
 
-fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, anchor: Point, palette: &Palette) {
+fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, anchor: Point, palette: &Palette) {
+    let talking = !matches!(pose.mood, Mood::Done | Mood::Error | Mood::Listening);
+    if talking && motion.speech > 0.08 {
+        // An open, rounded mouth whose height follows the syllables.
+        let height = 3.0 + 7.5 * motion.speech;
+        let width = 8.0 - 1.5 * motion.speech;
+        let center = anchor.offset(0.0, 1.0 + height * 0.35);
+        shapes.push(Shape::Fill {
+            outline: ellipse(center, width, height, 0.0, SMALL_SEGMENTS),
+            paint: Paint::Solid(palette.eye),
+        });
+        // A hint of tongue keeps the open mouth from reading as a hole.
+        if motion.speech > 0.45 {
+            let tongue = center.offset(0.0, height * 0.45);
+            shapes.push(Shape::Fill {
+                outline: ellipse(tongue, width * 0.55, height * 0.32, 0.0, 12),
+                paint: Paint::Solid(palette.blush.with_alpha(0.9)),
+            });
+        }
+        return;
+    }
     match pose.mood {
         Mood::Listening => shapes.push(Shape::Fill {
             outline: ellipse(anchor.offset(0.0, 1.5), 4.5, 5.5, 0.0, SMALL_SEGMENTS),
@@ -673,6 +777,26 @@ fn star(center: Point, outer: f32, inner: f32) -> Vec<Point> {
             )
         })
         .collect()
+}
+
+fn move_shape(shape: &mut Shape, dx: f32, dy: f32) {
+    let points = match shape {
+        Shape::Fill { outline, paint } => {
+            match paint {
+                Paint::Solid(_) => {}
+                Paint::Radial { center, .. } => *center = center.offset(dx, dy),
+                Paint::Linear { from, to, .. } => {
+                    *from = from.offset(dx, dy);
+                    *to = to.offset(dx, dy);
+                }
+            }
+            outline
+        }
+        Shape::Stroke { points, .. } => points,
+    };
+    points
+        .iter_mut()
+        .for_each(|point| *point = point.offset(dx, dy));
 }
 
 fn scale_paint(paint: &mut Paint, pivot: Point, factor: f32) {
@@ -809,6 +933,7 @@ mod tests {
                         press,
                         tuck,
                         edge,
+                        talk: 1.0 - tuck,
                     };
                     let (min, max) = bounds(&draw(&pose, &palette()));
                     assert!(
@@ -822,6 +947,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_pointer_points_with_its_antenna_bead() {
+        for mood in ALL {
+            for step in 0..60 {
+                let pose = Pose {
+                    time: step as f32 * 0.07,
+                    mood_age: step as f32 * 0.07,
+                    press: (step % 3) as f32 * 0.5,
+                    ..Pose::still(mood)
+                };
+                let shapes = draw_pointer(&pose, &palette());
+                assert_eq!(shapes.len() + 1, draw(&pose, &palette()).len());
+                // The bead is the last plain round fill of the antenna; its center is the origin.
+                let beads = shapes.iter().filter(|shape| match shape {
+                    Shape::Fill { outline, .. } => {
+                        let middle = crate::centroid(outline);
+                        middle.distance(Point::new(0.0, 0.0)) < 0.5
+                    }
+                    Shape::Stroke { .. } => false,
+                });
+                assert!(
+                    beads.count() >= 1,
+                    "{mood:?}: nothing is drawn at the hot spot"
+                );
+                let (min, max) = bounds(&shapes);
+                assert!(max.y - min.y <= POINTER_UNITS * 1.25, "{mood:?} at {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn talking_opens_the_mouth_and_settles_when_it_stops() {
+        let quiet = Pose {
+            time: 1.0,
+            ..Pose::still(Mood::Idle)
+        };
+        let quiet_count = draw(&quiet, &palette()).len();
+        let opened = (0..120).any(|step| {
+            let talking = Pose {
+                time: step as f32 * 0.03,
+                talk: 1.0,
+                ..Pose::still(Mood::Idle)
+            };
+            draw(&talking, &palette()).len() > quiet_count
+        });
+        assert!(opened, "the mouth never opened while talking");
+        let closed_gap = (0..120).any(|step| syllable(step as f32 * 0.03) < 0.08);
+        assert!(closed_gap, "the mouth never closed between syllables");
+        let stopped = Pose { talk: 0.0, ..quiet };
+        assert_eq!(draw(&stopped, &palette()), draw(&quiet, &palette()));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use dendri_agent::{AgentSettings, ControlSettings};
+use dendri_agent::{AgentSettings, ControlSettings, RecentTurns};
 use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
 use dendri_desktop::speech::Heard;
 use dendri_desktop::EscapeWatch;
@@ -17,6 +17,7 @@ use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::events::{Notifier, UiEvent};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
+use crate::narrator::{Narrator, SpeechSettings};
 use crate::page::Command;
 use crate::picker::Choice;
 use crate::pointer_layer::{LayerView, PointerLayer};
@@ -46,6 +47,13 @@ pub struct DendriApp {
     events: Receiver<UiEvent>,
     hotkeys: Hotkeys,
     voice: Voice,
+    /// Reads replies aloud.
+    narrator: Narrator,
+    speech: SpeechSettings,
+    /// The last few exchanges, sent with a follow-up so it makes sense.
+    recent: RecentTurns,
+    /// The request of the run that is going, as the user put it.
+    asked: String,
     dock: Dock,
     prompt: PromptBar,
     pointer: PointerLayer,
@@ -87,6 +95,7 @@ impl DendriApp {
         let ui_settings: UiSettings = settings.get();
         let agent: AgentSettings = settings.get();
         let control = adopt_control_defaults(&mut settings);
+        let speech: SpeechSettings = settings.get();
         dendri_desktop::show_own_windows_in_captures(control.include_own_ui_in_screenshots);
         let look = Look::new(theme, ui_settings.reduce_motion);
         look.apply(ctx);
@@ -119,6 +128,10 @@ impl DendriApp {
             events,
             hotkeys,
             voice,
+            narrator: Narrator::new(),
+            speech,
+            recent: RecentTurns::default(),
+            asked: String::new(),
             dock,
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
@@ -152,6 +165,7 @@ impl DendriApp {
         self.ui_settings = self.settings.get();
         self.agent = self.settings.get();
         self.control = self.settings.get();
+        self.speech = self.settings.get();
         if self.look.reduce_motion != self.ui_settings.reduce_motion {
             self.look.reduce_motion = self.ui_settings.reduce_motion;
         }
@@ -204,10 +218,12 @@ impl DendriApp {
         }
     }
 
-    /// Stops the run and any listening, so nothing said mid-sentence starts it again.
+    /** Stops the run, any listening and any speech, so nothing said mid-sentence
+    starts it again and Dendri goes quiet at once. */
     fn stop_run(&mut self) {
         self.voice.cancel(&mut self.conversation);
         self.conversation.stop();
+        self.narrator.stop();
     }
 
     /// Puts heard words in the draft, and into a run when they should go there now.
@@ -222,7 +238,7 @@ impl DendriApp {
         {
             AfterHeard::Nothing => {}
             AfterHeard::Send => {
-                self.send();
+                self.send_from(true);
                 self.voice.handed(self.conversation.is_running());
             }
             AfterHeard::Add(words) => {
@@ -237,6 +253,7 @@ impl DendriApp {
     finished first, become a follow-up: sent on, unless the user stopped the run. */
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
+        self.remember_turn();
         let Some(words) = self.services.unheard() else {
             return;
         };
@@ -247,12 +264,32 @@ impl DendriApp {
         self.conversation.draft = follow_up(&words);
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
         if self.ui_settings.voice_sends && !stopped {
-            self.send();
+            self.send_from(true);
         }
     }
 
-    /// Starts listening with the bar open, so the words show as they are heard.
+    /** Keeps the finished exchange for the next request. A stopped run is kept
+    too, so "carry on" knows what to carry on with; a failed one is not. */
+    fn remember_turn(&mut self) {
+        let asked = std::mem::take(&mut self.asked);
+        let reply = match self.conversation.outcome {
+            Some((Outcome::Finished, _)) => self.conversation.reply.clone(),
+            Some((Outcome::Stopped, _)) => {
+                format!(
+                    "{} (The user stopped this.)",
+                    self.conversation.reply.trim()
+                )
+            }
+            _ => return,
+        };
+        self.recent
+            .remember(&asked, &reply, self.agent.follow_up_turns, Instant::now());
+    }
+
+    /** Starts listening with the bar open, so the words show as they are heard.
+    Talking to Dendri cuts off whatever it was saying. */
     fn listen(&mut self, talk: Talk) {
+        self.narrator.stop();
         self.voice.start(&mut self.conversation, talk);
         self.prompt.show_bar();
         self.dock.wake();
@@ -274,6 +311,7 @@ impl DendriApp {
                 }
                 Command::ApplyHotkeys => self.hotkeys.apply(&shortcuts(&self.ui_settings)),
                 Command::ReloadLook => self.reload_look(ctx),
+                Command::SpeakSample => self.narrator.sample(&self.speech),
                 Command::Quit => {
                     self.save_now();
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -295,6 +333,11 @@ impl DendriApp {
     }
 
     fn send(&mut self) {
+        self.send_from(false);
+    }
+
+    /// Starts a run with the draft; `by_voice` when it was said rather than typed.
+    fn send_from(&mut self, by_voice: bool) {
         let prompt = self.conversation.draft.trim().to_owned();
         if prompt.is_empty() || self.conversation.is_running() {
             return;
@@ -303,14 +346,17 @@ impl DendriApp {
             self.conversation.error = Some("Choose a model in Settings > Models first.".into());
             return;
         }
+        let fresh_for = Duration::from_secs(self.agent.follow_up_minutes.saturating_mul(60));
         let spec = RunSpec {
             provider: self.agent.provider.clone(),
             model: self.agent.model.clone(),
-            prompt,
+            prompt: self.recent.with_context(&prompt, fresh_for, Instant::now()),
             mode: self.control.mode,
         };
         match self.services.run(spec) {
             Ok(cancel) => {
+                self.narrator.begin(self.speech.speaks(by_voice));
+                self.asked = prompt;
                 self.conversation.begin(cancel);
                 self.conversation.draft.clear();
             }
@@ -388,10 +434,22 @@ impl DendriApp {
         }
     }
 
-    /** Watches for Esc pressed twice only while a run is going, so the keyboard
-    is never observed when there is nothing to stop. */
+    /** Hands new sentences of the reply to the narrator. Nothing is spoken while
+    the microphone is open for a request, so Dendri never hears itself. */
+    fn narrate(&mut self) {
+        if self.voice.is_listening() {
+            return;
+        }
+        let complete = !self.conversation.is_running();
+        self.narrator
+            .follow(&self.conversation.reply, complete, &self.speech);
+    }
+
+    /** Watches for Esc pressed twice only while a run is going or Dendri is
+    talking, so the keyboard is never observed when there is nothing to stop. */
     fn watch_escape(&mut self) {
-        let wanted = self.ui_settings.escape_twice_stops && self.conversation.is_running();
+        let busy = self.conversation.is_running() || self.narrator.is_speaking();
+        let wanted = self.ui_settings.escape_twice_stops && busy;
         if !self.ui_settings.escape_twice_stops {
             self.escape_failed = false;
         }
@@ -453,6 +511,7 @@ impl eframe::App for DendriApp {
         }
         self.run_commands(ctx);
         self.watch_escape();
+        self.narrate();
         self.voice
             .keep_watch(&mut self.conversation, self.ui_settings.listening_for());
         self.services
@@ -488,6 +547,7 @@ impl eframe::App for DendriApp {
             conversation: &self.conversation,
             prompt_open: self.prompt.open,
             mode: self.control.mode,
+            speaking: self.narrator.is_speaking(),
         };
         let (action, moved) = self.dock.show(ui, &view);
         match action {

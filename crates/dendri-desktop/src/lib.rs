@@ -1,6 +1,6 @@
 /*!
     Everything Dendri does to the desktop: look at the screen, move the pointer,
-    type, and keep its own windows out of both.
+    type, listen, speak, and keep its own windows out of screenshots.
 
     Screenshots always go through `capture`, which first hides Dendri's windows from
     the capture (Windows 10 2004 and later) or briefly hides them on older systems,
@@ -20,6 +20,7 @@ mod process;
 mod reach;
 mod shield;
 mod single_instance;
+pub mod speaker;
 pub mod speech;
 
 pub use alert::show_error;

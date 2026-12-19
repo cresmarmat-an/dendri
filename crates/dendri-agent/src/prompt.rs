@@ -1,12 +1,14 @@
+const PERSONA: &str = include_str!("../../../assets/prompts/persona.md");
 const BASE: &str = include_str!("../../../assets/prompts/system.md");
 const MEMORY: &str = include_str!("../../../assets/prompts/memory.md");
 
 /**
-    Dendri's system prompt, then how to keep notes, then the notes that bear on
-    this request (`memory`, empty for none) and the user's own instructions.
+    Who Dendri is and how it speaks, then how it operates the computer, then
+    how to keep notes, then the notes that bear on this request (`memory`,
+    empty for none) and the user's own instructions.
 */
 pub fn system_prompt(custom_instructions: &str, memory: &str) -> String {
-    let mut prompt = format!("{BASE}\n{MEMORY}");
+    let mut prompt = format!("{PERSONA}{BASE}\n{MEMORY}");
     let memory = memory.trim();
     if !memory.is_empty() {
         prompt.push_str(
@@ -31,7 +33,8 @@ mod tests {
     #[test]
     fn notes_and_instructions_are_added_only_when_present() {
         let plain = system_prompt("  ", "");
-        assert!(plain.starts_with(BASE) && plain.ends_with(MEMORY));
+        assert!(plain.starts_with(PERSONA) && plain.ends_with(MEMORY));
+        assert!(plain.contains(BASE));
         let full = system_prompt("Be brief.", "- Name is Sam.");
         assert!(full.contains("- Name is Sam.\n"));
         assert!(full.ends_with("Be brief.\n"));

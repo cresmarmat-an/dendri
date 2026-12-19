@@ -19,6 +19,7 @@ mod mcp_config;
 pub mod memory;
 mod prompt;
 pub mod provider;
+pub mod recent;
 pub mod settings;
 pub mod tool;
 
@@ -40,6 +41,7 @@ pub use provider::{
     build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,
     RunEvent, RunRequest, SignIn,
 };
+pub use recent::RecentTurns;
 pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
 

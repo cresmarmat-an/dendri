@@ -12,5 +12,5 @@ mod dendri;
 mod geometry;
 pub mod theme;
 
-pub use dendri::{bounds, draw, Mood, Palette, Pose, DESIGN_SIZE};
+pub use dendri::{bounds, draw, draw_pointer, Mood, Palette, Pose, DESIGN_SIZE, POINTER_UNITS};
 pub use geometry::{centroid, cubic, ellipse, Color, GradientStop, Paint, Point, Shape};

@@ -70,9 +70,10 @@ while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presse
 Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
 screen after every action and how long it waits for the screen to settle first.
 
-Your mouse stays yours. Dendri has its own pointer, a violet hand that bobs while it rests,
-leans as it travels, presses on a click, closes into a fist on a drag and pulses while it waits
-for your yes. It works controls through Windows UI Automation (press, toggle, select, expand,
+Your mouse stays yours. Dendri has its own pointer: a small Dendri that flies to where it
+points, with its glowing antenna bead on the exact spot. It bobs while it rests, leans as it
+travels, presses down on a click, holds on through a drag and shows its listening rings while
+it waits for your yes. It works controls through Windows UI Automation (press, toggle, select, expand,
 scroll and set text) and sends the click or wheel to the window itself where a control has no
 such pattern, so you can keep working while it does. Games and engine canvases such as Unity,
 Unreal, SDL, GLFW and Source only take real mouse input, and every drag needs it too. For those,
@@ -81,10 +82,10 @@ it was; moving the mouse during that moment takes it back and stops the task. Th
 apps that only take real input, or only take UI Automation, are in Dendri's settings file, and
 **Borrow your pointer when needed** in Settings, Control turns borrowing off.
 
-On top of your other apps, Dendri also shows the step it is on beside its hand, a ripple for
+On top of your other apps, Dendri also shows the step it is on beside its pointer, a ripple for
 each click, a trail for each drag, and boxes with a label around what it points out. Clicks
 pass straight through all of it and it never takes focus. Screenshots leave Dendri out unless
-**Show Dendri in screenshots** is on. Turn the hand off or change how long boxes stay under
+**Show Dendri in screenshots** is on. Turn the pointer off or change how long boxes stay under
 **Show where Dendri points** in Settings, Control.
 
 ## Voice
@@ -107,6 +108,19 @@ ends it, the same as letting go of the key. This is off by default because it ke
 microphone open: while it is on, a mic badge sits on Dendri, even when Dendri is tucked into the
 screen edge, and the badge pulses harder while Dendri is taking down your words. What you say
 after the wake phrase goes to Windows' online speech recognition, just like push-to-talk.
+
+Dendri talks back. Replies are read aloud as they come in, in one of the voices that ship with
+Windows, while Dendri's mouth and antenna move with the words. Code, tables and links stay on
+screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
+twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
+while the microphone is open, so Dendri never hears itself. Settings, Voice picks when replies
+are read (always, only after you talk, or never), the voice, its speed and volume, and has a
+sample button.
+
+Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
+date" sends your last few requests and Dendri's answers along with the new one, so "it" means
+the folder. After 15 quiet minutes the next request starts fresh. Both are in Settings, General
+under **Remember the conversation**, and this context is kept in memory only, never on disk.
 
 All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
 that is still running, already owns one, Settings says which and offers a free shortcut you can

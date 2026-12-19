@@ -8,7 +8,7 @@
 use dendri_core::{AppPaths, SettingsStore};
 use dendri_mascot::{Mood, Point, Pose};
 use egui::{
-    Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
+    Align, Layout, Pos2, Rect, RichText, Sense, Ui, UiBuilder, Vec2, ViewportBuilder,
     ViewportCommand, ViewportId,
 };
 
@@ -20,6 +20,10 @@ use crate::state::ModelCatalog;
 use crate::widgets::{self, Tone};
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
+/// The least the window shrinks to on a small or highly scaled screen.
+const MIN_SIZE: Vec2 = Vec2::new(620.0, 420.0);
+/// Room kept free around the window for the taskbar and screen edges.
+const SCREEN_MARGIN: f32 = 56.0;
 const TITLE_HEIGHT: f32 = 52.0;
 const NAV_WIDTH: f32 = 212.0;
 const NAV_ROW: f32 = 40.0;
@@ -67,14 +71,15 @@ impl SettingsWindow {
         if !self.open {
             return;
         }
-        let position = ((view.screen - SIZE) / 2.0).max(Vec2::ZERO).to_pos2();
+        let size = fitted_size(view.screen);
+        let position = ((view.screen - size) / 2.0).max(Vec2::ZERO).to_pos2();
         let builder = ViewportBuilder::default()
             .with_title("Dendri settings")
             .with_icon(window_icon())
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
-            .with_inner_size(SIZE)
+            .with_inner_size(size)
             .with_position(position.round());
         let focus = std::mem::take(&mut self.focus_pending);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
@@ -120,8 +125,7 @@ impl SettingsWindow {
             body.max,
         );
         self.nav(ui, look, nav);
-        let backdrop = sky_backdrop(look, full);
-        self.page(ui, view, content, &backdrop);
+        self.page(ui, view, content);
         if !look.reduce_motion {
             // The sky drifts; repaint every frame so the display's refresh paces it.
             ui.ctx().request_repaint();
@@ -151,6 +155,7 @@ impl SettingsWindow {
             press: 0.0,
             tuck: 0.0,
             edge: 0.0,
+            talk: 0.0,
         };
         let palette = dendri_mascot::theme::palette(&look.theme.mascot);
         paint::mascot(
@@ -256,13 +261,7 @@ impl SettingsWindow {
         }
     }
 
-    fn page(
-        &mut self,
-        ui: &mut Ui,
-        view: &mut SettingsView<'_>,
-        rect: Rect,
-        backdrop: &dyn Fn(f32) -> Color32,
-    ) {
+    fn page(&mut self, ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) {
         let look = view.look;
         let Some(entry) = page::all().get(self.current) else {
             return;
@@ -283,7 +282,6 @@ impl SettingsWindow {
                     id_salt: entry.id,
                     max_height: f32::INFINITY,
                     stick_to_bottom: false,
-                    backdrop,
                 };
                 widgets::scroll(ui, look, &spec, |ui| {
                     let mut context = PageContext {
@@ -325,12 +323,34 @@ pub fn window_icon() -> egui::IconData {
         .unwrap_or_default()
 }
 
-/// The sky gradient's color at a screen height, so page edges fade into it.
-fn sky_backdrop(look: &Look, window: Rect) -> impl Fn(f32) -> Color32 {
-    let top = color(look.theme.palette.sky_top);
-    let bottom = color(look.theme.palette.sky_bottom);
-    move |y: f32| {
-        let t = ((y - window.top()) / window.height().max(1.0)).clamp(0.0, 1.0);
-        top.lerp_to_gamma(bottom, t)
+/** The window's size on a screen of `screen` points: the full size where it fits,
+smaller on a laptop at 150% scale so nothing runs past the screen or under
+the taskbar. An unknown screen size keeps the full size. */
+fn fitted_size(screen: Vec2) -> Vec2 {
+    if screen.x <= 0.0 || screen.y <= 0.0 {
+        return SIZE;
+    }
+    (screen - Vec2::splat(SCREEN_MARGIN))
+        .min(SIZE)
+        .max(MIN_SIZE)
+        .round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fits_a_scaled_laptop_screen() {
+        // A 1366 by 768 screen at 150% scale is about 911 by 512 points.
+        let laptop = fitted_size(Vec2::new(911.0, 512.0));
+        assert_eq!(laptop, Vec2::new(911.0, 512.0) - Vec2::splat(SCREEN_MARGIN));
+        // A 1920 by 1080 screen at 200% only needs the height trimmed.
+        let tall = fitted_size(Vec2::new(960.0, 540.0));
+        assert_eq!(tall, Vec2::new(SIZE.x, 540.0 - SCREEN_MARGIN));
+        // Never smaller than the pages can lay out in, even on a tiny screen.
+        assert_eq!(fitted_size(Vec2::new(500.0, 300.0)), MIN_SIZE);
+        assert_eq!(fitted_size(Vec2::new(2560.0, 1440.0)), SIZE);
+        assert_eq!(fitted_size(Vec2::ZERO), SIZE);
     }
 }

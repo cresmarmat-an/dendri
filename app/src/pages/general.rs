@@ -113,6 +113,43 @@ fn hands_free(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSettings)
     }
 }
 
+/// Earlier exchanges sent with a follow-up when the setting is on.
+const FOLLOW_UP_TURNS: usize = 4;
+/// Longest quiet spell, in minutes, that a conversation may span.
+const FOLLOW_UP_MINUTES: std::ops::RangeInclusive<u64> = 1..=120;
+
+/** Whether follow-ups carry the conversation so far, and for how long after
+the last reply. */
+fn follow_ups(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) {
+    let look = page.look;
+    let mut on = agent.follow_up_turns > 0;
+    widgets::setting_row(
+        ui,
+        look,
+        "Remember the conversation",
+        "Follow-ups like \"now save it\" include your last few requests and Dendri's answers.",
+        |ui| widgets::toggle(ui, look, &mut on),
+    );
+    if on != (agent.follow_up_turns > 0) {
+        let turns = if on { FOLLOW_UP_TURNS } else { 0 };
+        page.update::<AgentSettings>(|settings| settings.follow_up_turns = turns);
+    }
+    if !on {
+        return;
+    }
+    let mut minutes = agent.follow_up_minutes;
+    widgets::setting_row(
+        ui,
+        look,
+        "Start fresh after",
+        "Minutes of quiet before the next request starts a new conversation.",
+        |ui| ui.add(Slider::new(&mut minutes, FOLLOW_UP_MINUTES).suffix(" min")),
+    );
+    if minutes != agent.follow_up_minutes {
+        page.update::<AgentSettings>(|settings| settings.follow_up_minutes = minutes);
+    }
+}
+
 pub fn register() -> Page {
     Page {
         id: "general",
@@ -303,6 +340,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             let text = agent.custom_instructions.clone();
             page.update::<AgentSettings>(|settings| settings.custom_instructions = text);
         }
+        follow_ups(ui, page, &agent);
     });
 
     ui.add_space(look.theme.spacing.loose);
