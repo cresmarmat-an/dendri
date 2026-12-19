@@ -121,24 +121,8 @@ impl Provider for ClaudeCli {
         let (mcp, prompt_file) = self.write_run_files(&request.memory)?;
         let mcp_path = mcp.display().to_string();
         let prompt_path = prompt_file.display().to_string();
-        let allowed = format!("mcp__{SERVER_NAME}");
-        let args = [
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--model",
-            request.model.as_str(),
-            "--strict-mcp-config",
-            "--mcp-config",
-            mcp_path.as_str(),
-            "--allowedTools",
-            allowed.as_str(),
-            "--tools",
-            "",
-            "--append-system-prompt-file",
-            prompt_path.as_str(),
-        ];
+        let owned = run_args(&request.model, &mcp_path, &prompt_path);
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut reply = String::new();
@@ -154,6 +138,33 @@ impl Provider for ClaudeCli {
         forward.abort();
         cli::settle(&program, &request.events, streamed, failure, reply)
     }
+}
+
+/** The arguments for one headless run. Dendri's own server is the only one, its
+tools are allowed without the CLI's prompt (Dendri's gate still asks when its
+settings say so), and the CLI's built-in tools are switched off. */
+fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
+    let allowed = format!("mcp__{SERVER_NAME}");
+    [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        model,
+        "--strict-mcp-config",
+        "--mcp-config",
+        mcp_config,
+        "--allowedTools",
+        &allowed,
+        "--tools",
+        "",
+        "--append-system-prompt-file",
+        prompt_file,
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
 }
 
 fn handle_line(line: &str, request: &RunRequest, reply: &mut String, failure: &mut Option<String>) {
@@ -292,6 +303,20 @@ mod tests {
             }
         );
         assert_eq!(models[1].label, "beta");
+    }
+
+    #[test]
+    fn dendri_tools_are_allowed_and_builtin_tools_are_off() {
+        let args = run_args("claude-x", "mcp.json", "prompt.md");
+        let after = |flag: &str| {
+            let at = args.iter().position(|arg| arg == flag).unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(after("--allowedTools"), "mcp__dendri");
+        assert_eq!(after("--tools"), "");
+        assert_eq!(after("--mcp-config"), "mcp.json");
+        assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+        assert!(!args.iter().any(|arg| arg.contains("dangerously")));
     }
 
     #[test]

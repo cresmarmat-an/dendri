@@ -3,6 +3,12 @@
     the ones the CLI marks for listing. Runs use `codex exec --json` in a
     read-only sandbox with Dendri's bridge added as an MCP server.
 
+    A headless run cannot ask, so the CLI turns down any MCP tool it would ask
+    about, and with a read-only sandbox it would ask about all of Dendri's. Dendri
+    therefore marks its own server's tools as approved. That covers Dendri's tools
+    only, and Dendri's own gate still asks before each action in ask mode and
+    before terminal commands. The CLI's shell stays read-only.
+
     Config values are passed with `-c key=value`. Codex reads each value as TOML
     and falls back to a plain string, so paths and words need no quotes, which
     matters because quotes do not survive the Windows `.cmd` shim npm installs.
@@ -109,24 +115,8 @@ impl Provider for CodexCli {
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
-        let bridge = format!(
-            "mcp_servers.{SERVER_NAME}.command={}",
-            self.bridge.display()
-        );
-        let args = [
-            "exec",
-            "--json",
-            "--skip-git-repo-check",
-            "-s",
-            "read-only",
-            "-m",
-            request.model.as_str(),
-            "-c",
-            "approval_policy=never",
-            "-c",
-            bridge.as_str(),
-            "-",
-        ];
+        let owned = run_args(&request.model, &self.bridge.display().to_string());
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         let prompt = format!(
             "{}\n\nRequest:\n{}",
             system_prompt(&self.settings.custom_instructions, &request.memory),
@@ -147,6 +137,29 @@ impl Provider for CodexCli {
         forward.abort();
         cli::settle(&program, &request.events, streamed, failure, reply)
     }
+}
+
+/// The arguments for one headless run of `model` with Dendri's bridge at `bridge`.
+fn run_args(model: &str, bridge: &str) -> Vec<String> {
+    [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "-s",
+        "read-only",
+        "-m",
+        model,
+        "-c",
+        "approval_policy=never",
+        "-c",
+        &format!("mcp_servers.{SERVER_NAME}.command={bridge}"),
+        "-c",
+        &format!("mcp_servers.{SERVER_NAME}.default_tools_approval_mode=approve"),
+        "-",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
 }
 
 fn handle_line(line: &str, request: &RunRequest, reply: &mut String, failure: &mut Option<String>) {
@@ -231,6 +244,29 @@ mod tests {
             .map(|model| model.id)
             .collect();
         assert_eq!(ids, ["one", "three"]);
+    }
+
+    #[test]
+    fn dendri_tools_are_approved_and_nothing_else_is_opened_up() {
+        let args = run_args("gpt-x", "C:/Dendri/dendri-bridge.exe");
+        let configs: Vec<&str> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "-c")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert!(configs.contains(&"approval_policy=never"));
+        assert!(configs.contains(&"mcp_servers.dendri.command=C:/Dendri/dendri-bridge.exe"));
+        assert!(configs.contains(&"mcp_servers.dendri.default_tools_approval_mode=approve"));
+        let sandbox = args.iter().position(|arg| arg == "-s").unwrap();
+        assert_eq!(
+            args[sandbox + 1],
+            "read-only",
+            "the CLI's own shell stays read-only"
+        );
+        assert!(!args
+            .iter()
+            .any(|arg| arg.contains("danger") || arg.contains("bypass")));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
     }
 
     #[test]

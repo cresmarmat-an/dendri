@@ -393,6 +393,11 @@ mod tests {
     }
 
     #[test]
+    fn the_allow_rule_covers_dendri_tools_only() {
+        assert_eq!(ALLOW_DENDRI, format!("mcp({SERVER_NAME}/*)"));
+    }
+
+    #[test]
     fn both_listing_styles_parse() {
         let output = "Available models:\n- gemini-x-flash Gemini X Flash\n  gemini-x-pro\n\n";
         let models = parse_models(output);
