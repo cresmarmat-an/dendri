@@ -380,7 +380,8 @@ mod imp {
 
     use super::{Signal, VoiceInfo};
 
-    pub fn voices() -> Result<Vec<VoiceInfo>, std::convert::Infallible> {
+    /// This system has no voices Dendri can use yet.
+    pub fn voices() -> Result<Vec<VoiceInfo>, String> {
         Ok(Vec::new())
     }
 
@@ -389,7 +390,7 @@ mod imp {
         signals: &mpsc::Receiver<Signal>,
         _ended: mpsc::Sender<Signal>,
         _speaking: &AtomicBool,
-    ) -> Result<(), std::convert::Infallible> {
+    ) -> Result<(), String> {
         while signals.recv().is_ok() {}
         Ok(())
     }

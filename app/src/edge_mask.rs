@@ -154,7 +154,7 @@ fn fade_shape(shape: Shape, mask: &EdgeMask, cuts: &[f32], tessellator: &mut Tes
 fn cut_mesh(mesh: &Mesh, cuts: &[f32]) -> Mesh {
     let mut out = Mesh::with_texture(mesh.texture_id);
     let mut pending: Vec<[Vertex; 3]> = Vec::new();
-    for triangle in mesh.indices.chunks_exact(3) {
+    for triangle in mesh.indices.as_chunks::<3>().0 {
         let corner = |slot: usize| mesh.vertices.get(triangle[slot] as usize).copied();
         let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
             continue;
