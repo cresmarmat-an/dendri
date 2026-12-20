@@ -166,6 +166,7 @@ impl Provider for ClaudeCli {
                 program,
                 args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
             }),
+            reports_usage: true,
         }
     }
 
@@ -284,6 +285,14 @@ fn handle_line(
                 *words_streamed = true;
                 let _ = request.events.send(RunEvent::Text(text.to_owned()));
                 reply.push_str(text);
+            }
+        }
+        Some("rate_limit_event") => {
+            if let Some(usage) = event
+                .get("rate_limit_info")
+                .and_then(crate::usage::from_claude_event)
+            {
+                let _ = request.events.send(RunEvent::Usage(usage));
             }
         }
         Some("assistant") if *words_streamed => {}

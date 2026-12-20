@@ -139,6 +139,12 @@ while the microphone is open, so Dendri never hears itself. Dendri also says the
 before an action and what went wrong. Settings, Voice picks voice and text or text only, the
 voice, its speed and volume, and has a sample button.
 
+Settings, Models shows how much of each provider's usage limit is used and when it resets, as
+the provider reports it: Claude Code reports its 5-hour and weekly limits, and the Anthropic and
+OpenAI APIs report theirs with every reply. The Codex and Antigravity CLIs report nothing, and
+the page says so rather than guessing. When a limit gets close or is reached, Dendri tells you
+once, on screen and aloud, with when it resets.
+
 Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
 date" sends your last few requests and Dendri's answers along with the new one, so "it" means
 the folder. After 15 quiet minutes the next request starts fresh. Both are in Settings, General

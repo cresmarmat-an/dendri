@@ -78,6 +78,11 @@ impl FeedMemory {
         if let Some(error) = &conversation.error {
             feed.problem(ui, "error", error);
         }
+        match &conversation.usage_notice {
+            Some((warning, true)) => feed.problem(ui, "usage", warning),
+            Some((warning, false)) => feed.note(ui, "usage", warning),
+            None => {}
+        }
         feed.voice(ui, actions);
         if view.needs_model && !conversation.is_running() {
             feed.note(

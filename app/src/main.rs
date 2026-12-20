@@ -25,6 +25,7 @@ mod settings_window;
 mod start_guard;
 mod state;
 mod ui_settings;
+mod usage;
 mod voice;
 mod widgets;
 

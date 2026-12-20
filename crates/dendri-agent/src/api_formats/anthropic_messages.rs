@@ -8,7 +8,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use crate::api::{
-    check, join, ApiFormat, ApiFormatEntry, Endpoint, ToolCall, ToolDefinition, Turn,
+    check, join, ApiFormat, ApiFormatEntry, Completion, Endpoint, ToolCall, ToolDefinition, Turn,
 };
 use crate::provider::ModelInfo;
 use crate::AgentError;
@@ -141,7 +141,7 @@ impl ApiFormat for AnthropicMessages {
         system: &str,
         tools: &[ToolDefinition],
         transcript: &[Turn],
-    ) -> Result<(String, Vec<ToolCall>), AgentError> {
+    ) -> Result<Completion, AgentError> {
         let tools: Vec<Value> = tools
             .iter()
             .map(|tool| json!({ "name": tool.name, "description": tool.description, "input_schema": tool.schema }))
@@ -160,8 +160,11 @@ impl ApiFormat for AnthropicMessages {
             .json(&body)
             .send()
             .await?;
-        let reply: Value = check(SERVICE, response).await?.json().await?;
-        parse_reply(&reply)
+        let response = check(SERVICE, response).await?;
+        let usage = crate::usage::from_anthropic_headers(response.headers());
+        let reply: Value = response.json().await?;
+        let (text, calls) = parse_reply(&reply)?;
+        Ok(Completion { text, calls, usage })
     }
 }
 

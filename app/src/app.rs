@@ -5,9 +5,9 @@
 */
 
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use dendri_agent::{AgentSettings, ControlSettings, RecentTurns};
+use dendri_agent::{AgentSettings, ControlSettings, RecentTurns, RunEvent, Usage, UsageState};
 use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
 use dendri_desktop::speech::{Heard, Recognizer};
 use dendri_desktop::EscapeWatch;
@@ -27,6 +27,7 @@ use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::start_guard::StartGuard;
 use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
 use crate::ui_settings::UiSettings;
+use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
 
 /// Settings are written at most this often while they change.
@@ -76,6 +77,10 @@ pub struct DendriApp {
     last_shield: Option<Instant>,
     /// The model last readied ahead of a request, and when.
     warmed: Option<(String, String, Instant)>,
+    /// The provider of the run under way, which its usage reports belong to.
+    run_provider: String,
+    /// The last limit and state each provider was warned about, so a warning comes once.
+    usage_warned: std::collections::BTreeMap<String, (String, UsageState)>,
     /// The current request was said, not typed, so the conversation goes on by voice.
     spoken: bool,
     /// Listen for the next words once Dendri has finished answering.
@@ -166,6 +171,8 @@ impl DendriApp {
             changed_at: None,
             last_shield: None,
             warmed: None,
+            run_provider: String::new(),
+            usage_warned: std::collections::BTreeMap::new(),
             spoken: false,
             reply_due: false,
             instead: None,
@@ -215,6 +222,7 @@ impl DendriApp {
                 self.catalog.set_models(generation, &provider, result);
                 self.pick_first_model();
             }
+            UiEvent::Run(RunEvent::Usage(usage)) => self.usage_reported(usage),
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.finished(result),
             UiEvent::Approval { request, reply } => {
@@ -479,6 +487,7 @@ impl DendriApp {
         };
         match self.services.run(spec) {
             Ok(cancel) => {
+                self.run_provider.clone_from(&self.agent.provider);
                 self.narrator.begin(self.speech.speaks(), &self.speech);
                 self.asked = prompt;
                 self.conversation.begin(cancel);
@@ -578,6 +587,34 @@ impl DendriApp {
         }
         self.services.warm_up(provider, model);
         self.warmed = Some((provider.clone(), model.clone(), Instant::now()));
+    }
+
+    /** Keeps a provider's report of its usage limits for Settings, and warns
+    once each time a limit becomes close or reached, on screen and aloud, so
+    the user knows when to stop. */
+    fn usage_reported(&mut self, usage: Usage) {
+        let provider = self.run_provider.clone();
+        let now = SystemTime::now();
+        let key = (usage.limit.clone(), usage.state);
+        let warned_before = self.usage_warned.get(&provider) == Some(&key);
+        let name = self
+            .catalog
+            .entries
+            .iter()
+            .find(|entry| entry.id == provider)
+            .map_or_else(|| provider.clone(), |entry| entry.name.clone());
+        if let Some(line) = usage::warning(&name, &usage, now) {
+            if !warned_before {
+                tracing::warn!(%line, "usage limit");
+                self.conversation.usage_notice =
+                    Some((line.clone(), usage.state == UsageState::Reached));
+                self.announce(&line);
+            }
+        }
+        self.usage_warned.insert(provider.clone(), key);
+        self.catalog
+            .usage
+            .insert(provider, usage::Reported { usage, at: now });
     }
 
     /// Says one line outside the reply, unless the microphone is open for a request.

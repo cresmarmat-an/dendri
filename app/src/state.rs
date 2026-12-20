@@ -32,6 +32,8 @@ pub struct ProviderEntry {
 pub struct ModelCatalog {
     pub generation: u64,
     pub entries: Vec<ProviderEntry>,
+    /// Each provider's last report of its usage limits, by provider id. Kept across refreshes.
+    pub usage: std::collections::BTreeMap<String, crate::usage::Reported>,
 }
 
 impl ModelCatalog {
@@ -222,6 +224,8 @@ pub struct Conversation {
     pub mic_level: f32,
     /// Dendri is making out words it already heard while it keeps listening.
     pub mulling: bool,
+    /// A warning that a usage limit is close (false) or reached (true), for this run.
+    pub usage_notice: Option<(String, bool)>,
     /// The user is talking right now, as Dendri's own recognizer hears it.
     pub talking: bool,
     /** The microphone is open while Dendri works, only to catch a stop, a new
@@ -243,6 +247,7 @@ impl Conversation {
         self.feed.clear();
         self.error = None;
         self.outcome = None;
+        self.usage_notice = None;
         self.glimpse = None;
         self.marks.clear();
         self.run += 1;
@@ -290,6 +295,8 @@ impl Conversation {
             RunEvent::Text(text) => self.say(&text),
             // Notes about the run, such as which model answered, belong in the log, not the feed.
             RunEvent::Note(note) => tracing::info!(%note, "run note"),
+            // The app keeps usage per provider; see `DendriApp::usage_reported`.
+            RunEvent::Usage(_) => {}
             RunEvent::Warning(warning) => self.warnings.push(warning),
             RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {
                 summary,

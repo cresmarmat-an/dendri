@@ -22,6 +22,7 @@ pub mod provider;
 pub mod recent;
 pub mod settings;
 pub mod tool;
+pub mod usage;
 
 mod provider_catalog {
     include!(concat!(env!("OUT_DIR"), "/providers.rs"));
@@ -44,6 +45,7 @@ pub use provider::{
 pub use recent::RecentTurns;
 pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
+pub use usage::{Usage, UsageState};
 
 /// Every API format Dendri can talk to with your own key.
 pub fn api_formats() -> Vec<api::ApiFormatEntry> {

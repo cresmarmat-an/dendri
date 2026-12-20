@@ -1,9 +1,12 @@
-// Which providers are installed, their live model lists, and CLI locations.
+// Which providers are installed, their live model lists, usage limits and CLI locations.
+use std::time::SystemTime;
+
 use dendri_agent::AgentSettings;
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::picker::{self, Picked};
+use crate::usage;
 use crate::widgets::{self, Tone};
 
 pub fn register() -> Page {
@@ -58,6 +61,8 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         }
     });
 
+    usage_limits(ui, page);
+
     ui.add_space(look.theme.spacing.loose);
     widgets::card(ui, look, |ui| {
         widgets::heading(ui, look, "Where your CLIs are");
@@ -106,6 +111,31 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 page.update::<AgentSettings>(|settings| settings.cli_paths = cleaned);
                 page.command(Command::RebuildProviders);
             }
+        }
+    });
+}
+
+/** How much of each provider's usage limits is used, as the provider last
+reported it. Dendri also warns in its bubbles and aloud when one gets close. */
+fn usage_limits(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    ui.add_space(look.theme.spacing.loose);
+    widgets::card(ui, look, |ui| {
+        widgets::heading(ui, look, "Usage limits");
+        widgets::caption(
+            ui,
+            look,
+            "What each program or API reports with its replies. Dendri warns you when a limit is close or reached.",
+        );
+        ui.add_space(look.theme.spacing.normal);
+        let now = SystemTime::now();
+        for entry in &page.catalog.entries {
+            let line = usage::summary(
+                entry.help.reports_usage,
+                page.catalog.usage.get(&entry.id),
+                now,
+            );
+            widgets::setting_row(ui, look, &entry.name, "", |ui| ui.label(line));
         }
     });
 }

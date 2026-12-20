@@ -8,12 +8,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::{ApiFormatEntry, Endpoint, ToolDefinition, ToolResult, Turn};
+use crate::api::{ApiFormatEntry, Completion, Endpoint, ToolDefinition, ToolResult, Turn};
 use crate::executor::Executor;
 use crate::keys;
 use crate::prompt::system_prompt;
 use crate::provider::{
-    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderStatus, RunEvent, RunRequest,
+    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
+    RunRequest,
 };
 use crate::settings::{AgentSettings, ByokProfile};
 use crate::AgentError;
@@ -87,6 +88,14 @@ impl Provider for Byok {
         format!("{} (your key)", self.profile.name)
     }
 
+    /// The APIs report their rate limits with every reply.
+    fn help(&self) -> ProviderHelp {
+        ProviderHelp {
+            reports_usage: true,
+            ..ProviderHelp::default()
+        }
+    }
+
     async fn status(&self) -> ProviderStatus {
         match (self.format(), keys::load(&self.profile.id)) {
             (Err(error), _) => ProviderStatus::Missing {
@@ -132,10 +141,13 @@ impl Provider for Byok {
                 reply = format.complete(&self.http, &endpoint, &request.model, &system, &tools, &transcript) => reply,
                 () = request.cancel.cancelled() => break Err(AgentError::Cancelled),
             };
-            let (text, calls) = match reply {
+            let Completion { text, calls, usage } = match reply {
                 Ok(reply) => reply,
                 Err(error) => break Err(error),
             };
+            if let Some(usage) = usage {
+                let _ = request.events.send(RunEvent::Usage(usage));
+            }
             if !text.trim().is_empty() {
                 let _ = request.events.send(RunEvent::Text(text.clone()));
             }

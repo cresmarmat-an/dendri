@@ -42,6 +42,8 @@ pub struct ProviderHelp {
     pub install_page: Option<String>,
     /// The command that signs in, run in a console window of its own.
     pub sign_in: Option<SignIn>,
+    /// It reports how much of its usage limits has been used.
+    pub reports_usage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +95,8 @@ pub enum RunEvent {
     ToolFinished { ok: bool, detail: String },
     /// A note about the run itself, such as which model answered.
     Note(String),
+    /// How much of a usage limit the provider says has been used.
+    Usage(crate::usage::Usage),
     /** Something the program reported on the side, such as a refused tool. The UI
     shows it when the run ends without a reply, because then it is the reason. */
     Warning(String),

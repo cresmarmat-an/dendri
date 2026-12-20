@@ -4,6 +4,7 @@
 
 ## 0.1.0
 
+- Usage limits: Settings, Models shows how much of each provider's limit is used, when it resets and how old that report is, from what each provider reports itself: Claude Code's rate-limit events and the rate-limit headers of the Anthropic and OpenAI APIs. Providers that report nothing say so instead of a guess. When a limit gets close (80% or the provider's own warning) or is reached, Dendri says so once in its bubbles and aloud, with when it resets.
 - Live by voice: after a spoken request the conversation goes on without the key. While Dendri works it listens for "stop", "instead, ..." or "actually, ..." to replace the request, and a yes or no (English or Filipino) to the question before an action; after it answers it listens a few seconds for your next words. The microphone never stays open while Dendri talks, it only works with Dendri's own offline recognizer, and Settings, General can turn it off or change the wait.
 - No startup wait with Claude: the next request's Claude Code CLI is started ahead of time and waits, already loaded, so a request starts as soon as it is sent. Notes Dendri keeps about you now travel with each request instead of the CLI's startup instructions.
 - Start Dendri when you sign in to Windows, from Settings, General (the zip build; Windows' Startup apps page can turn it off too).

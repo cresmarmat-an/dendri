@@ -52,7 +52,8 @@ pub trait ApiFormat: Send + Sync {
         endpoint: &Endpoint,
     ) -> Result<Vec<ModelInfo>, AgentError>;
 
-    /// Sends the conversation and returns the model's next turn.
+    /** Sends the conversation and returns the model's next turn, with how much
+    of the API's limits is used when its reply says. */
     async fn complete(
         &self,
         http: &reqwest::Client,
@@ -61,7 +62,15 @@ pub trait ApiFormat: Send + Sync {
         system: &str,
         tools: &[ToolDefinition],
         transcript: &[Turn],
-    ) -> Result<(String, Vec<ToolCall>), AgentError>;
+    ) -> Result<Completion, AgentError>;
+}
+
+/// The model's next turn and what the API said about its limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Completion {
+    pub text: String,
+    pub calls: Vec<ToolCall>,
+    pub usage: Option<crate::usage::Usage>,
 }
 
 /// One file under `api_formats/`.

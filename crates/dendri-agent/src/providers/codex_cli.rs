@@ -97,6 +97,7 @@ impl Provider for CodexCli {
                 program,
                 args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
             }),
+            reports_usage: false,
         }
     }
 
