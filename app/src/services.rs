@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use dendri_agent::bridge::BridgeServer;
+use dendri_agent::quick::{self, Quick};
 use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
     ProviderContext, ProviderStatus, RunEvent, RunRequest,
@@ -31,6 +32,8 @@ pub struct RunSpec {
     pub model: String,
     pub prompt: String,
     pub mode: ControlMode,
+    /// What Dendri can do itself without the model, if the request is that plain.
+    pub quick: Option<Quick>,
 }
 
 pub struct Services {
@@ -256,11 +259,14 @@ impl Services {
             cancel: cancel.clone(),
         };
         let notifier = self.notifier.clone();
+        let executor = self.executor.clone();
+        let quick = spec.quick;
         self.runtime.spawn(async move {
-            let result = provider
-                .run(request)
-                .await
-                .map_err(|error| error.to_string());
+            let result = match quick_run(&executor, quick.as_ref(), &request).await {
+                Some(result) => result,
+                None => provider.run(request).await,
+            }
+            .map_err(|error| error.to_string());
             /* The run's last events, such as a warning that explains an empty
             reply, must reach the UI before the run is marked finished. */
             let _ = tokio::time::timeout(EVENT_DRAIN, forwarding).await;
@@ -272,6 +278,32 @@ impl Services {
         });
         Ok(cancel)
     }
+}
+
+/** Carries out a request Dendri can do itself, without the model, the way a
+provider would: its steps and words reach the UI as run events. Nothing when
+the request needs the model after all. */
+async fn quick_run(
+    executor: &Executor,
+    action: Option<&Quick>,
+    request: &RunRequest,
+) -> Option<Result<String, dendri_agent::AgentError>> {
+    let action = action?;
+    let started = Instant::now();
+    executor.begin_run(request.cancel.clone());
+    let forward = dendri_agent::provider::forward_tool_events(executor, request);
+    let result = quick::carry_out(executor, action).await;
+    forward.abort();
+    let result = result?;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis(),
+        ?action,
+        "done without the model"
+    );
+    if let Ok(line) = &result {
+        let _ = request.events.send(RunEvent::Text(line.clone()));
+    }
+    Some(result)
 }
 
 /** Logs how long a run took to reach each first: the program saying it is

@@ -51,13 +51,16 @@ pub struct ToolOutput {
     pub text: String,
     /// Encoded image and its MIME type.
     pub image: Option<(Vec<u8>, &'static str)>,
+    /** The tool already knows what it did, so no look at the screen follows,
+    such as opening an app that has not appeared yet. */
+    pub settled: bool,
 }
 
 impl ToolOutput {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            image: None,
+            ..Self::default()
         }
     }
 }
@@ -124,6 +127,7 @@ impl ToolContext {
         Ok(ToolOutput {
             text,
             image: Some((bytes, format.mime())),
+            settled: false,
         })
     }
 

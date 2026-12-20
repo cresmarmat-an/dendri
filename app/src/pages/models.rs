@@ -1,7 +1,7 @@
 // Which providers are installed, their live model lists, usage limits and CLI locations.
 use std::time::SystemTime;
 
-use dendri_agent::{AgentSettings, ProviderStatus, Usage, UsageReading, UsageState};
+use dendri_agent::{AgentSettings, ProviderStatus, Thinking, Usage, UsageReading, UsageState};
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
@@ -62,6 +62,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             Some(Picked::LookAgain) => page.command(Command::RefreshModels),
             None => {}
         }
+        thinking(ui, page, &agent);
     });
 
     usage_limits(ui, page);
@@ -116,6 +117,36 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             }
         }
     });
+}
+
+/** How long the model thinks before each step. Every step is one turn of the
+model, so this sets how quickly Dendri gets through a task. */
+fn thinking(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) {
+    let look = page.look;
+    let mut thinking = agent.thinking;
+    widgets::setting_row(
+        ui,
+        look,
+        "Thinking",
+        "Quick answers fastest and suits desktop tasks. Thorough uses the program's own setting and can take much longer per step.",
+        |ui| {
+            widgets::segmented(
+                ui,
+                look,
+                &mut thinking,
+                &[
+                    (Thinking::Quick, "Quick"),
+                    (Thinking::Balanced, "Balanced"),
+                    (Thinking::Thorough, "Thorough"),
+                ],
+            )
+        },
+    );
+    if thinking != agent.thinking {
+        page.update::<AgentSettings>(|settings| settings.thinking = thinking);
+        // Programs started ahead of time were started with the old setting.
+        page.command(Command::RebuildProviders);
+    }
 }
 
 /** How much of each provider's usage limits is used, exactly as its program

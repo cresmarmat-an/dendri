@@ -231,7 +231,7 @@ impl Provider for AntigravityCli {
         );
         let mut input = json!({ "event": "user", "message": { "content": prompt } }).to_string();
         input.push('\n');
-        let args = [
+        let mut args = vec![
             "--model",
             request.model.as_str(),
             "--input-format",
@@ -239,6 +239,9 @@ impl Provider for AntigravityCli {
             "--output-format",
             "stream-json",
         ];
+        if let Some(effort) = self.settings.thinking.effort() {
+            args.extend(["--effort", effort]);
+        }
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut stream = Stream::default();

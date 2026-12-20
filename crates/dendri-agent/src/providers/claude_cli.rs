@@ -110,6 +110,7 @@ impl ClaudeCli {
         let (mcp, prompt_file) = self.write_run_files()?;
         let owned = run_args(
             model,
+            self.settings.thinking.effort(),
             &mcp.display().to_string(),
             &prompt_file.display().to_string(),
         );
@@ -241,10 +242,11 @@ impl Provider for ClaudeCli {
 /** The arguments for one headless run. Dendri's own server is the only one, its
 tools are allowed without the CLI's prompt (Dendri's gate still asks when its
 settings say so), and the CLI's built-in tools are switched off. The reply
-streams in word by word, so Dendri shows and speaks it as it is written. */
-fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
+streams in word by word, so Dendri shows and speaks it as it is written.
+`effort` sets how long the model thinks; none leaves the CLI's own setting. */
+fn run_args(model: &str, effort: Option<&str>, mcp_config: &str, prompt_file: &str) -> Vec<String> {
     let allowed = format!("mcp__{SERVER_NAME}");
-    [
+    let mut args: Vec<String> = [
         "-p",
         "--input-format",
         "stream-json",
@@ -266,7 +268,11 @@ fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
     ]
     .iter()
     .map(|arg| (*arg).to_owned())
-    .collect()
+    .collect();
+    if let Some(effort) = effort {
+        args.extend(["--effort".to_owned(), effort.to_owned()]);
+    }
+    args
 }
 
 /** Handles one line of the CLI's output. Words arrive twice: as they are
@@ -547,7 +553,7 @@ mod tests {
 
     #[test]
     fn dendri_tools_are_allowed_and_builtin_tools_are_off() {
-        let args = run_args("claude-x", "mcp.json", "prompt.md");
+        let args = run_args("claude-x", Some("low"), "mcp.json", "prompt.md");
         let after = |flag: &str| {
             let at = args.iter().position(|arg| arg == flag).unwrap();
             args[at + 1].clone()
@@ -557,6 +563,9 @@ mod tests {
         assert_eq!(after("--mcp-config"), "mcp.json");
         assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
         assert!(!args.iter().any(|arg| arg.contains("dangerously")));
+        assert_eq!(after("--effort"), "low");
+        let own = run_args("claude-x", None, "mcp.json", "prompt.md");
+        assert!(!own.iter().any(|arg| arg == "--effort"));
     }
 
     #[test]

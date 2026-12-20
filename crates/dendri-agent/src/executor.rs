@@ -474,10 +474,7 @@ fn run_job(
     );
     let args = &job.args;
     let output = (tool.run)(context, args)?;
-    if tool.kind != ToolKind::Act {
-        return Ok(output);
-    }
-    if !context.control.look_after_action {
+    if tool.kind != ToolKind::Act || output.settled || !context.control.look_after_action {
         return Ok(output);
     }
     check_result(context, output)
@@ -493,6 +490,7 @@ fn check_result(context: &mut ToolContext, output: ToolOutput) -> Result<ToolOut
         Ok(look) => Ok(ToolOutput {
             text: format!("{} The screen now: {}", output.text, look.text),
             image: look.image,
+            settled: false,
         }),
         Err(error) => {
             tracing::debug!(%error, "could not look after the action");

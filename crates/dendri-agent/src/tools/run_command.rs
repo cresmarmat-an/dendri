@@ -35,7 +35,7 @@ const SHELL: (&str, &[&str]) = ("sh", &["-c"]);
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: NAME,
-        description: "Run a terminal command (PowerShell on Windows) and get its output. Use it when a command is clearly faster or more reliable than clicking, such as reading a file, listing a folder or starting a program. The user may be asked to allow each command first.",
+        description: "Run a terminal command (PowerShell on Windows) and get its output. Use it when a command is clearly faster or more reliable than clicking, such as reading a file or listing a folder. To open an app, use open_app instead. The user may be asked to allow each command first.",
         kind: ToolKind::Command,
         schema: || {
             json!({

@@ -134,7 +134,11 @@ impl Provider for CodexCli {
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
-        let owned = run_args(&request.model, &self.bridge.display().to_string());
+        let owned = run_args(
+            &request.model,
+            self.settings.thinking.effort(),
+            &self.bridge.display().to_string(),
+        );
         let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         let prompt = format!(
             "{}\n\nRequest:\n{}",
@@ -225,9 +229,11 @@ fn usage_failure(detail: String) -> AgentError {
     }
 }
 
-/// The arguments for one headless run of `model` with Dendri's bridge at `bridge`.
-fn run_args(model: &str, bridge: &str) -> Vec<String> {
-    [
+/** The arguments for one headless run of `model` with Dendri's bridge at
+`bridge`. `effort` sets how long the model reasons; none leaves the CLI's own
+setting. The prompt comes last, on stdin. */
+fn run_args(model: &str, effort: Option<&str>, bridge: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
         "exec",
         "--json",
         "--skip-git-repo-check",
@@ -241,11 +247,15 @@ fn run_args(model: &str, bridge: &str) -> Vec<String> {
         &format!("mcp_servers.{SERVER_NAME}.command={bridge}"),
         "-c",
         &format!("mcp_servers.{SERVER_NAME}.default_tools_approval_mode=approve"),
-        "-",
     ]
     .iter()
     .map(|arg| (*arg).to_owned())
-    .collect()
+    .collect();
+    if let Some(effort) = effort {
+        args.extend(["-c".to_owned(), format!("model_reasoning_effort={effort}")]);
+    }
+    args.push("-".to_owned());
+    args
 }
 
 fn handle_line(line: &str, request: &RunRequest, reply: &mut String, failure: &mut Option<String>) {
@@ -334,7 +344,7 @@ mod tests {
 
     #[test]
     fn dendri_tools_are_approved_and_nothing_else_is_opened_up() {
-        let args = run_args("gpt-x", "C:/Dendri/dendri-bridge.exe");
+        let args = run_args("gpt-x", Some("low"), "C:/Dendri/dendri-bridge.exe");
         let configs: Vec<&str> = args
             .windows(2)
             .filter(|pair| pair[0] == "-c")
@@ -343,6 +353,7 @@ mod tests {
         assert!(configs.contains(&"approval_policy=never"));
         assert!(configs.contains(&"mcp_servers.dendri.command=C:/Dendri/dendri-bridge.exe"));
         assert!(configs.contains(&"mcp_servers.dendri.default_tools_approval_mode=approve"));
+        assert!(configs.contains(&"model_reasoning_effort=low"));
         let sandbox = args.iter().position(|arg| arg == "-s").unwrap();
         assert_eq!(
             args[sandbox + 1],

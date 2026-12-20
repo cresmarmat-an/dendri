@@ -8,6 +8,7 @@
 */
 
 mod alert;
+pub mod apps;
 mod capture;
 mod escape;
 mod frameless;

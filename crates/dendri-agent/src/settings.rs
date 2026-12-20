@@ -22,6 +22,8 @@ pub struct AgentSettings {
     pub follow_up_turns: usize,
     /// Minutes of quiet after which the next request starts a new conversation.
     pub follow_up_minutes: u64,
+    /// How long the model thinks before each step.
+    pub thinking: Thinking,
 }
 
 impl Default for AgentSettings {
@@ -34,12 +36,40 @@ impl Default for AgentSettings {
             byok: Vec::new(),
             follow_up_turns: 4,
             follow_up_minutes: 15,
+            thinking: Thinking::default(),
         }
     }
 }
 
 impl SettingsSection for AgentSettings {
     const KEY: &'static str = "agent";
+}
+
+/** How long the model thinks before each step. Every step of a task is one
+turn of the model, so less thinking per turn makes the whole task faster;
+desktop steps such as opening an app or clicking a button need little. */
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Thinking {
+    /// The least thinking the program allows for: fastest.
+    #[default]
+    Quick,
+    Balanced,
+    /// Whatever the program itself is set to, often its most thorough.
+    Thorough,
+}
+
+impl Thinking {
+    /** The effort level the CLIs take (`--effort` for Claude Code and
+    Antigravity, `model_reasoning_effort` for Codex), or none to leave the
+    program's own setting. */
+    pub fn effort(self) -> Option<&'static str> {
+        match self {
+            Self::Quick => Some("low"),
+            Self::Balanced => Some("medium"),
+            Self::Thorough => None,
+        }
+    }
 }
 
 /// One bring-your-own-key endpoint.

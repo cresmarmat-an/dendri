@@ -139,6 +139,14 @@ while the microphone is open, so Dendri never hears itself. Dendri also says the
 before an action and what went wrong. Settings, Voice picks voice and text or text only, the
 voice, its speed and volume, and has a sample button.
 
+Plain requests to open an app, such as "open Spotify" or "buksan mo ang Notepad", Dendri does
+itself the moment it hears them, without asking the model: it finds the app on the Start menu and
+opens it, as fast as clicking it. Anything more, such as "open Spotify and play my liked songs",
+goes to the model, which opens apps the same way in one step instead of through the Start menu
+or a terminal command. Settings, Models sets how long the model thinks before each step: Quick
+(the default) answers fastest and suits desktop tasks, Balanced thinks more and Thorough keeps
+the program's own setting.
+
 Settings, Models shows every usage limit each program has, live, with a meter, the share used
 and when it resets, read from the same place the program's own usage view reads it: Claude
 Code's `/usage` (5-hour, weekly and per-model limits, and extra usage when it is on), Codex's

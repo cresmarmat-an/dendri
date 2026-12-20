@@ -503,6 +503,7 @@ impl DendriApp {
             model: self.agent.model.clone(),
             prompt: self.recent.with_context(&prompt, fresh_for, Instant::now()),
             mode: self.control.mode,
+            quick: dendri_agent::quick::parse(&prompt),
         };
         match self.services.run(spec) {
             Ok(cancel) => {
