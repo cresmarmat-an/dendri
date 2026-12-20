@@ -15,7 +15,9 @@ Dendri lives at the edge of your screen as a little violet vinyl toy with a glow
 `Ctrl+Alt+Space`, and a prompt bar opens beside it. Type or say what you want, and the model
 you picked looks at the screen, then clicks, types and scrolls until the task is done. After
 every action it looks again, so it can tell whether the click landed and correct course, and
-the bubbles under the bar show what it is doing and what it sees. Dendri's own windows are
+the bubbles beside the bar stay short: one line for what it is doing now, its answer, the
+question before an action and anything that went wrong (Settings, Control can add a picture of
+what it sees). Every step is in the log. Dendri's own windows are
 hidden from every screenshot it takes unless you switch that on, so the model only sees your
 apps, and Dendri clicks with its own pointer while your mouse stays yours. Right-click Dendri to
 open Settings. Windows comes first; Linux, macOS, Android and iOS follow
@@ -126,9 +128,9 @@ reading English through the pronunciation dictionaries it was trained with. The 
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
-while the microphone is open, so Dendri never hears itself. Settings, Voice picks when replies
-are read (always, only after you talk, or never), the voice, its speed and volume, and has a
-sample button.
+while the microphone is open, so Dendri never hears itself. Dendri also says the question it asks
+before an action and what went wrong. Settings, Voice picks voice and text or text only, the
+voice, its speed and volume, and has a sample button.
 
 Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
 date" sends your last few requests and Dendri's answers along with the new one, so "it" means

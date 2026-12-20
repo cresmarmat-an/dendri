@@ -17,7 +17,7 @@ use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::events::{Notifier, UiEvent};
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
-use crate::narrator::{Narrator, SpeechSettings};
+use crate::narrator::{self, Narrator, SpeechSettings};
 use crate::page::Command;
 use crate::picker::Choice;
 use crate::pointer_layer::{LayerView, PointerLayer};
@@ -192,6 +192,7 @@ impl DendriApp {
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.finished(result),
             UiEvent::Approval { request, reply } => {
+                self.announce(&narrator::spoken_question(&request.summary));
                 self.conversation.ask(request, reply);
                 self.prompt.show_bar();
                 self.dock.wake();
@@ -241,7 +242,7 @@ impl DendriApp {
         {
             AfterHeard::Nothing => {}
             AfterHeard::Send => {
-                self.send_from(true);
+                self.send();
                 self.voice.handed(self.conversation.is_running());
             }
             AfterHeard::Add(words) => {
@@ -256,6 +257,10 @@ impl DendriApp {
     finished first, become a follow-up: sent on, unless the user stopped the run. */
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
+        if let Some(problem) = self.conversation.error.as_deref() {
+            let line = narrator::spoken_problem(problem);
+            self.announce(&line);
+        }
         self.remember_turn();
         let Some(words) = self.services.unheard() else {
             return;
@@ -267,7 +272,7 @@ impl DendriApp {
         self.conversation.draft = follow_up(&words);
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
         if self.ui_settings.voice_sends && !stopped {
-            self.send_from(true);
+            self.send();
         }
     }
 
@@ -336,12 +341,8 @@ impl DendriApp {
         self.look.apply(ctx);
     }
 
+    /// Starts a run with the draft, whether it was typed or said.
     fn send(&mut self) {
-        self.send_from(false);
-    }
-
-    /// Starts a run with the draft; `by_voice` when it was said rather than typed.
-    fn send_from(&mut self, by_voice: bool) {
         let prompt = self.conversation.draft.trim().to_owned();
         if prompt.is_empty() || self.conversation.is_running() {
             return;
@@ -359,8 +360,7 @@ impl DendriApp {
         };
         match self.services.run(spec) {
             Ok(cancel) => {
-                self.narrator
-                    .begin(self.speech.speaks(by_voice), &self.speech);
+                self.narrator.begin(self.speech.speaks(), &self.speech);
                 self.asked = prompt;
                 self.conversation.begin(cancel);
                 self.conversation.draft.clear();
@@ -436,6 +436,13 @@ impl DendriApp {
             dendri_desktop::exclude_own_windows_from_capture();
             dendri_desktop::guard_frameless_windows();
             self.last_shield = Some(Instant::now());
+        }
+    }
+
+    /// Says one line outside the reply, unless the microphone is open for a request.
+    fn announce(&mut self, line: &str) {
+        if !self.voice.is_listening() {
+            self.narrator.announce(line, &self.speech);
         }
     }
 
@@ -576,6 +583,7 @@ impl eframe::App for DendriApp {
             mode: self.control.mode,
             stop_keys: &stop_keys,
             voice_hotkey: &self.ui_settings.voice_hotkey,
+            show_glimpse: self.ui_settings.show_glimpse,
             setup_problem: self.services.bridge_error.as_deref(),
             anchor: self.dock.window_rect(&self.ui_settings),
             side: self.ui_settings.dock_side,

@@ -36,7 +36,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         widgets::caption(
             ui,
             look,
-            "Dendri reads its replies aloud as they come in. Code, tables and links stay on screen. Talk to it, press Esc twice or send something new to cut it off.",
+            "Dendri reads aloud everything it says as it comes in: answers, the questions it asks before acting and what went wrong. Code, tables and links stay on screen. Talk to it, press Esc twice or send something new to cut it off.",
         );
         ui.add_space(look.theme.spacing.normal);
 
@@ -44,17 +44,16 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         widgets::setting_row(
             ui,
             look,
-            "Speak replies",
-            "Only when I talk reads out answers to things you said, not things you typed.",
+            "Dendri replies with",
+            "Text only keeps Dendri quiet and shows everything in its bubbles.",
             |ui| {
                 widgets::segmented(
                     ui,
                     look,
                     &mut when,
                     &[
-                        (SpeakReplies::Always, "Always"),
-                        (SpeakReplies::AfterVoice, "When I talk"),
-                        (SpeakReplies::Never, "Never"),
+                        (SpeakReplies::Always, "Voice and text"),
+                        (SpeakReplies::Never, "Text only"),
                     ],
                 )
             },

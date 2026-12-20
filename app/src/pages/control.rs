@@ -168,6 +168,13 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             "Draws a small Dendri where it points, each click and the boxes it puts around things over your other apps. Your clicks pass through it.",
             |ui| widgets::toggle(ui, look, &mut ui_settings.show_pointer),
         );
+        widgets::setting_row(
+            ui,
+            look,
+            "Show what Dendri sees",
+            "Adds the last picture Dendri took of the screen to the bubbles while it works.",
+            |ui| widgets::toggle(ui, look, &mut ui_settings.show_glimpse),
+        );
         if ui_settings.show_pointer {
             widgets::setting_row(
                 ui,

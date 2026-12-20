@@ -206,7 +206,6 @@ pub struct Conversation {
     pub cancel: Option<CancellationToken>,
     /// Everything Dendri said this run, for runs whose provider only returns the end.
     pub reply: String,
-    pub notes: Vec<String>,
     /// What the program reported on the side, shown when a run ends with nothing.
     pub warnings: Vec<String>,
     pub feed: Vec<FeedItem>,
@@ -235,7 +234,6 @@ impl Conversation {
     /// Clears the last run's output before a new one starts.
     pub fn begin(&mut self, cancel: CancellationToken) {
         self.reply.clear();
-        self.notes.clear();
         self.warnings.clear();
         self.feed.clear();
         self.error = None;
@@ -285,7 +283,8 @@ impl Conversation {
     pub fn apply(&mut self, event: RunEvent) {
         match event {
             RunEvent::Text(text) => self.say(&text),
-            RunEvent::Note(note) => self.notes.push(note),
+            // Notes about the run, such as which model answered, belong in the log, not the feed.
+            RunEvent::Note(note) => tracing::info!(%note, "run note"),
             RunEvent::Warning(warning) => self.warnings.push(warning),
             RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {
                 summary,

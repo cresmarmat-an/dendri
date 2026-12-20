@@ -20,17 +20,24 @@ use serde::{Deserialize, Serialize};
 const CUT_SHORT: &str = "The rest is on screen.";
 /// Said by the sample button in Settings.
 const SAMPLE: &str = "Hello. This is how I'll sound when I answer you.";
+/// Said before an action when its own words would not read well aloud.
+const ASK_ON_SCREEN: &str = "May I go ahead? It's on screen.";
+/// Longest action or problem said aloud in full; longer ones are left on screen.
+const SPOKEN_LINE_CHARS: usize = 80;
 /// What a bare web address is read as.
 const LINK_WORDS: &str = "a link";
 
-/// When Dendri reads its replies aloud.
+/** Whether Dendri reads out what it says or only shows it. Settings saved
+when a third choice, reading out only answers to spoken requests, existed
+speak every answer now. */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeakReplies {
+    /// Voice and text.
     #[default]
+    #[serde(alias = "after_voice")]
     Always,
-    /// Only replies to something said out loud.
-    AfterVoice,
+    /// Text only.
     Never,
 }
 
@@ -61,7 +68,7 @@ impl Default for SpeechSettings {
             voice: String::new(),
             rate: 1.0,
             volume: 1.0,
-            spoken_limit_chars: 600,
+            spoken_limit_chars: 2000,
         }
     }
 }
@@ -71,13 +78,9 @@ impl SettingsSection for SpeechSettings {
 }
 
 impl SpeechSettings {
-    /// Whether a reply to this request is read out.
-    pub fn speaks(&self, by_voice: bool) -> bool {
-        match self.speak_replies {
-            SpeakReplies::Always => true,
-            SpeakReplies::AfterVoice => by_voice,
-            SpeakReplies::Never => false,
-        }
+    /// Whether Dendri reads out what it says.
+    pub fn speaks(&self) -> bool {
+        self.speak_replies == SpeakReplies::Always
     }
 
     fn delivery(&self) -> Delivery {
@@ -154,6 +157,15 @@ impl Narrator {
         }
     }
 
+    /** Reads out one line outside the reply, such as a question before an
+    action or why a run failed, unless Dendri only shows text. It waits behind
+    whatever is already being said. */
+    pub fn announce(&mut self, line: &str, settings: &SpeechSettings) {
+        if settings.speaks() {
+            self.speaker.say(line, &settings.delivery());
+        }
+    }
+
     /// Silences Dendri and reads no more of this reply.
     pub fn stop(&mut self) {
         self.active = false;
@@ -173,6 +185,35 @@ impl Narrator {
     /// True only while sound is playing, which is what the mascot's mouth follows.
     pub fn is_audible(&self) -> bool {
         self.speaker.is_audible()
+    }
+}
+
+/** The question before an action, as Dendri says it. Short summaries are
+asked in full; ones with codes, paths or coordinates point to the screen. */
+pub fn spoken_question(summary: &str) -> String {
+    let summary = summary.trim().trim_end_matches(['.', '?']);
+    let readable = summary.chars().count() <= SPOKEN_LINE_CHARS
+        && !summary.contains(['(', '`', '\\', '/', '{', '<', '|'])
+        && summary.chars().any(char::is_alphabetic);
+    if !readable {
+        return ASK_ON_SCREEN.to_owned();
+    }
+    let mut chars = summary.chars();
+    let lowered: String = chars
+        .next()
+        .map(|first| first.to_lowercase().chain(chars).collect())
+        .unwrap_or_default();
+    format!("May I {lowered}?")
+}
+
+/** What went wrong, as Dendri says it: the first sentence of the problem,
+or a pointer to the screen when that is long or technical. */
+pub fn spoken_problem(problem: &str) -> String {
+    let mut first = Vec::new();
+    split_sentences(&clean_line(problem.trim()), true, &mut first);
+    match first.into_iter().next() {
+        Some(sentence) if sentence.chars().count() <= SPOKEN_LINE_CHARS => sentence,
+        _ => "Something went wrong. It's on screen.".to_owned(),
     }
 }
 
@@ -406,14 +447,33 @@ mod tests {
     }
 
     #[test]
+    fn questions_and_problems_are_said_briefly() {
+        assert_eq!(spoken_question("Open Notepad."), "May I open Notepad?");
+        assert_eq!(
+            spoken_question("Move the pointer to (40, 50)"),
+            ASK_ON_SCREEN
+        );
+        assert_eq!(spoken_question("Run `cargo build`"), ASK_ON_SCREEN);
+        assert_eq!(spoken_question(""), ASK_ON_SCREEN);
+        assert_eq!(
+            spoken_problem("Choose a model in Settings > Models first. Then try again."),
+            "Choose a model in Settings > Models first."
+        );
+        assert_eq!(
+            spoken_problem(&"x".repeat(200)),
+            "Something went wrong. It's on screen."
+        );
+    }
+
+    #[test]
     fn who_hears_a_reply_follows_the_setting() {
         let mut settings = SpeechSettings::default();
-        assert!(settings.speaks(false));
-        settings.speak_replies = SpeakReplies::AfterVoice;
-        assert!(settings.speaks(true));
-        assert!(!settings.speaks(false));
+        assert!(settings.speaks());
         settings.speak_replies = SpeakReplies::Never;
-        assert!(!settings.speaks(true));
+        assert!(!settings.speaks());
+        // The old choice of speaking only after a spoken request now speaks every answer.
+        let old: SpeechSettings = toml::from_str("speak_replies = \"after_voice\"").unwrap();
+        assert_eq!(old.speak_replies, SpeakReplies::Always);
     }
 
     #[test]

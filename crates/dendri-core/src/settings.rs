@@ -44,6 +44,29 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
+    /** Loads the file like `load`, but a file that is not valid TOML, such as
+    one cut short by a power cut or a hand edit, is set aside beside it and
+    Dendri starts with defaults instead of not starting at all. Returns where
+    the broken file went, when one was set aside. */
+    pub fn load_or_recover(path: &Path) -> Result<(Self, Option<PathBuf>), SettingsError> {
+        match Self::load(path) {
+            Err(SettingsError::Parse { .. }) => {
+                let kept = path.with_extension("broken.toml");
+                fs::rename(path, &kept).map_err(|source| SettingsError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+                let store = Self {
+                    path: path.to_path_buf(),
+                    table: toml::Table::new(),
+                    dirty: false,
+                };
+                Ok((store, Some(kept)))
+            }
+            other => other.map(|store| (store, None)),
+        }
+    }
+
     /// Loads the file, or starts empty when it does not exist yet.
     pub fn load(path: &Path) -> Result<Self, SettingsError> {
         let table = match fs::read_to_string(path) {
@@ -161,6 +184,21 @@ mod tests {
             std::env::temp_dir().join(format!("dendri-settings-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir.join("settings.toml")
+    }
+
+    #[test]
+    fn a_broken_file_is_set_aside_and_defaults_load() {
+        let path = temp_file("broken");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "[sample\nenabled = tru").unwrap();
+        assert!(SettingsStore::load(&path).is_err());
+        let (store, kept) = SettingsStore::load_or_recover(&path).unwrap();
+        assert_eq!(store.get::<Sample>(), Sample::default());
+        let kept = kept.expect("the broken file is kept");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "[sample\nenabled = tru");
+        assert!(!path.exists());
+        let (_, again) = SettingsStore::load_or_recover(&path).unwrap();
+        assert!(again.is_none(), "a missing file is not broken");
     }
 
     #[test]

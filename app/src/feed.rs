@@ -1,7 +1,8 @@
 /*!
-    The activity feed under the prompt bar: separate bubbles for what Dendri
-    says and does, what it sees, voice and driving notices, and the question
-    it asks before an action, with yes and no under it.
+    The activity feed beside the prompt bar. It shows only what matters: one
+    short line for what Dendri is doing now, its answer, the question it asks
+    before an action with yes and no under it, problems, and voice and driving
+    notices. Every step and note stays in the log instead of piling up here.
 */
 
 use dendri_agent::ControlMode;
@@ -16,8 +17,6 @@ use crate::prompt_bar::PromptAction;
 use crate::state::{Conversation, FeedItem, Step, StepState, VoiceState};
 use crate::widgets::{self, BubbleTint, Tone};
 
-/// The feed keeps this many recent bubbles; older ones collapse into a count.
-const VISIBLE_ITEMS: usize = 6;
 /// Bubbles leave this share of the bar's width free on the far side.
 const BUBBLE_SHARE: f32 = 0.86;
 /// Long replies scroll inside their bubble past this height.
@@ -34,6 +33,8 @@ pub struct FeedView<'a> {
     /// How to stop Dendri, as the user would press it.
     pub stop_keys: &'a str,
     pub voice_hotkey: &'a str,
+    /// Shows the last picture of the screen while Dendri works.
+    pub show_glimpse: bool,
     /// No model is chosen yet, so the feed says how to pick one.
     pub needs_model: bool,
     /// A setup problem that stops runs from working, such as a missing helper program.
@@ -64,7 +65,9 @@ impl FeedMemory {
         feed.items(ui);
         // Dendri itself shows that it is thinking, so the feed draws no dots for it.
         if conversation.is_running() {
-            self.live_view(ui, &mut feed);
+            if view.show_glimpse {
+                self.live_view(ui, &mut feed);
+            }
             if view.mode == ControlMode::Autonomous {
                 feed.driving(ui);
             }
@@ -147,30 +150,29 @@ impl Feed<'_, '_> {
         look.arrival(ui.ctx(), id, look.theme.motion.normal)
     }
 
+    /** What Dendri is doing now, while it works, and its latest words. Earlier
+    steps and words stay in the log, so the feed never grows into a list. */
     fn items(&mut self, ui: &mut Ui) {
         let look = self.view.look;
         let conversation = self.view.conversation;
-        let feed = &conversation.feed;
-        let hidden = feed.len().saturating_sub(VISIBLE_ITEMS);
-        if feed.is_empty() && conversation.notes.is_empty() {
+        let current = conversation
+            .is_running()
+            .then(|| conversation.steps().next_back())
+            .flatten();
+        let latest = latest_words(conversation);
+        if current.is_none() && latest.is_none() {
             return;
         }
-        if hidden > 0 {
-            self.note(ui, "earlier", &format!("{hidden} earlier"));
-        } else {
-            ui.add_space(look.theme.spacing.normal);
-        }
-        for (index, item) in feed.iter().enumerate().skip(hidden) {
-            let appear = self.appear(ui, ("item", index));
-            let rect = match item {
-                FeedItem::Said(text) => self.said(ui, text, appear),
-                FeedItem::Step(step) => self.step(ui, step, appear),
-            };
+        ui.add_space(look.theme.spacing.normal);
+        if let Some(step) = current {
+            let appear = self.appear(ui, "status");
+            let rect = self.step(ui, step, appear);
             self.hits.push(rect);
         }
-        // Notes get their own fill too: bare text over the wallpaper would not read.
-        for (index, note) in conversation.notes.iter().enumerate() {
-            self.note(ui, &format!("note-{index}"), note);
+        if let Some((index, text)) = latest {
+            let appear = self.appear(ui, ("said", index));
+            let rect = self.said(ui, text, appear);
+            self.hits.push(rect);
         }
     }
 
@@ -385,6 +387,19 @@ impl Feed<'_, '_> {
         });
         answer
     }
+}
+
+/// Dendri's newest words in this run and where they sit in the feed, if it said anything.
+fn latest_words(conversation: &Conversation) -> Option<(usize, &str)> {
+    conversation
+        .feed
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, item)| match item {
+            FeedItem::Said(text) if !text.trim().is_empty() => Some((index, text.as_str())),
+            _ => None,
+        })
 }
 
 /** An icon and a line of text side by side, sized to the text so the bubble

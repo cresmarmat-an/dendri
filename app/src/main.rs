@@ -45,6 +45,8 @@ use crate::start_guard::{Pick, StartGuard};
 use crate::ui_settings::{RendererChoice, UiSettings};
 
 const LOG_FILE: &str = "dendri.log";
+/// The session before this one, kept when Dendri starts.
+const PREVIOUS_LOG_FILE: &str = "dendri.previous.log";
 const WINDOW_TITLE: &str = "Dendri";
 const FAILURE_TITLE: &str = "Dendri could not keep running";
 /// Per user session, so two people signed in to one PC each get their own Dendri.
@@ -108,8 +110,14 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
         }
     };
 
-    let settings =
-        SettingsStore::load(&paths.settings_file()).context("could not read settings")?;
+    let (settings, broken) = SettingsStore::load_or_recover(&paths.settings_file())
+        .context("could not read settings")?;
+    if let Some(kept) = broken {
+        tracing::warn!(
+            kept = %kept.display(),
+            "the settings file was damaged; it was set aside and Dendri started with defaults"
+        );
+    }
     let theme = Theme::load(&paths.theme_file()).unwrap_or_else(|error| {
         tracing::warn!(%error, "theme file has a problem; using the built-in look");
         Theme::built_in()
@@ -352,6 +360,11 @@ fn start_logging(paths: &AppPaths) {
     let log_path = log_dir.join(LOG_FILE);
     // A forced run is usually the relaunch, which keeps the first attempt's lines.
     let append = std::env::var_os(RENDERER_ENV).is_some();
+    if !append {
+        /* The last session's log is kept beside the new one, so a problem is
+        still there to read after Dendri is started again. */
+        let _ = std::fs::rename(&log_path, log_dir.join(PREVIOUS_LOG_FILE));
+    }
     let opened = std::fs::create_dir_all(&log_dir).and_then(|()| {
         OpenOptions::new()
             .create(true)

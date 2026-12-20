@@ -58,6 +58,8 @@ pub struct PromptView<'a> {
     /// How to stop Dendri, as the user would press it.
     pub stop_keys: &'a str,
     pub voice_hotkey: &'a str,
+    /// Shows what Dendri sees while it works.
+    pub show_glimpse: bool,
     /// A setup problem that stops runs from working, shown until it is fixed.
     pub setup_problem: Option<&'a str>,
     /// Dendri's window and side, to sit beside it.
@@ -224,6 +226,7 @@ impl PromptBar {
             mode: view.mode,
             stop_keys: view.stop_keys,
             voice_hotkey: view.voice_hotkey,
+            show_glimpse: view.show_glimpse,
             needs_model: view.agent.provider.is_empty() || view.agent.model.is_empty(),
             setup_problem: view.setup_problem,
         };

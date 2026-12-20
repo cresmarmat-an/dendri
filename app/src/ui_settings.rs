@@ -89,6 +89,8 @@ pub struct UiSettings {
     pub hands_free_pause_secs: f32,
     /// Draws Dendri's pointer, clicks and highlights over other apps while it works.
     pub show_pointer: bool,
+    /// Shows the last picture of the screen Dendri took in the bubbles while it works.
+    pub show_glimpse: bool,
     /// Seconds a box Dendri draws around something stays on screen.
     pub highlight_secs: f32,
     pub renderer: RendererChoice,
@@ -146,6 +148,7 @@ impl Default for UiSettings {
             wake_phrase: "Hey Dendri".into(),
             hands_free_pause_secs: 2.0,
             show_pointer: true,
+            show_glimpse: false,
             highlight_secs: 8.0,
             renderer: RendererChoice::Wgpu,
             reduce_motion: false,

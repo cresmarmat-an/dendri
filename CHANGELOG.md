@@ -4,6 +4,9 @@
 
 ## 0.1.0
 
+- Quieter bubbles: beside the prompt bar Dendri shows one short line for what it is doing now, its answer, the question before an action and problems, instead of a growing list of every step and note. Steps and notes such as which model answered go to the log. The picture of what Dendri sees is off by default, with a switch in Settings, Control.
+- Dendri says everything it tells you: its answers, the question it asks before an action and what went wrong, in short spoken lines when the details are on screen. Settings, Voice now offers voice and text, or text only; the old choice of speaking only after a spoken request speaks every answer. Up to 2,000 characters of an answer are read before "The rest is on screen."
+- Sturdier for shipping: a damaged settings file is set aside as `settings.broken.toml` and Dendri starts with defaults instead of refusing to start, and the last session's log is kept as `dendri.previous.log`, so a problem is still there to read after a restart.
 - Faster: Dendri makes out your words in about two thirds of the time it took, by keeping the recognizer's working memory in place between words instead of copying it every word, and by using all but one of the processor's threads. Claude's replies now stream in word by word, so Dendri shows and starts saying the first sentence while the rest is still being written. The log times every stage, from the last words arriving to the first reply, the first action and each spoken line.
 - Smoother: Dendri glides from one pose into the next whenever its mood changes, and the new mood's rings, sound arcs and dots fade in, instead of everything jumping at once.
 - Dendri's antenna glows with your voice: the bead goes dim when you are quiet, brightens and swells as you talk louder, and light climbs the stalk from its head to the bead.
