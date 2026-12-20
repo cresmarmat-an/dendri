@@ -21,7 +21,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bridge::SERVER_NAME;
 use crate::cli;
@@ -126,9 +125,7 @@ impl Provider for CodexCli {
     async fn usage(&self) -> Result<UsageReading, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
-        tokio::time::timeout(cli::LIST_TIMEOUT, read_usage(&program, &self.runtime))
-            .await
-            .map_err(|_| usage_failure("timed out".into()))?
+        read_usage(&program, &self.runtime).await
     }
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
@@ -166,13 +163,7 @@ impl Provider for CodexCli {
 stays open until the answer comes, because the server stops reading at the
 end of input before it has answered. */
 async fn read_usage(program: &Path, working_dir: &Path) -> Result<UsageReading, AgentError> {
-    let mut child = cli::command(program, &["app-server"], working_dir)
-        .spawn()
-        .map_err(|error| cli::failure(program, error.to_string()))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| cli::failure(program, "no stdin"))?;
+    let mut probe = cli::Probe::start(program, &["app-server"], working_dir)?;
     let requests = [
         json!({ "id": 1, "method": "initialize", "params": { "clientInfo": {
             "name": "dendri", "version": env!("CARGO_PKG_VERSION") } } }),
@@ -181,27 +172,17 @@ async fn read_usage(program: &Path, working_dir: &Path) -> Result<UsageReading, 
             "params": { "excludeResetCreditDetails": true } }),
     ];
     for request in requests {
-        stdin.write_all(format!("{request}\n").as_bytes()).await?;
+        probe.send(&request.to_string()).await?;
     }
-    stdin.flush().await?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| cli::failure(program, "no stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
-    while let Some(line) = lines.next_line().await? {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if message.get("id").and_then(Value::as_u64) == Some(LIMITS_REQUEST) {
-            drop(stdin);
-            let _ = child.kill().await;
-            return limits_answer(&message).map_err(usage_failure);
-        }
-    }
-    Err(usage_failure(
-        "the app server ended without answering".into(),
-    ))
+    let message = probe
+        .answer(cli::LIST_TIMEOUT, |line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .filter(|message| message.get("id").and_then(Value::as_u64) == Some(LIMITS_REQUEST))
+        })
+        .await
+        .map_err(usage_failure)?;
+    limits_answer(&message).map_err(usage_failure)
 }
 
 /// The app server's answer: the limits, a note to sign in, or its error.

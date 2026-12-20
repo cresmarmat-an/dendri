@@ -132,7 +132,9 @@ pub struct ControlSettings {
     pub borrow_real_pointer: bool,
     /// Window classes or program names that take only real mouse input, such as games.
     pub real_input_apps: Vec<String>,
-    /// Window classes or program names that ignore posted mouse messages; Dendri tries UI Automation, then the real pointer.
+    /** More window classes or program names that ignore posted mouse
+    messages, beyond `AUTOMATION_ONLY_APPS`; Dendri tries UI Automation, then
+    the real pointer. */
     pub automation_only_apps: Vec<String>,
     /** Longest an action waits for Dendri's pointer to walk to its spot and press,
     in milliseconds. After that it goes ahead anyway. */
@@ -140,6 +142,24 @@ pub struct ControlSettings {
     /// How long Dendri waits for one app to answer UI Automation, in milliseconds.
     pub automation_timeout_ms: u32,
 }
+
+/** Window classes that ignore mouse messages posted to them, so Dendri goes
+from UI Automation straight to the real pointer instead of posting a click
+that does nothing and costs the model a step to notice: Store and WinUI
+apps, the Start menu, Chromium browsers and Electron apps (Chrome, Edge and
+the like), and File Explorer's file views. These always apply, whatever the
+settings file lists. */
+pub const AUTOMATION_ONLY_APPS: &[&str] = &[
+    "Windows.UI.Core.CoreWindow",
+    "ApplicationFrameInputSinkWindow",
+    "Microsoft.UI.Content.DesktopChildSiteBridge",
+    "Windows.UI.Input.InputSite.WindowClass",
+    "Windows.UI.Composition.DesktopWindowContentBridge",
+    "DesktopWindowXamlSource",
+    "Chrome_RenderWidgetHostHWND",
+    "Chrome_WidgetWin_1",
+    "DirectUIHWND",
+];
 
 impl Default for ControlSettings {
     fn default() -> Self {
@@ -170,14 +190,7 @@ impl Default for ControlSettings {
                 "LWJGL",
                 "YYGameMakerYY",
             ]),
-            automation_only_apps: names(&[
-                "Windows.UI.Core.CoreWindow",
-                "ApplicationFrameInputSinkWindow",
-                "Microsoft.UI.Content.DesktopChildSiteBridge",
-                "Windows.UI.Input.InputSite.WindowClass",
-                "Windows.UI.Composition.DesktopWindowContentBridge",
-                "DesktopWindowXamlSource",
-            ]),
+            automation_only_apps: Vec::new(),
             pointer_wait_ms: 2500,
             automation_timeout_ms: 2000,
         }

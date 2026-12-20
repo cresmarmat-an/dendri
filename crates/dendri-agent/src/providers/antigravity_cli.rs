@@ -15,16 +15,18 @@
 
     The request goes in on stdin as one stream-json event and the reply comes
     back as stream-json events, because plain print mode can drop its output
-    when stdout is a pipe.
+    when stdout is a pipe. That also lets the next request's CLI start ahead
+    of time and wait, so a request does not wait seconds for it to start.
 */
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::cli;
+use crate::cli::{self, WarmSlot};
 use crate::executor::Executor;
 use crate::mcp_config::{self, Installed};
 use crate::prompt::system_prompt;
@@ -53,6 +55,17 @@ const WORKSPACE_CONFIG: [&str; 2] = [".agents", "mcp_config.json"];
 const PERMISSION_SETTINGS: [&str; 3] = [".gemini", "antigravity-cli", "settings.json"];
 /// Lets the CLI call every Dendri tool without its own prompt; Dendri's gate still asks.
 const ALLOW_DENDRI: &str = "mcp(dendri/*)";
+/** A CLI started ahead of time is replaced after this long unused, so a
+change to the CLI or its sign-in since then is picked up. */
+const WARM_FOR: Duration = Duration::from_secs(20 * 60);
+/** Told to the model with every request. A run in the background cannot ask
+before the CLI's own tools, so the CLI refuses them and ends the run with no
+answer; Dendri's tools ask through Dendri instead. */
+const OWN_TOOLS_REFUSED: &str = "In this session only the `dendri` tools work. The program's own tools for running commands, reading or writing files and fetching web pages are refused and end the session with no answer, so never call them. For a terminal command use dendri's `run_command`, which asks the user when needed; to see what is open, take a screenshot.";
+/// Part of what the CLI writes when it refuses one of its own tools in a background run.
+const HEADLESS_REFUSAL: &str = "headless mode cannot prompt";
+/// What comes right before the refused tool's kind in that message.
+const REFUSED_KIND_BEFORE: &str = "required the \"";
 /// Words in the CLI's answer when it is older than `agy usage` (version 1.5.22).
 const TOO_OLD: &[&str] = &[
     "unknown command",
@@ -87,6 +100,8 @@ struct AntigravityCli {
     runtime: PathBuf,
     bridge: PathBuf,
     executor: Executor,
+    /// The CLI started ahead of time for the next request, if any.
+    warm: WarmSlot,
 }
 
 impl AntigravityCli {
@@ -96,11 +111,23 @@ impl AntigravityCli {
             runtime: context.paths.runtime_dir(),
             bridge: context.bridge_program.clone(),
             executor: context.executor.clone(),
+            warm: WarmSlot::new(WARM_FOR),
         }
     }
 
     fn program(&self) -> Result<PathBuf, AgentError> {
         cli::resolve(&self.settings, ID, PROGRAM)
+    }
+
+    /** Starts a CLI for `model` that waits on stdin for one request. The
+    request carries Dendri's instructions itself, so a CLI started before the
+    request is known serves it the same. */
+    fn start(&self, model: &str) -> Result<tokio::process::Child, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        let owned = run_args(model, self.settings.thinking.effort());
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        cli::spawn(cli::command(&program, &args, &self.runtime), &program)
     }
 
     /// Adds Dendri's tools to both of the CLI's configs; returns the files it changed.
@@ -224,24 +251,17 @@ impl Provider for AntigravityCli {
             let note = format!("Dendri could not add its tools to the Antigravity CLI: {error}");
             let _ = request.events.send(RunEvent::Note(note));
         }
+        let child = self
+            .warm
+            .take(&request.model, || self.start(&request.model))
+            .await?;
         let prompt = format!(
-            "{}\n\nRequest:\n{}",
+            "{}\n{OWN_TOOLS_REFUSED}\n\nRequest:\n{}",
             system_prompt(&self.settings.custom_instructions, &request.memory),
             request.prompt
         );
         let mut input = json!({ "event": "user", "message": { "content": prompt } }).to_string();
         input.push('\n');
-        let mut args = vec![
-            "--model",
-            request.model.as_str(),
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-        ];
-        if let Some(effort) = self.settings.thinking.effort() {
-            args.extend(["--effort", effort]);
-        }
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut stream = Stream::default();
@@ -249,18 +269,70 @@ impl Provider for AntigravityCli {
             input: &input,
             keep_input_open: true,
         };
-        let streamed = cli::stream_session(
-            cli::command(&program, &args, &self.runtime),
-            &program,
-            session,
-            &request.cancel,
-            |line| stream.line(line, &request),
-        )
+        let streamed = cli::stream_child(child, &program, session, &request.cancel, |line| {
+            stream.line(line, &request)
+        })
         .await;
         forward.abort();
+        // The next request finds a CLI already started.
+        self.warm_up(&request.model).await;
         let Stream { reply, failure, .. } = stream;
+        let (streamed, failure) = match streamed {
+            Ok(stderr) => match refused_tool(&stderr) {
+                Some(kind) => (Ok(String::new()), failure.or(Some(refused_message(&kind)))),
+                None => (Ok(stderr), failure),
+            },
+            Err(error) => (Err(error), failure),
+        };
         cli::settle(&program, &request.events, streamed, failure, reply)
     }
+
+    async fn warm_up(&self, model: &str) {
+        if model.is_empty() {
+            return;
+        }
+        self.warm.fill(model, || self.start(model)).await;
+    }
+}
+
+/** The arguments for one run of `model`: one stream-json request in on
+stdin, stream-json events out. `effort` sets how long the model thinks; none
+leaves the CLI's own setting. */
+fn run_args(model: &str, effort: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--model",
+        model,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    if let Some(effort) = effort {
+        args.extend(["--effort".to_owned(), effort.to_owned()]);
+    }
+    args
+}
+
+/** Which of its own tools the CLI refused, from what it writes when a headless
+run reaches for one: `a tool required the "read_file" permission that
+headless mode cannot prompt for`. */
+fn refused_tool(stderr: &str) -> Option<String> {
+    if !stderr.contains(HEADLESS_REFUSAL) {
+        return None;
+    }
+    let after = stderr.split(REFUSED_KIND_BEFORE).nth(1)?;
+    let kind = after.split('"').next()?.trim();
+    (!kind.is_empty()).then(|| kind.to_owned())
+}
+
+/// What went wrong when the CLI refused one of its own tools, in plain words.
+fn refused_message(kind: &str) -> String {
+    format!(
+        "The Antigravity CLI stopped because its model reached for its own \"{kind}\" tool, which a run in the background cannot ask you about. Ask again: Dendri tells it to use only Dendri's tools."
+    )
 }
 
 /// What a run has streamed back so far.
@@ -506,5 +578,24 @@ mod tests {
         );
         let report = r#"{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}"#;
         assert_eq!(usage_answer(report, "").unwrap().limits().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_own_tool_is_named_in_plain_words() {
+        let stderr = "jetski: no output produced \u{2014} a tool required the \"read_file\" permission that headless mode cannot prompt for, so it was auto-denied.";
+        assert_eq!(refused_tool(stderr).as_deref(), Some("read_file"));
+        assert!(refused_message("read_file").contains("\"read_file\" tool"));
+        assert!(refused_tool("some other warning").is_none());
+        assert!(refused_tool("").is_none());
+    }
+
+    #[test]
+    fn effort_goes_with_the_model_when_set() {
+        let quick = run_args("gemini-x", Some("low"));
+        let at = quick.iter().position(|arg| arg == "--effort").unwrap();
+        assert_eq!(quick[at + 1], "low");
+        assert!(!run_args("gemini-x", None)
+            .iter()
+            .any(|arg| arg == "--effort"));
     }
 }

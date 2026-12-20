@@ -11,14 +11,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bridge::SERVER_NAME;
-use crate::cli::{self, Flow, Session, LIST_TIMEOUT};
+use crate::cli::{self, Flow, Session, WarmSlot, LIST_TIMEOUT};
 use crate::executor::Executor;
 use crate::prompt::{system_prompt, with_notes};
 use crate::provider::{
@@ -53,23 +52,7 @@ struct ClaudeCli {
     bridge: PathBuf,
     executor: Executor,
     /// The CLI started ahead of time for the next request, if any.
-    warm: tokio::sync::Mutex<Option<Warm>>,
-}
-
-/// A CLI that has started and waits on stdin for a request.
-struct Warm {
-    child: tokio::process::Child,
-    model: String,
-    started: Instant,
-}
-
-impl Warm {
-    /// Whether it can take a request for `model` now.
-    fn ready_for(&mut self, model: &str) -> bool {
-        self.model == model
-            && self.started.elapsed() < WARM_FOR
-            && matches!(self.child.try_wait(), Ok(None))
-    }
+    warm: WarmSlot,
 }
 
 impl ClaudeCli {
@@ -79,7 +62,7 @@ impl ClaudeCli {
             runtime: context.paths.runtime_dir(),
             bridge: context.bridge_program.clone(),
             executor: context.executor.clone(),
-            warm: tokio::sync::Mutex::new(None),
+            warm: WarmSlot::new(WARM_FOR),
         }
     }
 
@@ -105,7 +88,7 @@ impl ClaudeCli {
     }
 
     /// Starts a CLI for `model` that waits on stdin for one request.
-    fn start(&self, model: &str) -> Result<Warm, AgentError> {
+    fn start(&self, model: &str) -> Result<tokio::process::Child, AgentError> {
         let program = self.program()?;
         let (mcp, prompt_file) = self.write_run_files()?;
         let owned = run_args(
@@ -115,28 +98,7 @@ impl ClaudeCli {
             &prompt_file.display().to_string(),
         );
         let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let child = cli::spawn(cli::command(&program, &args, &self.runtime), &program)?;
-        Ok(Warm {
-            child,
-            model: model.to_owned(),
-            started: Instant::now(),
-        })
-    }
-
-    /// The CLI started ahead of time for `model` when it is still good, else a new one.
-    async fn take_ready(&self, model: &str) -> Result<tokio::process::Child, AgentError> {
-        let taken = self.warm.lock().await.take();
-        if let Some(mut warm) = taken {
-            if warm.ready_for(model) {
-                tracing::info!(
-                    waited_ms = warm.started.elapsed().as_millis(),
-                    "using the Claude CLI started ahead of time"
-                );
-                return Ok(warm.child);
-            }
-            // A stale one is dropped here, which ends its process.
-        }
-        Ok(self.start(model)?.child)
+        cli::spawn(cli::command(&program, &args, &self.runtime), &program)
     }
 }
 
@@ -175,28 +137,21 @@ impl Provider for ClaudeCli {
     async fn models(&self) -> Result<Vec<ModelInfo>, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
-        tokio::time::timeout(LIST_TIMEOUT, list_models(&program, &self.runtime))
-            .await
-            .map_err(|_| AgentError::ModelList {
-                source_name: PROGRAM.into(),
-                detail: "timed out".into(),
-            })?
+        list_models(&program, &self.runtime).await
     }
 
     async fn usage(&self) -> Result<UsageReading, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
-        tokio::time::timeout(LIST_TIMEOUT, read_usage(&program, &self.runtime))
-            .await
-            .map_err(|_| AgentError::UsageCheck {
-                source_name: PROGRAM.into(),
-                detail: "timed out".into(),
-            })?
+        read_usage(&program, &self.runtime).await
     }
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
-        let child = self.take_ready(&request.model).await?;
+        let child = self
+            .warm
+            .take(&request.model, || self.start(&request.model))
+            .await?;
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut reply = String::new();
@@ -228,14 +183,7 @@ impl Provider for ClaudeCli {
         if model.is_empty() {
             return;
         }
-        let mut slot = self.warm.lock().await;
-        if slot.as_mut().is_some_and(|warm| warm.ready_for(model)) {
-            return;
-        }
-        match self.start(model) {
-            Ok(warm) => *slot = Some(warm),
-            Err(error) => tracing::warn!(%error, "could not start the Claude CLI ahead of time"),
-        }
+        self.warm.fill(model, || self.start(model)).await;
     }
 }
 
@@ -363,17 +311,12 @@ fn user_message(text: &str) -> String {
 }
 
 async fn list_models(program: &Path, working_dir: &Path) -> Result<Vec<ModelInfo>, AgentError> {
-    let event = ask(
-        program,
-        working_dir,
-        "dendri-models",
-        json!({ "subtype": "initialize" }),
-    )
-    .await?
-    .ok_or_else(|| AgentError::ModelList {
-        source_name: PROGRAM.into(),
-        detail: "the CLI exited without listing models; run `claude` once to sign in".into(),
-    })?;
+    let event = ask(program, working_dir, None)
+        .await
+        .map_err(|detail| AgentError::ModelList {
+            source_name: PROGRAM.into(),
+            detail: format!("{detail}; run `claude` once to sign in"),
+        })?;
     parse_models(&event)
 }
 
@@ -385,23 +328,22 @@ async fn read_usage(program: &Path, working_dir: &Path) -> Result<UsageReading, 
         detail,
     };
     let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
-    let event = ask(program, working_dir, "dendri-usage", request)
-        .await?
-        .ok_or_else(|| {
-            failed("the CLI exited without answering; run `claude` once to sign in".into())
-        })?;
+    let event = ask(program, working_dir, Some(request))
+        .await
+        .map_err(failed)?;
     let response = event.get("response").unwrap_or(&Value::Null);
     usage::from_claude_usage(response).map_err(failed)
 }
 
-/** Sends one control request to a CLI started for nothing else, and returns
-its `control_response`, or nothing when the CLI ends without one. */
-async fn ask(
-    program: &Path,
-    working_dir: &Path,
-    request_id: &str,
-    request: Value,
-) -> Result<Option<Value>, AgentError> {
+/// The request id of the `initialize` control request every session opens with.
+const INITIALIZE_ID: &str = "dendri-initialize";
+/// The request id of the one request asked after it.
+const QUESTION_ID: &str = "dendri-question";
+
+/** Opens a session on a CLI started for nothing else, the way Claude Code's
+own SDK does, with `initialize`, then sends `request` if there is one, and
+returns the `control_response` to the last request sent. */
+async fn ask(program: &Path, working_dir: &Path, request: Option<Value>) -> Result<Value, String> {
     let args = [
         "-p",
         "--input-format",
@@ -411,37 +353,40 @@ async fn ask(
         "--verbose",
         "--strict-mcp-config",
     ];
-    let mut child = cli::command(program, &args, working_dir)
-        .spawn()
-        .map_err(|error| cli::failure(program, error.to_string()))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| cli::failure(program, "no stdin"))?;
-    let line = json!({ "type": "control_request", "request_id": request_id, "request": request });
-    stdin.write_all(format!("{line}\n").as_bytes()).await?;
-    stdin.flush().await?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| cli::failure(program, "no stdout"))?;
-    let mut lines = BufReader::new(stdout).lines();
-    while let Some(line) = lines.next_line().await? {
-        let Ok(event) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        let answers = event.get("type").and_then(Value::as_str) == Some("control_response")
-            && event
-                .pointer("/response/request_id")
-                .and_then(Value::as_str)
-                == Some(request_id);
-        if answers {
-            drop(stdin);
-            let _ = child.kill().await;
-            return Ok(Some(event));
+    let mut probe =
+        cli::Probe::start(program, &args, working_dir).map_err(|error| error.to_string())?;
+    let initialize = json!({ "type": "control_request", "request_id": INITIALIZE_ID,
+        "request": { "subtype": "initialize" } });
+    probe
+        .send(&initialize.to_string())
+        .await
+        .map_err(|error| error.to_string())?;
+    let wanted = match request {
+        Some(request) => {
+            let line =
+                json!({ "type": "control_request", "request_id": QUESTION_ID, "request": request });
+            probe
+                .send(&line.to_string())
+                .await
+                .map_err(|error| error.to_string())?;
+            QUESTION_ID
         }
-    }
-    Ok(None)
+        None => INITIALIZE_ID,
+    };
+    probe
+        .answer(LIST_TIMEOUT, |line| answer_to(line, wanted))
+        .await
+}
+
+/// The `control_response` in a line of output, when it answers request `id`.
+fn answer_to(line: &str, id: &str) -> Option<Value> {
+    let event = serde_json::from_str::<Value>(line).ok()?;
+    let answers = event.get("type").and_then(Value::as_str) == Some("control_response")
+        && event
+            .pointer("/response/request_id")
+            .and_then(Value::as_str)
+            == Some(id);
+    answers.then_some(event)
 }
 
 fn parse_models(event: &Value) -> Result<Vec<ModelInfo>, AgentError> {
@@ -571,5 +516,14 @@ mod tests {
     #[test]
     fn missing_model_list_is_an_error() {
         assert!(parse_models(&json!({ "type": "control_response" })).is_err());
+    }
+
+    #[test]
+    fn only_the_answer_to_the_request_counts() {
+        let line = r#"{"type":"control_response","response":{"subtype":"success","request_id":"dendri-question","response":{}}}"#;
+        assert!(answer_to(line, QUESTION_ID).is_some());
+        assert!(answer_to(line, INITIALIZE_ID).is_none());
+        assert!(answer_to(r#"{"type":"system"}"#, QUESTION_ID).is_none());
+        assert!(answer_to("not json", QUESTION_ID).is_none());
     }
 }

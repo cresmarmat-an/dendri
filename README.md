@@ -53,7 +53,7 @@ as soon as your CLI or API offers it.
 | --- | --- |
 | Claude | The [Claude Code](https://code.claude.com/docs) CLI (`claude`), signed in |
 | OpenAI | The [Codex](https://github.com/openai/codex) CLI (`codex`), signed in |
-| Gemini | The Antigravity CLI (`agy`), signed in. Dendri adds its own tools to the CLI's MCP config the first time, after backing the file up |
+| Gemini | The Antigravity CLI (`agy`), signed in. Dendri adds its own tools to the CLI's MCP config the first time, after backing the file up. A background run cannot ask you about the CLI's own file and terminal tools, so Dendri has the model use Dendri's tools instead, and names the tool if the CLI still stops for one |
 | Your own API key | An Anthropic key, or a key for any OpenAI-compatible API. Keys are kept in Windows Credential Manager |
 
 On first launch Dendri finds the CLIs you have installed and picks the first model one of them
@@ -87,7 +87,10 @@ down, and a drag starts once it has a grip and ends when it lets go. It walks ho
 task ends, and shows its listening rings while it waits for your yes. Walks take under a
 second, and an action never waits more than 2.5 seconds for it. It works controls through Windows UI Automation (press, toggle, select, expand,
 scroll and set text) and sends the click or wheel to the window itself where a control has no
-such pattern, so you can keep working while it does. Games and engine canvases such as Unity,
+such pattern, so you can keep working while it does. Browsers and apps built on them (Chrome,
+Edge, Electron apps), File Explorer, the Start menu and Store apps ignore a click sent to their
+window, so there Dendri uses UI Automation and, where a control has no pattern, borrows your
+pointer at once instead of first sending a click that does nothing. Games and engine canvases such as Unity,
 Unreal, SDL, GLFW and Source only take real mouse input, and every drag needs it too. For those,
 Dendri borrows your pointer for a moment, says so in its bubble and puts it back exactly where
 it was; moving the mouse during that moment takes it back and stops the task. The lists of
@@ -140,7 +143,9 @@ after the wake phrase goes to Windows' online speech recognition, just like push
 Dendri talks back. Replies are read aloud as they come in, in Dendri's own young voice, while
 Dendri's mouth and antenna move with the sound. The voice runs offline on your PC with no
 account or key: it is the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app,
-reading English through the pronunciation dictionaries it was trained with. The voices that ship
+reading English through the pronunciation dictionaries it was trained with. A long sentence is
+made in pieces cut at its commas, so Dendri starts talking after the first few words are ready
+instead of the whole sentence, and the log gives each piece's making time against its length. The voices that ship
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
@@ -152,7 +157,8 @@ Plain requests to open an app, such as "open Spotify" or "buksan mo ang Notepad"
 itself the moment it hears them, without asking the model: it finds the app on the Start menu and
 opens it, as fast as clicking it. Anything more, such as "open Spotify and play my liked songs",
 goes to the model, which opens apps the same way in one step instead of through the Start menu
-or a terminal command. Settings, Models sets how long the model thinks before each step: Quick
+or a terminal command. The Claude Code and Antigravity CLIs are started ahead of the next
+request and wait, already loaded, so a request does not wait for them to start. Settings, Models sets how long the model thinks before each step: Quick
 (the default) answers fastest and suits desktop tasks, Balanced thinks more and Thorough keeps
 the program's own setting.
 
@@ -162,7 +168,9 @@ Code's `/usage` (5-hour, weekly and per-model limits, and extra usage when it is
 `/status` limits (its 5-hour and weekly windows, and credits) and Antigravity's `/usage` panel
 (5-hour and weekly limits for each model group). Dendri asks each program every minute while the
 page is open, and the program you use every 10 minutes and right after each request. An API key
-shows the limits its API sends with each reply. When a program cannot say, for example Claude
+shows the limits its API sends with each reply. Each answer has 25 seconds, and when a program
+does not answer in time the page shows the last thing it printed, such as a sign-in or update
+message. When a program cannot say, for example Claude
 Code signed in with an API key or Codex not signed in, the page says why rather than guessing.
 When a limit gets close or is reached, Dendri tells you once, on screen and aloud, with when it
 resets.

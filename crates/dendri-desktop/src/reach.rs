@@ -34,8 +34,8 @@ pub struct WindowAt {
 
 impl WindowAt {
     /// Whether any of `names` is this window's class or program, ignoring case.
-    pub fn matches(&self, names: &[String]) -> bool {
-        names.iter().map(|name| name.trim()).any(|name| {
+    pub fn matches<S: AsRef<str>>(&self, names: &[S]) -> bool {
+        names.iter().map(|name| name.as_ref().trim()).any(|name| {
             !name.is_empty()
                 && (name.eq_ignore_ascii_case(&self.class)
                     || name.eq_ignore_ascii_case(&self.program))
@@ -1164,9 +1164,9 @@ mod tests {
             class: "UnityWndClass".into(),
             program: "Game".into(),
         };
-        assert!(window.matches(&["unitywndclass".into()]));
-        assert!(window.matches(&[" game ".into()]));
-        assert!(!window.matches(&["chrome".into(), String::new()]));
+        assert!(window.matches(&["unitywndclass"]));
+        assert!(window.matches(&[" game "]));
+        assert!(!window.matches(&[String::from("chrome"), String::new()]));
     }
 
     #[test]

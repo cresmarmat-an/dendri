@@ -6,10 +6,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -289,6 +290,177 @@ pub fn settle(
         let _ = events.send(RunEvent::Warning(format!("{}: {stderr}", name_of(program))));
     }
     Ok(reply)
+}
+
+/**
+    A program started ahead of time for the next request, already loaded and
+    waiting on stdin, so a request starts at once instead of waiting for it to
+    start. One is kept per provider, for the model it was started with, and
+    replaced after `keep_for` unused so a change to the program or its sign-in
+    since then is picked up.
+*/
+pub struct WarmSlot {
+    slot: tokio::sync::Mutex<Option<Warm>>,
+    keep_for: Duration,
+}
+
+struct Warm {
+    child: Child,
+    /// What it was started for, such as the model; a request for anything else starts afresh.
+    key: String,
+    started: Instant,
+}
+
+impl Warm {
+    fn ready_for(&mut self, key: &str, keep_for: Duration) -> bool {
+        self.key == key
+            && self.started.elapsed() < keep_for
+            && matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl WarmSlot {
+    pub fn new(keep_for: Duration) -> Self {
+        Self {
+            slot: tokio::sync::Mutex::new(None),
+            keep_for,
+        }
+    }
+
+    /** The program started ahead for `key` when it is still good, else one
+    from `start`. A stale one is dropped, which ends its process. */
+    pub async fn take(
+        &self,
+        key: &str,
+        start: impl FnOnce() -> Result<Child, AgentError>,
+    ) -> Result<Child, AgentError> {
+        let taken = self.slot.lock().await.take();
+        if let Some(mut warm) = taken {
+            if warm.ready_for(key, self.keep_for) {
+                tracing::info!(
+                    waited_ms = warm.started.elapsed().as_millis(),
+                    "using a program started ahead of time"
+                );
+                return Ok(warm.child);
+            }
+        }
+        start()
+    }
+
+    /// Starts a program for `key` unless one is already waiting for it.
+    pub async fn fill(&self, key: &str, start: impl FnOnce() -> Result<Child, AgentError>) {
+        let mut slot = self.slot.lock().await;
+        if slot
+            .as_mut()
+            .is_some_and(|warm| warm.ready_for(key, self.keep_for))
+        {
+            return;
+        }
+        match start() {
+            Ok(child) => {
+                *slot = Some(Warm {
+                    child,
+                    key: key.to_owned(),
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => tracing::warn!(%error, "could not start a program ahead of time"),
+        }
+    }
+}
+
+/**
+    A program started to answer one question: requests go in on stdin and the
+    answer is picked out of stdout line by line. Its stderr is read on the
+    side, because a program that fills an unread stderr pipe stops until
+    someone reads it, which looks like a program that never answers. What it
+    wrote there explains an answer that never came.
+*/
+pub struct Probe {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Lines<BufReader<ChildStdout>>,
+    stderr: JoinHandle<String>,
+}
+
+impl Probe {
+    pub fn start(program: &Path, args: &[&str], working_dir: &Path) -> Result<Self, AgentError> {
+        let mut child = command(program, args, working_dir)
+            .spawn()
+            .map_err(|error| failure(program, error.to_string()))?;
+        let stdin = child.stdin.take();
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| failure(program, "no stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| failure(program, "no stderr"))?;
+        let stderr = tokio::spawn(async move {
+            let mut collected = String::new();
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                collected.push_str(&line);
+                collected.push('\n');
+            }
+            collected
+        });
+        Ok(Self {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            stderr,
+        })
+    }
+
+    /// Writes one line to the program's stdin.
+    pub async fn send(&mut self, line: &str) -> Result<(), AgentError> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Ok(());
+        };
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.write_all(b"\n").await?;
+        stdin.flush().await?;
+        Ok(())
+    }
+
+    /** Reads stdout until `pick` finds the answer in a line, then stops the
+    program. Stdin stays open meanwhile, since some programs stop reading
+    their requests once it closes. Fails with the reason, and the end of what
+    the program wrote to stderr, when it ends or `limit` passes first. */
+    pub async fn answer<T>(
+        mut self,
+        limit: Duration,
+        mut pick: impl FnMut(&str) -> Option<T>,
+    ) -> Result<T, String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        let outcome = loop {
+            match tokio::time::timeout_at(deadline, self.lines.next_line()).await {
+                Err(_) => break Err(format!("it did not answer within {} s", limit.as_secs())),
+                Ok(Err(error)) => break Err(format!("its output could not be read: {error}")),
+                Ok(Ok(None)) => break Err("it ended without answering".to_owned()),
+                Ok(Ok(Some(line))) => {
+                    if let Some(found) = pick(&line) {
+                        break Ok(found);
+                    }
+                }
+            }
+        };
+        drop(self.stdin.take());
+        let _ = self.child.kill().await;
+        let stderr = match tokio::time::timeout(DRAIN_AFTER_EXIT, self.stderr).await {
+            Ok(Ok(text)) => tail(&text),
+            _ => String::new(),
+        };
+        outcome.map_err(|reason| {
+            if stderr.is_empty() {
+                reason
+            } else {
+                format!("{reason}; it said: {stderr}")
+            }
+        })
+    }
 }
 
 /// The last few non-empty lines of a program's error output.

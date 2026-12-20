@@ -146,16 +146,24 @@ impl Speaker {
         Self { signals, state }
     }
 
-    /// Queues a line after anything already queued.
+    /** Queues a line after anything already queued. Dendri's own voice gets a
+    long line in pieces cut at commas and the like, so the first piece plays
+    while the rest is still being made. */
     pub fn say(&self, line: &str, delivery: &Delivery) {
         let line = line.trim();
         if line.is_empty() {
             return;
         }
-        // The thread only goes away if speech could not start, which was logged.
-        let _ = self
-            .signals
-            .send(Signal::Say(line.to_owned(), delivery.clamped()));
+        let delivery = delivery.clamped();
+        let parts = if wants_own(&delivery) {
+            pieces(line)
+        } else {
+            vec![line.to_owned()]
+        };
+        for part in parts {
+            // The thread only goes away if speech could not start, which was logged.
+            let _ = self.signals.send(Signal::Say(part, delivery.clone()));
+        }
     }
 
     /** Loads the voice `delivery` uses in the background, so the first line
@@ -179,6 +187,71 @@ impl Speaker {
     pub fn is_audible(&self) -> bool {
         self.state.audible.load(Ordering::Relaxed)
     }
+}
+
+/// Longest first piece of a line, in characters, so the first sound comes soon.
+const FIRST_PIECE_CHARS: usize = 60;
+/// Longest later piece; these are made while earlier ones play.
+const PIECE_CHARS: usize = 140;
+/// Shortest piece worth its own pause, so a line is never cut into scraps.
+const MIN_PIECE_CHARS: usize = 20;
+/// Marks a spoken line may be cut after, where a short pause already belongs.
+const CLAUSE_MARKS: &str = ",;:\u{2014}";
+
+/// Whether a delivery asks for Dendri's own voice rather than a Windows one.
+fn wants_own(delivery: &Delivery) -> bool {
+    delivery.voice.is_empty() || delivery.voice.starts_with(BUILT_IN_PREFIX)
+}
+
+/** Cuts a line into pieces Dendri's own voice can start on sooner: after a
+clause mark where it can, else at a space, never mid-word, and never leaving
+a piece shorter than `MIN_PIECE_CHARS`. Short lines stay whole. */
+fn pieces(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.trim().chars().collect();
+    let mut found = Vec::new();
+    let mut start = 0;
+    let mut limit = FIRST_PIECE_CHARS;
+    while chars.len() - start > limit {
+        let Some(cut) = cut_point(&chars, start, limit) else {
+            break;
+        };
+        found.push(
+            chars[start..=cut]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_owned(),
+        );
+        start = cut + 1;
+        while chars.get(start).is_some_and(|c| c.is_whitespace()) {
+            start += 1;
+        }
+        limit = PIECE_CHARS;
+    }
+    let rest: String = chars[start..].iter().collect();
+    if !rest.trim().is_empty() {
+        found.push(rest.trim().to_owned());
+    }
+    found
+}
+
+/// Where the piece starting at `start` ends: the index of its last character.
+fn cut_point(chars: &[char], start: usize, limit: usize) -> Option<usize> {
+    let fits = |at: usize| {
+        at + 1 - start >= MIN_PIECE_CHARS
+            && chars.len() - (at + 1) >= MIN_PIECE_CHARS
+            && chars.get(at + 1).is_some_and(|c| c.is_whitespace())
+    };
+    let window = start..(start + limit).min(chars.len());
+    window
+        .clone()
+        .rev()
+        .find(|&at| CLAUSE_MARKS.contains(chars[at]) && fits(at))
+        .or_else(|| {
+            window
+                .rev()
+                .find(|&at| !chars[at].is_whitespace() && fits(at))
+        })
 }
 
 /// One queued line and its audio once the maker has it.
@@ -282,7 +355,7 @@ mod imp {
     use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-    use super::{Delivery, Queue, Signal, SpeakingState, VoiceInfo, BUILT_IN_PREFIX};
+    use super::{wants_own, Delivery, Queue, Signal, SpeakingState, VoiceInfo};
 
     /// The language of Dendri's own voices.
     const BUILT_IN_LANGUAGE: &str = "en-US";
@@ -508,11 +581,6 @@ mod imp {
         }
     }
 
-    /// Whether a delivery asks for Dendri's own voice rather than a Windows one.
-    fn wants_own(delivery: &Delivery) -> bool {
-        delivery.voice.is_empty() || delivery.voice.starts_with(BUILT_IN_PREFIX)
-    }
-
     #[derive(Default)]
     struct Maker {
         engine: Option<Engine>,
@@ -537,9 +605,16 @@ mod imp {
                 if let Some(engine) = self.engine() {
                     match engine.speak(text, &delivery.voice, delivery.rate as f32) {
                         Ok(speech) => {
+                            let elapsed = started.elapsed();
+                            let audio_ms = speech.samples.len() as u64 * 1000
+                                / u64::from(speech.sample_rate.max(1));
+                            // Above 1.0 the voice is made slower than it plays.
+                            let realtime = elapsed.as_millis() as f64 / audio_ms.max(1) as f64;
                             tracing::info!(
                                 characters = text.chars().count(),
-                                elapsed_ms = started.elapsed().as_millis(),
+                                elapsed_ms = elapsed.as_millis(),
+                                audio_ms,
+                                realtime = format!("{realtime:.2}"),
                                 "made a spoken line"
                             );
                             return Some(dendri_voice::wav(&speech.samples, speech.sample_rate));
@@ -690,6 +765,39 @@ mod tests {
         queue.fill(99, Some(vec![9]));
         assert_eq!(queue.next_ready(), Some((vec![3], 0.8)));
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn long_lines_are_cut_after_clause_marks_and_short_ones_stay_whole() {
+        assert_eq!(pieces("  Done.  "), ["Done."]);
+        let line = "I opened the settings page for you, found the display section, \
+                    and turned the night light on so the screen is warmer tonight.";
+        let cut = pieces(line);
+        assert_eq!(cut[0], "I opened the settings page for you,");
+        assert!(cut.len() >= 2);
+        assert_eq!(cut.join(" "), line);
+        for piece in &cut {
+            assert!(piece.chars().count() >= MIN_PIECE_CHARS, "{piece:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_without_marks_is_cut_at_spaces_and_never_mid_word() {
+        let words = "word ".repeat(60);
+        let cut = pieces(&words);
+        assert!(cut[0].chars().count() <= FIRST_PIECE_CHARS);
+        assert!(cut
+            .iter()
+            .all(|piece| piece.split(' ').all(|w| w == "word")));
+        assert_eq!(cut.join(" "), words.trim());
+        let one_word = "a".repeat(200);
+        assert_eq!(pieces(&one_word), std::slice::from_ref(&one_word));
+    }
+
+    #[test]
+    fn numbers_with_commas_are_not_cut() {
+        let line = format!("{} 1,000,000 dollars were moved.", "Exactly ".repeat(7));
+        assert!(pieces(&line).iter().all(|piece| !piece.starts_with("000")));
     }
 
     #[test]

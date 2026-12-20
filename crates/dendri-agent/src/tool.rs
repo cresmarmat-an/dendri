@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::mark::Locate;
 use crate::memory::Memory;
 use crate::provider::Glimpse;
-use crate::settings::{ControlMode, ControlSettings};
+use crate::settings::{ControlMode, ControlSettings, AUTOMATION_ONLY_APPS};
 use crate::AgentError;
 
 /// Argument every acting tool takes: the model's reason, shown to the user live.
@@ -221,7 +221,9 @@ impl ToolContext {
         if window.matches(&self.control.real_input_apps) {
             return Ways::NONE;
         }
-        if window.matches(&self.control.automation_only_apps) {
+        if window.matches(&self.control.automation_only_apps)
+            || window.matches(AUTOMATION_ONLY_APPS)
+        {
             return Ways {
                 automation: true,
                 messages: false,
