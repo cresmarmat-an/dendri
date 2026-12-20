@@ -26,6 +26,8 @@ const OUTCOME_SECONDS: f32 = 2.8;
 at this rate, and the app stops waking the processor at the display's full
 refresh while nobody is using it. Everything else repaints every frame. */
 const RESTING_FRAME: Duration = Duration::from_millis(33);
+/// Speech peaks sit low on the microphone meter; this lifts them so a normal voice lights Dendri up.
+const HEAR_GAIN: f32 = 2.0;
 /// With reduced motion nothing loops, so a few frames a second are enough.
 const STILL_FRAME: Duration = Duration::from_millis(250);
 /// Below this reveal Dendri counts as fully tucked away.
@@ -70,6 +72,8 @@ pub struct Dock {
     grab: Option<Vec2>,
     last_used: Instant,
     mood: Mood,
+    /// The mood before this one, which Dendri eases out of.
+    previous: Mood,
     mood_since: Instant,
 }
 
@@ -83,6 +87,7 @@ impl Dock {
             grab: None,
             last_used: Instant::now(),
             mood: Mood::Idle,
+            previous: Mood::Idle,
             mood_since: Instant::now(),
         }
     }
@@ -270,11 +275,12 @@ impl Dock {
             view.speaking,
             look.theme.motion.fast,
         );
-        // Speech peaks sit low on the meter, so the level is lifted before use.
         let hear = look.glide(
             ctx,
             response.id.with("hear"),
-            view.conversation.mic_level.clamp(0.0, 1.0).sqrt(),
+            (view.conversation.mic_level * HEAR_GAIN)
+                .clamp(0.0, 1.0)
+                .sqrt(),
             look.theme.motion.fast,
         );
         let mull = look.ease(
@@ -285,6 +291,7 @@ impl Dock {
         );
         let mood = mood_for(view);
         if mood != self.mood {
+            self.previous = self.mood;
             self.mood = mood;
             self.mood_since = Instant::now();
         }
@@ -312,6 +319,7 @@ impl Dock {
         };
         let pose = Pose {
             mood,
+            previous: self.previous,
             time: look.clock(ctx),
             mood_age: if look.reduce_motion {
                 10.0

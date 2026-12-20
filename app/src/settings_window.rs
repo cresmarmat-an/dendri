@@ -148,6 +148,7 @@ impl SettingsWindow {
         );
         let pose = Pose {
             mood: Mood::Idle,
+            previous: Mood::Idle,
             time: look.clock(ui.ctx()),
             mood_age: 10.0,
             look: Point::new(0.4, 0.0),

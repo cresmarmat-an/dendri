@@ -71,6 +71,8 @@ pub struct Voice {
     loudest: f32,
     /// When this session started listening.
     started: Option<std::time::Instant>,
+    /// When the user stopped the session, to log how long the last words took.
+    stopped: Option<std::time::Instant>,
     /// Which recognizer the next session uses, from the user's settings.
     recognizer: Recognizer,
 }
@@ -109,6 +111,7 @@ impl Voice {
             meter: None,
             loudest: 0.0,
             started: None,
+            stopped: None,
             recognizer: Recognizer::default(),
         }
     }
@@ -154,6 +157,7 @@ impl Voice {
         self.meter = Some(MicMeter::start());
         self.loudest = 0.0;
         self.started = Some(std::time::Instant::now());
+        self.stopped = None;
         conversation.voice = VoiceState::Listening { hands_free };
     }
 
@@ -224,6 +228,7 @@ impl Voice {
             return;
         };
         listener.finish();
+        self.stopped = Some(std::time::Instant::now());
         conversation.mulling = false;
         if let VoiceState::Listening { hands_free } = conversation.voice {
             conversation.voice = VoiceState::Understanding { hands_free };
@@ -311,6 +316,12 @@ impl Voice {
                 conversation.voice = VoiceState::Off;
                 conversation.mic_level = 0.0;
                 conversation.mulling = false;
+                if let Some(stopped) = self.stopped.take() {
+                    tracing::info!(
+                        elapsed_ms = stopped.elapsed().as_millis(),
+                        "the last words arrived after listening stopped"
+                    );
+                }
                 let rest = self.unsent(&words);
                 if rest.is_empty() {
                     conversation.draft.clear();

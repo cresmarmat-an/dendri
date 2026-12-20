@@ -6,13 +6,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use dendri_agent::bridge::BridgeServer;
 use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
-    ProviderContext, ProviderStatus, RunRequest,
+    ProviderContext, ProviderStatus, RunEvent, RunRequest,
 };
 use dendri_core::AppPaths;
 use tokio::runtime::Runtime;
@@ -198,8 +198,12 @@ impl Services {
         self.executor.begin_run(cancel.clone());
         let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let forward = self.notifier.clone();
+        let started = Instant::now();
+        tracing::info!(provider = %spec.provider, model = %spec.model, "run started");
         let forwarding = self.runtime.spawn(async move {
+            let mut timing = RunTiming::default();
             while let Some(event) = receiver.recv().await {
+                timing.saw(&event, started);
                 forward.send(UiEvent::Run(event));
             }
         });
@@ -230,10 +234,40 @@ impl Services {
             if let Err(error) = &result {
                 tracing::warn!(%error, "run failed");
             }
+            tracing::info!(elapsed_ms = started.elapsed().as_millis(), "run ended");
             notifier.send(UiEvent::RunFinished(result));
         });
         Ok(cancel)
     }
+}
+
+/** Logs how long a run took to reach each first: the program saying it is
+ready, the first words, and the first action, so a slow answer shows where
+the time went. */
+#[derive(Default)]
+struct RunTiming {
+    note: bool,
+    text: bool,
+    tool: bool,
+}
+
+impl RunTiming {
+    fn saw(&mut self, event: &RunEvent, started: Instant) {
+        let first = match event {
+            RunEvent::Note(_) => first_time(&mut self.note, "the program is ready"),
+            RunEvent::Text(_) => first_time(&mut self.text, "first words of the reply"),
+            RunEvent::ToolStarted { .. } => first_time(&mut self.tool, "first action"),
+            _ => None,
+        };
+        if let Some(what) = first {
+            tracing::info!(elapsed_ms = started.elapsed().as_millis(), "{what}");
+        }
+    }
+}
+
+/// `what` the first time `seen` is false, and marks it seen.
+fn first_time(seen: &mut bool, what: &'static str) -> Option<&'static str> {
+    (!std::mem::replace(seen, true)).then_some(what)
 }
 
 /// The `dendri-bridge` program, installed next to the app.

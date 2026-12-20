@@ -98,8 +98,8 @@ handed over. Settings, General can switch to the speech recognition built into W
 Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
 first. While Dendri listens it comes out of the screen edge, leans toward the screen with a hand
-cupped to its head, its antenna perked and sound arcs flowing in, and its bead glows with your
-voice. Once you stop it shows its thinking look while it makes out your words, and the rings
+cupped to its head, its antenna perked and sound arcs flowing in, and its antenna lights up
+with your voice: the louder you talk, the brighter the bead and the higher the light climbs. Once you stop it shows its thinking look while it makes out your words, and the rings
 around the mic move with your voice too. If Windows' online speech recognition is off, the microphone is blocked, the
 microphone stays silent, or Windows hears sound but makes out no words, Dendri says which one,
 names the microphone it listened to and opens the right Windows settings page with one click.

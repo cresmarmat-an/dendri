@@ -533,10 +533,16 @@ mod imp {
         fn make(&mut self, text: &str, delivery: &Delivery) -> Option<Vec<u8>> {
             let own = wants_own(delivery);
             if own {
+                let started = std::time::Instant::now();
                 if let Some(engine) = self.engine() {
                     match engine.speak(text, &delivery.voice, delivery.rate as f32) {
                         Ok(speech) => {
-                            return Some(dendri_voice::wav(&speech.samples, speech.sample_rate))
+                            tracing::info!(
+                                characters = text.chars().count(),
+                                elapsed_ms = started.elapsed().as_millis(),
+                                "made a spoken line"
+                            );
+                            return Some(dendri_voice::wav(&speech.samples, speech.sample_rate));
                         }
                         Err(error) => tracing::warn!(%error, "Dendri's voice could not say a line"),
                     }

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::{DynValue, Tensor};
 
 use crate::config::{Hearing, VoiceConfig};
 use crate::{runtime, voice_dir, VoiceError};
@@ -29,6 +29,9 @@ const SELF_V_INPUT: &str = "in_n_layer_self_v_cache";
 const CROSS_K: &str = "n_layer_cross_k";
 const CROSS_V: &str = "n_layer_cross_v";
 const OFFSET_INPUT: &str = "offset";
+const LOGITS: &str = "logits";
+const SELF_K_OUTPUT: &str = "out_n_layer_self_k_cache";
+const SELF_V_OUTPUT: &str = "out_n_layer_self_v_cache";
 /// A phrase that repeats this many times in a row is the model looping, not speech.
 const LOOP_REPEATS: usize = 3;
 /// The longest phrase, in tokens, checked for looping.
@@ -110,18 +113,14 @@ impl Recognizer {
     pub fn understand(&mut self, audio: &[f32]) -> Result<Understood, VoiceError> {
         let features = self.mel.features(audio);
         let mel = Tensor::from_array(([1_usize, mel::BANDS, mel::FRAMES], features))?;
-        let outputs = self.encoder.run(ort::inputs![MEL_INPUT => mel])?;
-        let (cross_shape, cross_k) = outputs[0].try_extract_tensor::<f32>()?;
-        let cross_shape: Vec<usize> = cross_shape
-            .iter()
-            .map(|&size| size.max(0) as usize)
-            .collect();
-        let cross_k = cross_k.to_vec();
-        let (_, cross_v) = outputs[1].try_extract_tensor::<f32>()?;
-        let cross_v = cross_v.to_vec();
+        let mut outputs = self.encoder.run(ort::inputs![MEL_INPUT => mel])?;
+        let missing = || VoiceError::Model("the recognizer's encoder returned nothing".into());
+        let cross_k = outputs.remove(CROSS_K).ok_or_else(missing)?;
+        let cross_v = outputs.remove(CROSS_V).ok_or_else(missing)?;
         drop(outputs);
 
-        let mut step = Step::new(&self.layout, cross_shape, cross_k, cross_v);
+        // The first step finds the language and whether anything was said at all.
+        let mut step = Step::new(&self.layout, cross_k, cross_v)?;
         let first = step.run(&mut self.decoder, &[self.layout.start])?;
         let language = self.pick_language(&first);
         if chance(&first, self.layout.no_speech) > self.config.no_speech {
@@ -130,15 +129,17 @@ impl Recognizer {
                 language: language.0,
             });
         }
-
-        let mut step = step.restart();
-        let prompt = [
-            self.layout.start,
+        /* The cache already holds the start token, so the rest of the prompt
+        follows it. The model takes several tokens at once only from the start,
+        so they go one at a time. */
+        let mut logits = first;
+        for token in [
             language.1,
             self.layout.transcribe,
             self.layout.no_timestamps,
-        ];
-        let mut logits = step.run(&mut self.decoder, &prompt)?;
+        ] {
+            logits = step.run(&mut self.decoder, &[token])?;
+        }
         let mut said: Vec<i64> = Vec::new();
         while said.len() < self.config.max_tokens {
             let next = best(&logits);
@@ -176,63 +177,57 @@ impl Recognizer {
     }
 }
 
-/// The decoder's running state: its own attention cache and the encoder's output.
+/** The decoder's running state: its own attention cache and the encoder's
+output. Both stay as runtime values from one step to the next, since copying
+them out and back in every token costs far more than the step itself. */
 struct Step {
-    self_shape: [usize; 4],
-    self_k: Vec<f32>,
-    self_v: Vec<f32>,
-    cross_shape: Vec<usize>,
-    cross_k: Vec<f32>,
-    cross_v: Vec<f32>,
+    self_k: DynValue,
+    self_v: DynValue,
+    cross_k: DynValue,
+    cross_v: DynValue,
     offset: i64,
 }
 
 impl Step {
-    fn new(layout: &Layout, cross_shape: Vec<usize>, cross_k: Vec<f32>, cross_v: Vec<f32>) -> Self {
-        let self_shape = [layout.layers, 1, layout.context, layout.width];
-        let size = self_shape.iter().product();
-        Self {
-            self_shape,
-            self_k: vec![0.0; size],
-            self_v: vec![0.0; size],
-            cross_shape,
+    fn new(layout: &Layout, cross_k: DynValue, cross_v: DynValue) -> Result<Self, VoiceError> {
+        let shape = [layout.layers, 1, layout.context, layout.width];
+        let size = shape.iter().product();
+        let empty = || Tensor::from_array((shape, vec![0.0_f32; size])).map(Tensor::into_dyn);
+        Ok(Self {
+            self_k: empty()?,
+            self_v: empty()?,
             cross_k,
             cross_v,
             offset: 0,
-        }
-    }
-
-    /// The same audio with an empty cache, to decode from the start again.
-    fn restart(self) -> Self {
-        let size = self.self_k.len();
-        Self {
-            self_k: vec![0.0; size],
-            self_v: vec![0.0; size],
-            offset: 0,
-            ..self
-        }
+        })
     }
 
     /// Feeds `tokens`, keeps the cache, and returns the logits for the next token.
     fn run(&mut self, decoder: &mut Session, tokens: &[i64]) -> Result<Vec<f32>, VoiceError> {
-        let outputs = decoder.run(ort::inputs![
+        let mut outputs = decoder.run(ort::inputs![
             TOKENS_INPUT => Tensor::from_array(([1_usize, tokens.len()], tokens.to_vec()))?,
-            SELF_K_INPUT => Tensor::from_array((self.self_shape, std::mem::take(&mut self.self_k)))?,
-            SELF_V_INPUT => Tensor::from_array((self.self_shape, std::mem::take(&mut self.self_v)))?,
-            CROSS_K => Tensor::from_array((self.cross_shape.clone(), self.cross_k.clone()))?,
-            CROSS_V => Tensor::from_array((self.cross_shape.clone(), self.cross_v.clone()))?,
+            SELF_K_INPUT => &self.self_k,
+            SELF_V_INPUT => &self.self_v,
+            CROSS_K => &self.cross_k,
+            CROSS_V => &self.cross_v,
             OFFSET_INPUT => Tensor::from_array(([1_usize], vec![self.offset]))?,
         ])?;
-        let (shape, logits) = outputs[0].try_extract_tensor::<f32>()?;
-        let vocabulary = shape.last().map_or(0, |&size| size.max(0) as usize);
-        if vocabulary == 0 || logits.len() < vocabulary {
-            return Err(VoiceError::Model(
-                "the recognizer returned no scores".into(),
-            ));
-        }
-        let last = logits[logits.len() - vocabulary..].to_vec();
-        self.self_k = outputs[1].try_extract_tensor::<f32>()?.1.to_vec();
-        self.self_v = outputs[2].try_extract_tensor::<f32>()?.1.to_vec();
+        let missing = || VoiceError::Model("the recognizer's decoder returned nothing".into());
+        let last = {
+            let (shape, logits) = outputs[LOGITS].try_extract_tensor::<f32>()?;
+            let vocabulary = shape.last().map_or(0, |&size| size.max(0) as usize);
+            if vocabulary == 0 || logits.len() < vocabulary {
+                return Err(VoiceError::Model(
+                    "the recognizer returned no scores".into(),
+                ));
+            }
+            logits[logits.len() - vocabulary..].to_vec()
+        };
+        let self_k = outputs.remove(SELF_K_OUTPUT).ok_or_else(missing)?;
+        let self_v = outputs.remove(SELF_V_OUTPUT).ok_or_else(missing)?;
+        drop(outputs);
+        self.self_k = self_k;
+        self.self_v = self_v;
         self.offset += tokens.len() as i64;
         Ok(last)
     }

@@ -56,6 +56,8 @@ const HEAR_LEAN: f32 = 0.2;
 const ARM_CUPPED: f32 = 2.2;
 /// How much the bead grows at the loudest voice.
 const HEAR_SWELL: f32 = 4.5;
+/// Seconds Dendri takes to move from one mood's pose into the next.
+const MOOD_BLEND: f32 = 0.35;
 
 /// What Dendri is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -78,6 +80,9 @@ pub enum Mood {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub mood: Mood,
+    /** The mood before `mood`. For a moment after a change Dendri moves from
+    that pose into the new one instead of jumping. */
+    pub previous: Mood,
     /// Seconds since start, drives the looping motion.
     pub time: f32,
     /// Seconds since `mood` last changed, drives one-shot motion such as a shake.
@@ -118,6 +123,7 @@ impl Pose {
     pub fn still(mood: Mood) -> Self {
         Self {
             mood,
+            previous: mood,
             time: 0.0,
             mood_age: 10.0,
             look: Point::new(0.0, 0.0),
@@ -192,6 +198,8 @@ struct Motion {
     /// 0..=1, how loud the voice Dendri hears is, and which way the screen lies (-1 or 1).
     hear: f32,
     facing: f32,
+    /// 0..=1, how far Dendri has moved into its current mood; its effects fade in with it.
+    arrive: f32,
 }
 
 /// Draws Dendri for one frame, back to front, in `DESIGN_SIZE` units.
@@ -286,7 +294,54 @@ fn idle_wave(time: f32) -> f32 {
     }
 }
 
+/** The frame's motion, moving smoothly out of the previous mood's pose for a
+moment after the mood changes. */
 fn motion(pose: &Pose, palette: &Palette) -> Motion {
+    let current = mood_motion(pose, palette);
+    let progress = (pose.mood_age.max(0.0) / MOOD_BLEND).min(1.0);
+    if pose.previous == pose.mood || progress >= 1.0 {
+        return current;
+    }
+    // The previous mood had been going for a while, so its one-off moves are over.
+    let before = mood_motion(
+        &Pose {
+            mood: pose.previous,
+            mood_age: 10.0,
+            ..*pose
+        },
+        palette,
+    );
+    // Smoothstep: it eases out of the old pose and settles into the new one.
+    let blend = progress * progress * (3.0 - 2.0 * progress);
+    blended(&before, &current, blend)
+}
+
+/// `before` moved `amount` of the way to `after`.
+fn blended(before: &Motion, after: &Motion, amount: f32) -> Motion {
+    let mix = |from: f32, to: f32| from + (to - from) * amount;
+    Motion {
+        center: Point::new(
+            mix(before.center.x, after.center.x),
+            mix(before.center.y, after.center.y),
+        ),
+        squash_x: mix(before.squash_x, after.squash_x),
+        squash_y: mix(before.squash_y, after.squash_y),
+        lift: mix(before.lift, after.lift),
+        signal: mix(before.signal, after.signal),
+        arm_left: mix(before.arm_left, after.arm_left),
+        arm_right: mix(before.arm_right, after.arm_right),
+        point_length: mix(before.point_length, after.point_length),
+        reach: mix(before.reach, after.reach),
+        lean: mix(before.lean, after.lean),
+        peek: mix(before.peek, after.peek),
+        speech: mix(before.speech, after.speech),
+        hear: mix(before.hear, after.hear),
+        arrive: amount,
+        ..*after
+    }
+}
+
+fn mood_motion(pose: &Pose, palette: &Palette) -> Motion {
     let time = pose.time;
     let age = pose.mood_age.max(0.0);
     let tuck = pose.tuck.clamp(0.0, 1.0);
@@ -342,7 +397,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Thinking => 0.6 + 0.4 * (time * 5.0).sin().abs(),
         Mood::Working => 0.75 + 0.25 * (time * 11.0).sin(),
         Mood::Listening => 0.9,
-        Mood::Hearing => 0.55 + 0.45 * hear,
+        Mood::Hearing => 0.3 + 0.7 * hear,
         Mood::Paused => 0.2,
         Mood::Error => 0.3,
         _ => 0.6 + 0.12 * (time * 1.3).sin() + 0.3 * hover - 0.35 * tuck + 0.35 * speech,
@@ -429,6 +484,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         speech,
         hear,
         facing,
+        arrive: 1.0,
     }
 }
 
@@ -545,7 +601,7 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
                 shapes.push(Shape::Stroke {
                     points: ellipse(motion.center, radius, radius, 0.0, ELLIPSE_SEGMENTS),
                     width: 3.0 * (1.0 - t) + 0.5,
-                    color: palette.ring.faded((1.0 - t) * 0.8),
+                    color: palette.ring.faded((1.0 - t) * 0.8 * motion.arrive),
                     closed: true,
                 });
             }
@@ -555,7 +611,7 @@ fn rings(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palett
             shapes.push(Shape::Stroke {
                 points: ellipse(motion.center, radius, radius, 0.0, ELLIPSE_SEGMENTS),
                 width: 3.0,
-                color: palette.paused.faded(0.75),
+                color: palette.paused.faded(0.75 * motion.arrive),
                 closed: true,
             });
         }
@@ -698,13 +754,31 @@ fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Pale
         let index = ((stalk.len() - 1) as f32 * progress) as usize;
         glow(shapes, stalk[index], 9.0, palette.spark, 0.9);
     }
+    if motion.hear > 0.01 {
+        // The voice lights the stalk from the crown up, brighter the louder it is.
+        let lit = ((stalk.len() - 1) as f32 * (0.35 + 0.65 * motion.hear)) as usize;
+        shapes.push(Shape::Stroke {
+            points: stalk[..=lit].to_vec(),
+            width: 4.2,
+            color: palette.spark.faded(motion.hear),
+            closed: false,
+        });
+    }
     let radius = 10.5 + 1.5 * motion.signal + HEAR_SWELL * motion.hear;
     glow(
         shapes,
         bead,
         radius * 1.8,
         palette.spark,
-        0.8 * motion.signal,
+        0.8 * motion.signal + 0.4 * motion.hear,
+    );
+    // A hot inner glow that flares with the voice.
+    glow(
+        shapes,
+        bead,
+        radius * 1.25,
+        palette.spark_core,
+        0.9 * motion.hear,
     );
     shapes.push(Shape::Fill {
         outline: ellipse(bead, radius, radius, 0.0, SMALL_SEGMENTS),
@@ -1052,7 +1126,9 @@ fn sound_arcs(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &P
         shapes.push(Shape::Stroke {
             points,
             width: 3.0 + 3.0 * motion.hear,
-            color: palette.ring.faded(fade * (0.35 + 0.65 * motion.hear)),
+            color: palette
+                .ring
+                .faded(fade * (0.35 + 0.65 * motion.hear) * motion.arrive),
             closed: false,
         });
     }
@@ -1080,7 +1156,7 @@ fn thinking_dots(
             paint: Paint::Solid(
                 palette
                     .ring
-                    .faded(strength * (0.35 + 0.65 * (t * PI).sin())),
+                    .faded(strength * motion.arrive * (0.35 + 0.65 * (t * PI).sin())),
             ),
         });
     }
@@ -1248,6 +1324,7 @@ mod tests {
                     let time = step as f32 * 0.05;
                     let pose = Pose {
                         mood,
+                        previous: Mood::Hearing,
                         time,
                         mood_age: time,
                         look: Point::new(1.0, -1.0),
@@ -1307,6 +1384,50 @@ mod tests {
         // Working words out while still hearing adds the thinking dots.
         let mulling = Pose { mull: 1.0, ..quiet };
         assert!(draw(&mulling, &palette()).len() > draw(&quiet, &palette()).len());
+    }
+
+    #[test]
+    fn a_new_mood_eases_in_instead_of_jumping() {
+        let hearing = Pose {
+            time: 1.0,
+            ..Pose::still(Mood::Hearing)
+        };
+        let thinking = Pose {
+            mood: Mood::Thinking,
+            previous: Mood::Hearing,
+            mood_age: 0.0,
+            ..hearing
+        };
+        let start = motion(&thinking, &palette());
+        let held = motion(
+            &Pose {
+                mood_age: 10.0,
+                ..hearing
+            },
+            &palette(),
+        );
+        assert!(
+            (start.arm_right - held.arm_right).abs() < 1e-4,
+            "starts where it was"
+        );
+        assert!((start.peek - held.peek).abs() < 1e-4);
+        assert_eq!(start.arrive, 0.0, "the new mood's effects start hidden");
+        let halfway = motion(
+            &Pose {
+                mood_age: MOOD_BLEND / 2.0,
+                ..thinking
+            },
+            &palette(),
+        );
+        let settled = motion(
+            &Pose {
+                mood_age: MOOD_BLEND,
+                ..thinking
+            },
+            &palette(),
+        );
+        assert!(halfway.arm_right < start.arm_right && halfway.arm_right > settled.arm_right);
+        assert_eq!(settled.arrive, 1.0);
     }
 
     #[test]

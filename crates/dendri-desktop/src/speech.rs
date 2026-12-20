@@ -304,11 +304,13 @@ fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Durati
 /// Understands one stretch and keeps its words; true when it held any.
 fn understand(whisper: &mut Whisper, stretch: &[f32], phrases: &mut Vec<String>) -> bool {
     let seconds = stretch.len() as f32 / hearing::SAMPLE_RATE as f32;
+    let started = Instant::now();
     match whisper.understand(stretch) {
         Ok(understood) => {
             tracing::info!(
                 language = %understood.language,
                 seconds,
+                elapsed_ms = started.elapsed().as_millis(),
                 characters = understood.text.chars().count(),
                 "understood a stretch of speech"
             );

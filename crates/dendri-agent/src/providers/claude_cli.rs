@@ -127,12 +127,21 @@ impl Provider for ClaudeCli {
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut reply = String::new();
         let mut failure = None;
+        let mut words_streamed = false;
         let streamed = cli::stream_lines(
             cli::command(&program, &args, &self.runtime),
             &program,
             &request.prompt,
             &request.cancel,
-            |line| handle_line(line, &request, &mut reply, &mut failure),
+            |line| {
+                handle_line(
+                    line,
+                    &request,
+                    &mut reply,
+                    &mut failure,
+                    &mut words_streamed,
+                );
+            },
         )
         .await;
         forward.abort();
@@ -142,7 +151,8 @@ impl Provider for ClaudeCli {
 
 /** The arguments for one headless run. Dendri's own server is the only one, its
 tools are allowed without the CLI's prompt (Dendri's gate still asks when its
-settings say so), and the CLI's built-in tools are switched off. */
+settings say so), and the CLI's built-in tools are switched off. The reply
+streams in word by word, so Dendri shows and speaks it as it is written. */
 fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
     let allowed = format!("mcp__{SERVER_NAME}");
     [
@@ -150,6 +160,7 @@ fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--model",
         model,
         "--strict-mcp-config",
@@ -167,11 +178,37 @@ fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
     .collect()
 }
 
-fn handle_line(line: &str, request: &RunRequest, reply: &mut String, failure: &mut Option<String>) {
+/** Handles one line of the CLI's output. Words arrive twice: as they are
+written, and again in the whole message once it is done. `words_streamed`
+records that the first kind came, so the whole message is not said twice. */
+fn handle_line(
+    line: &str,
+    request: &RunRequest,
+    reply: &mut String,
+    failure: &mut Option<String>,
+    words_streamed: &mut bool,
+) {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         return;
     };
     match event.get("type").and_then(Value::as_str) {
+        Some("stream_event") => {
+            let delta = event.pointer("/event/delta");
+            let is_text = delta
+                .and_then(|delta| delta.get("type"))
+                .and_then(Value::as_str)
+                == Some("text_delta");
+            if let Some(text) = delta
+                .filter(|_| is_text)
+                .and_then(|delta| delta.get("text"))
+                .and_then(Value::as_str)
+            {
+                *words_streamed = true;
+                let _ = request.events.send(RunEvent::Text(text.to_owned()));
+                reply.push_str(text);
+            }
+        }
+        Some("assistant") if *words_streamed => {}
         Some("system") if event.get("subtype").and_then(Value::as_str) == Some("init") => {
             if let Some(model) = event.get("model").and_then(Value::as_str) {
                 let _ = request
@@ -284,6 +321,58 @@ fn parse_models(event: &Value) -> Result<Vec<ModelInfo>, AgentError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ControlMode;
+    use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn words_stream_in_once() {
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let request = RunRequest {
+            prompt: String::new(),
+            memory: String::new(),
+            model: String::new(),
+            mode: ControlMode::default(),
+            events,
+            cancel: CancellationToken::new(),
+        };
+        let (mut reply, mut failure, mut streamed) = (String::new(), None, false);
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Opening "}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Notepad."}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Opening Notepad."}]}}"#,
+        ];
+        for line in lines {
+            handle_line(line, &request, &mut reply, &mut failure, &mut streamed);
+        }
+        let mut said = Vec::new();
+        while let Ok(event) = received.try_recv() {
+            if let RunEvent::Text(text) = event {
+                said.push(text);
+            }
+        }
+        assert_eq!(said, ["Opening ", "Notepad."]);
+        assert_eq!(reply, "Opening Notepad.");
+        assert!(failure.is_none());
+    }
+
+    #[test]
+    fn whole_messages_still_speak_without_streaming() {
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let request = RunRequest {
+            prompt: String::new(),
+            memory: String::new(),
+            model: String::new(),
+            mode: ControlMode::default(),
+            events,
+            cancel: CancellationToken::new(),
+        };
+        let (mut reply, mut failure, mut streamed) = (String::new(), None, false);
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#;
+        handle_line(line, &request, &mut reply, &mut failure, &mut streamed);
+        assert!(matches!(received.try_recv(), Ok(RunEvent::Text(text)) if text == "Done."));
+        assert_eq!(reply, "Done.");
+    }
 
     #[test]
     fn models_come_from_the_initialize_reply() {

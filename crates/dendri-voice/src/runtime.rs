@@ -30,7 +30,7 @@ pub fn open(config: &VoiceConfig, dir: &Path, model: &str) -> Result<Session, Vo
         .commit_from_file(dir.join(model))?)
 }
 
-/// Half the processor's threads, so the models never starve the rest of the app.
+/// All but one of the processor's threads: answers come fast, and the app keeps one to draw with.
 fn threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |count| (count.get() / 2).max(1))
+    std::thread::available_parallelism().map_or(1, |count| count.get().saturating_sub(1).max(1))
 }
