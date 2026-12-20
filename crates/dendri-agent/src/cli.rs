@@ -158,21 +158,38 @@ pub struct Session<'a> {
     first, so a helper that inherited the pipe cannot keep the run open.
 */
 pub async fn stream_session(
-    mut command: Command,
+    command: Command,
     program: &Path,
     session: Session<'_>,
     cancel: &CancellationToken,
-    mut on_line: impl FnMut(&str) -> Flow,
+    on_line: impl FnMut(&str) -> Flow,
 ) -> Result<String, AgentError> {
+    let child = spawn(command, program)?;
+    stream_child(child, program, session, cancel, on_line).await
+}
+
+/// Starts a program for a run, logging how it was started.
+pub fn spawn(mut command: Command, program: &Path) -> Result<Child, AgentError> {
     let args: Vec<String> = command
         .as_std()
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    tracing::info!(program = %program.display(), ?args, "starting a run");
-    let mut child = command
+    tracing::info!(program = %program.display(), ?args, "starting a program");
+    command
         .spawn()
-        .map_err(|error| failure(program, error.to_string()))?;
+        .map_err(|error| failure(program, error.to_string()))
+}
+
+/** Like `stream_session`, for a program that is already running, such as one
+started ahead of time so a request does not wait for it to start. */
+pub async fn stream_child(
+    mut child: Child,
+    program: &Path,
+    session: Session<'_>,
+    cancel: &CancellationToken,
+    mut on_line: impl FnMut(&str) -> Flow,
+) -> Result<String, AgentError> {
     let mut input = child.stdin.take();
     if let Some(pipe) = input.as_mut() {
         pipe.write_all(session.input.as_bytes()).await?;

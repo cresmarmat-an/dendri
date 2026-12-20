@@ -222,6 +222,11 @@ pub struct Conversation {
     pub mic_level: f32,
     /// Dendri is making out words it already heard while it keeps listening.
     pub mulling: bool,
+    /// The user is talking right now, as Dendri's own recognizer hears it.
+    pub talking: bool,
+    /** The microphone is open while Dendri works, only to catch a stop, a new
+    request or an answer; Dendri shows it listening only while the user talks. */
+    pub overhearing: bool,
     /// What Dendri pointed at this run, oldest first, for the pointer layer.
     pub marks: Vec<ShownMark>,
 }

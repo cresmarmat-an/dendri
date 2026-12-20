@@ -23,6 +23,7 @@ mod shield;
 mod single_instance;
 pub mod speaker;
 pub mod speech;
+pub mod startup;
 pub mod stretches;
 
 pub use alert::show_error;

@@ -79,6 +79,13 @@ pub struct UiSettings {
     pub voice_recognizer: Recognizer,
     /// Starts working at the first pause while talking and hands it the rest as it comes.
     pub act_while_talking: bool,
+    /** After a spoken request, keeps the conversation going without the key:
+    Dendri listens for a stop, a new request or an answer while it works, and
+    for the next words after it speaks. Only with Dendri's own recognizer,
+    which never sends sound off the computer. */
+    pub keep_listening: bool,
+    /// Seconds Dendri waits for the next words after it speaks.
+    pub keep_listening_secs: f32,
     /** Listens for `wake_phrase` without a shortcut. Off by default, because it
     keeps the microphone open and sends what follows the phrase to Windows'
     online speech recognition. */
@@ -101,6 +108,9 @@ pub struct UiSettings {
     pub last_screen: [f32; 2],
 }
 
+/// Shortest and longest wait for the next words after Dendri speaks, in seconds.
+pub const KEEP_LISTENING_RANGE: std::ops::RangeInclusive<f32> = 2.0..=20.0;
+
 /// Shortest and longest pause that may end a hands-free session, in seconds.
 pub const HANDS_FREE_PAUSE_RANGE: std::ops::RangeInclusive<f32> = 1.0..=6.0;
 
@@ -116,6 +126,14 @@ impl UiSettings {
             *HANDS_FREE_PAUSE_RANGE.start(),
             *HANDS_FREE_PAUSE_RANGE.end(),
         );
+        std::time::Duration::from_secs_f32(secs)
+    }
+
+    /// How long Dendri waits for the next words after it speaks.
+    pub fn keep_listening_wait(&self) -> std::time::Duration {
+        let secs = self
+            .keep_listening_secs
+            .clamp(*KEEP_LISTENING_RANGE.start(), *KEEP_LISTENING_RANGE.end());
         std::time::Duration::from_secs_f32(secs)
     }
 
@@ -147,6 +165,8 @@ impl Default for UiSettings {
             hands_free: false,
             wake_phrase: "Hey Dendri".into(),
             hands_free_pause_secs: 2.0,
+            keep_listening: true,
+            keep_listening_secs: 6.0,
             show_pointer: true,
             show_glimpse: false,
             highlight_secs: 8.0,

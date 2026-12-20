@@ -3,19 +3,24 @@
     control request, so the list is whatever the signed-in account offers. Runs
     use print mode with built-in tools switched off and only Dendri's MCP tools
     allowed, so the CLI can do nothing on the computer except through Dendri.
+
+    The request goes in on stdin as a stream-json message. That lets the next
+    run's CLI start ahead of time and wait, already loaded and connected to
+    Dendri's tools, so a request starts at once instead of waiting for it.
 */
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bridge::SERVER_NAME;
-use crate::cli::{self, LIST_TIMEOUT};
+use crate::cli::{self, Flow, Session, LIST_TIMEOUT};
 use crate::executor::Executor;
-use crate::prompt::system_prompt;
+use crate::prompt::{system_prompt, with_notes};
 use crate::provider::{
     ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
     RunRequest, SignIn,
@@ -31,6 +36,9 @@ const INSTALL_HINT: &str =
 const INSTALL_PAGE: &str = "https://code.claude.com/docs/en/setup";
 /// Claude Code signs in the first time it runs.
 const SIGN_IN_ARGS: &[&str] = &[];
+/** A CLI started ahead of time is replaced after this long unused, so a
+change to the CLI or its sign-in since then is picked up. */
+const WARM_FOR: Duration = Duration::from_secs(20 * 60);
 
 pub fn register() -> ProviderFactory {
     ProviderFactory {
@@ -43,6 +51,24 @@ struct ClaudeCli {
     runtime: PathBuf,
     bridge: PathBuf,
     executor: Executor,
+    /// The CLI started ahead of time for the next request, if any.
+    warm: tokio::sync::Mutex<Option<Warm>>,
+}
+
+/// A CLI that has started and waits on stdin for a request.
+struct Warm {
+    child: tokio::process::Child,
+    model: String,
+    started: Instant,
+}
+
+impl Warm {
+    /// Whether it can take a request for `model` now.
+    fn ready_for(&mut self, model: &str) -> bool {
+        self.model == model
+            && self.started.elapsed() < WARM_FOR
+            && matches!(self.child.try_wait(), Ok(None))
+    }
 }
 
 impl ClaudeCli {
@@ -52,6 +78,7 @@ impl ClaudeCli {
             runtime: context.paths.runtime_dir(),
             bridge: context.bridge_program.clone(),
             executor: context.executor.clone(),
+            warm: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -59,7 +86,10 @@ impl ClaudeCli {
         cli::resolve(&self.settings, ID, PROGRAM)
     }
 
-    fn write_run_files(&self, memory: &str) -> Result<(PathBuf, PathBuf), AgentError> {
+    /** Writes the files a CLI reads when it starts. Notes kept about the user
+    go with each request instead, so a CLI started early still gets the notes
+    that fit the request. */
+    fn write_run_files(&self) -> Result<(PathBuf, PathBuf), AgentError> {
         std::fs::create_dir_all(&self.runtime)?;
         let mcp = self.runtime.join("claude-mcp.json");
         let config =
@@ -68,9 +98,43 @@ impl ClaudeCli {
         let prompt = self.runtime.join("system-prompt.md");
         std::fs::write(
             &prompt,
-            system_prompt(&self.settings.custom_instructions, memory),
+            system_prompt(&self.settings.custom_instructions, ""),
         )?;
         Ok((mcp, prompt))
+    }
+
+    /// Starts a CLI for `model` that waits on stdin for one request.
+    fn start(&self, model: &str) -> Result<Warm, AgentError> {
+        let program = self.program()?;
+        let (mcp, prompt_file) = self.write_run_files()?;
+        let owned = run_args(
+            model,
+            &mcp.display().to_string(),
+            &prompt_file.display().to_string(),
+        );
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let child = cli::spawn(cli::command(&program, &args, &self.runtime), &program)?;
+        Ok(Warm {
+            child,
+            model: model.to_owned(),
+            started: Instant::now(),
+        })
+    }
+
+    /// The CLI started ahead of time for `model` when it is still good, else a new one.
+    async fn take_ready(&self, model: &str) -> Result<tokio::process::Child, AgentError> {
+        let taken = self.warm.lock().await.take();
+        if let Some(mut warm) = taken {
+            if warm.ready_for(model) {
+                tracing::info!(
+                    waited_ms = warm.started.elapsed().as_millis(),
+                    "using the Claude CLI started ahead of time"
+                );
+                return Ok(warm.child);
+            }
+            // A stale one is dropped here, which ends its process.
+        }
+        Ok(self.start(model)?.child)
     }
 }
 
@@ -118,34 +182,46 @@ impl Provider for ClaudeCli {
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
-        let (mcp, prompt_file) = self.write_run_files(&request.memory)?;
-        let mcp_path = mcp.display().to_string();
-        let prompt_path = prompt_file.display().to_string();
-        let owned = run_args(&request.model, &mcp_path, &prompt_path);
-        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let child = self.take_ready(&request.model).await?;
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut reply = String::new();
         let mut failure = None;
         let mut words_streamed = false;
-        let streamed = cli::stream_lines(
-            cli::command(&program, &args, &self.runtime),
-            &program,
-            &request.prompt,
-            &request.cancel,
-            |line| {
-                handle_line(
-                    line,
-                    &request,
-                    &mut reply,
-                    &mut failure,
-                    &mut words_streamed,
-                );
-            },
-        )
+        let message = user_message(&with_notes(&request.memory, &request.prompt));
+        // The CLI keeps reading stdin for more turns, so it closes once the result is in.
+        let session = Session {
+            input: &message,
+            keep_input_open: true,
+        };
+        let streamed = cli::stream_child(child, &program, session, &request.cancel, |line| {
+            handle_line(
+                line,
+                &request,
+                &mut reply,
+                &mut failure,
+                &mut words_streamed,
+            )
+        })
         .await;
         forward.abort();
+        // The next request finds a CLI already started.
+        self.warm_up(&request.model).await;
         cli::settle(&program, &request.events, streamed, failure, reply)
+    }
+
+    async fn warm_up(&self, model: &str) {
+        if model.is_empty() {
+            return;
+        }
+        let mut slot = self.warm.lock().await;
+        if slot.as_mut().is_some_and(|warm| warm.ready_for(model)) {
+            return;
+        }
+        match self.start(model) {
+            Ok(warm) => *slot = Some(warm),
+            Err(error) => tracing::warn!(%error, "could not start the Claude CLI ahead of time"),
+        }
     }
 }
 
@@ -157,6 +233,8 @@ fn run_args(model: &str, mcp_config: &str, prompt_file: &str) -> Vec<String> {
     let allowed = format!("mcp__{SERVER_NAME}");
     [
         "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
         "stream-json",
         "--verbose",
@@ -187,9 +265,9 @@ fn handle_line(
     reply: &mut String,
     failure: &mut Option<String>,
     words_streamed: &mut bool,
-) {
+) -> Flow {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
-        return;
+        return Flow::Continue;
     };
     match event.get("type").and_then(Value::as_str) {
         Some("stream_event") => {
@@ -240,9 +318,21 @@ fn handle_line(
             } else if let Some(result) = event.get("result").and_then(Value::as_str) {
                 *reply = result.to_owned();
             }
+            // One request per CLI: with the result in, it can exit.
+            return Flow::EndInput;
         }
         _ => {}
     }
+    Flow::Continue
+}
+
+/// One request as a stream-json line for the CLI's stdin.
+fn user_message(text: &str) -> String {
+    let message = json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+    });
+    format!("{message}\n")
 }
 
 async fn list_models(program: &Path, working_dir: &Path) -> Result<Vec<ModelInfo>, AgentError> {

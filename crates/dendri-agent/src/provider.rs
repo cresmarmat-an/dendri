@@ -124,6 +124,10 @@ pub trait Provider: Send + Sync {
     async fn models(&self) -> Result<Vec<ModelInfo>, AgentError>;
     /// Runs one request to completion and returns the final reply.
     async fn run(&self, request: RunRequest) -> Result<String, AgentError>;
+    /** Gets ready to answer with `model` soon, such as by starting its program
+    ahead of time, so the next request does not wait for it. Calling it again
+    while ready does nothing. */
+    async fn warm_up(&self, _model: &str) {}
 }
 
 /// What providers are built from.

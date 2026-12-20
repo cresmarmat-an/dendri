@@ -186,6 +186,22 @@ impl Services {
         self.executor.take_heard()
     }
 
+    /** Has the provider get ready for a request with `model`, such as by
+    starting its program ahead of time, in the background. */
+    pub fn warm_up(&self, provider: &str, model: &str) {
+        let Some(provider) = self
+            .providers
+            .iter()
+            .find(|candidate| candidate.id() == provider)
+            .cloned()
+        else {
+            return;
+        };
+        let model = model.to_owned();
+        self.runtime
+            .spawn(async move { provider.warm_up(&model).await });
+    }
+
     /// Starts a run. The returned token stops it.
     pub fn run(&self, spec: RunSpec) -> Result<CancellationToken, String> {
         let provider = self

@@ -274,6 +274,9 @@ impl Feed<'_, '_> {
         let look = self.view.look;
         match &self.view.conversation.voice {
             VoiceState::Off | VoiceState::Waiting => {}
+            // Listening only for a stop while Dendri works needs no bubble until the user talks.
+            VoiceState::Listening { .. }
+                if self.view.conversation.overhearing && !self.view.conversation.talking => {}
             VoiceState::Listening { hands_free } => {
                 ui.add_space(look.theme.spacing.normal);
                 let appear = self.appear(ui, "listening");

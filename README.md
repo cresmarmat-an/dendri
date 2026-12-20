@@ -114,6 +114,13 @@ only clicks, types or drags once you stop talking, so half a sentence never turn
 action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
 with **Start while I'm talking** in Settings, General.
 
+Once you have said something, the conversation goes on without the key. While Dendri works, it
+listens for "stop", for a new request that starts with "instead" or "actually", and for a yes or
+no to the question it asks before an action. After it answers, it listens a few seconds (six by
+default) for your next words. The microphone is never open while Dendri talks, so it does not
+hear itself, and the mic badge shows whenever it is open. This uses only Dendri's own offline
+recognizer; **Keep talking without the shortcut** in Settings, General turns it off.
+
 You can also talk without a shortcut. Turn on **Talk without a shortcut** in Settings, General,
 then say "Hey Dendri" (or a wake phrase of your own) followed by what you need; a short pause
 ends it, the same as letting go of the key. This is off by default because it keeps the

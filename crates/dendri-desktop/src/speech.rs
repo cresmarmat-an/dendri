@@ -51,6 +51,8 @@ pub enum Heard {
     /** Dendri's own recognizer started (true) or finished (false) making out a
     stretch of speech while it keeps listening. */
     Busy(bool),
+    /// Dendri's own recognizer hears the user start (true) or stop (false) talking.
+    Talking(bool),
     /// Everything said, once listening stops.
     Final(String),
     /// Listening could not start or ended early.
@@ -130,8 +132,16 @@ pub struct Listener {
 
 impl Listener {
     /** Starts listening until `finish`, or until the user has been quiet for
-    `silence_limit`. Problems arrive through `sink` as `Heard::Failed`. */
-    pub fn start(sink: HeardSink, silence_limit: Duration, recognizer: Recognizer) -> Self {
+    `silence_limit`. Before the first words Dendri's own recognizer waits at
+    least `first_words`, so a session opened for a reply gives the user time to
+    start; Windows' recognizer uses `silence_limit` throughout. Problems arrive
+    through `sink` as `Heard::Failed`. */
+    pub fn start(
+        sink: HeardSink,
+        silence_limit: Duration,
+        first_words: Duration,
+        recognizer: Recognizer,
+    ) -> Self {
         let (stop, stopped) = mpsc::channel();
         let thread_sink = Arc::clone(&sink);
         let ended = stop.clone();
@@ -139,7 +149,9 @@ impl Listener {
             .name("dendri-voice".into())
             .spawn(move || {
                 let own = match recognizer {
-                    Recognizer::Dendri => listen_own(&thread_sink, &stopped, silence_limit),
+                    Recognizer::Dendri => {
+                        listen_own(&thread_sink, &stopped, silence_limit, first_words)
+                    }
                     Recognizer::Windows => Own::Unavailable,
                 };
                 let result = match own {
@@ -226,7 +238,12 @@ fn load_whisper(slot: &mut Option<Whisper>) -> bool {
 
 /** Records the microphone and hands each stretch of speech to Dendri's own
 recognizer as the user pauses, reporting the words so far after each one. */
-fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Duration) -> Own {
+fn listen_own(
+    sink: &HeardSink,
+    stop: &mpsc::Receiver<()>,
+    silence_limit: Duration,
+    first_words: Duration,
+) -> Own {
     let Ok(config) = VoiceConfig::built_in() else {
         return Own::Unavailable;
     };
@@ -262,7 +279,9 @@ fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Durati
     let rules = stretch_rules(whisper.config());
     let mut stretches = Stretches::new(rules);
     let mut phrases: Vec<String> = Vec::new();
-    let mut last_sound = Instant::now();
+    // Until the first words, the wait counts from a point far enough ahead to last `first_words`.
+    let mut last_sound = Instant::now() + first_words.saturating_sub(silence_limit);
+    let mut talking = false;
     loop {
         if stop.try_recv().is_ok() {
             break;
@@ -281,6 +300,10 @@ fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Durati
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if stretches.talking() != talking {
+            talking = stretches.talking();
+            sink(Heard::Talking(talking));
         }
         // Quiet for the silence limit, counted from the last speech, ends listening.
         if stretches.talking() {
@@ -791,7 +814,12 @@ mod tests {
         let sink: HeardSink = Arc::new(move |heard| {
             let _ = sender.send(heard);
         });
-        let listener = Listener::start(sink, Duration::from_secs(2), Recognizer::Windows);
+        let listener = Listener::start(
+            sink,
+            Duration::from_secs(2),
+            Duration::ZERO,
+            Recognizer::Windows,
+        );
         listener.finish();
         let heard = receiver
             .recv_timeout(Duration::from_secs(5))

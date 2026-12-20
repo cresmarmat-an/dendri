@@ -12,6 +12,11 @@
     listening, a wake watch keeps the microphone open for the wake phrase only;
     hearing it starts a session that ends at the next pause, like letting go of
     the key. The mascot shows a mic badge the whole time the microphone is open.
+
+    A spoken request can also be answered back and forth without the key (see
+    the app): after Dendri speaks, a session opens for the next words, and
+    while it works a session listens for "stop", "instead ..." or a yes or no.
+    `spoken_command` reads those words.
 */
 
 use std::sync::Arc;
@@ -42,6 +47,99 @@ pub enum Talk {
     Held,
     /// At the first pause this long, after the wake phrase started it.
     HandsFree { pause: Duration },
+    /** At the first pause this long, opened without a key for the user's next
+    words; nothing said within `wait` ends it quietly. */
+    Reply { pause: Duration, wait: Duration },
+}
+
+/// Words that stop Dendri when said on their own while it works.
+const STOP_WORDS: [&str; 7] = [
+    "stop",
+    "stop it",
+    "stop that",
+    "cancel",
+    "cancel that",
+    "never mind",
+    "nevermind",
+];
+/// Words that start a new request in place of the one under way, such as "instead, open Mail".
+const INSTEAD_WORDS: [&str; 5] = [
+    "instead",
+    "actually",
+    "no wait",
+    "wait no",
+    "change of plan",
+];
+/// Answers to Dendri's question before an action, in English and Filipino.
+const YES_WORDS: [&str; 10] = [
+    "yes",
+    "yeah",
+    "yep",
+    "sure",
+    "okay",
+    "ok",
+    "go ahead",
+    "do it",
+    "yes please",
+    "oo",
+];
+const NO_WORDS: [&str; 7] = ["no", "nope", "don't", "dont", "no thanks", "deny", "hindi"];
+
+/// What words said while Dendri works or asks mean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spoken {
+    Stop,
+    /// A new request to run in place of the current one.
+    Instead(String),
+    /// An answer to the question before an action.
+    Answer(bool),
+    /// More words for the request, handed on as they are.
+    Words(String),
+}
+
+/** Reads words said to Dendri for a command: a stop, a new request instead,
+or, when `asking`, a yes or no. Anything else is more of the request. */
+pub fn spoken_command(words: &str, asking: bool) -> Spoken {
+    let plain: String = words
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '\'' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if STOP_WORDS.contains(&plain.as_str()) {
+        return Spoken::Stop;
+    }
+    if asking && YES_WORDS.contains(&plain.as_str()) {
+        return Spoken::Answer(true);
+    }
+    if asking && NO_WORDS.contains(&plain.as_str()) {
+        return Spoken::Answer(false);
+    }
+    for lead in INSTEAD_WORDS {
+        let Some(rest) = plain.strip_prefix(lead) else {
+            continue;
+        };
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            continue;
+        }
+        // The new request keeps the user's own words and case after the lead.
+        let skip = words
+            .char_indices()
+            .filter(|(_, c)| c.is_alphanumeric())
+            .nth(lead.chars().filter(|c| c.is_alphanumeric()).count())
+            .map_or(words.len(), |(index, _)| index);
+        let request = words[skip..].trim_start_matches([',', ' ', '.']).trim();
+        if !request.is_empty() {
+            return Spoken::Instead(request.to_owned());
+        }
+    }
+    Spoken::Words(words.to_owned())
 }
 
 /// The wake watch that is running, and what it listens for.
@@ -149,11 +247,13 @@ impl Voice {
         self.typed = conversation.draft.trim_end().to_owned();
         self.handed.clear();
         self.offered = None;
-        let (silence, hands_free) = match talk {
-            Talk::Held => (HELD_SILENCE_LIMIT, false),
-            Talk::HandsFree { pause } => (pause, true),
+        let (silence, first_words, hands_free) = match talk {
+            Talk::Held => (HELD_SILENCE_LIMIT, Duration::ZERO, false),
+            Talk::HandsFree { pause } => (pause, Duration::ZERO, true),
+            Talk::Reply { pause, wait } => (pause, wait, true),
         };
-        self.listener = Some(Listener::start(sink, silence, self.recognizer));
+        conversation.talking = false;
+        self.listener = Some(Listener::start(sink, silence, first_words, self.recognizer));
         self.meter = Some(MicMeter::start());
         self.loudest = 0.0;
         self.started = Some(std::time::Instant::now());
@@ -230,6 +330,7 @@ impl Voice {
         listener.finish();
         self.stopped = Some(std::time::Instant::now());
         conversation.mulling = false;
+        conversation.talking = false;
         if let VoiceState::Listening { hands_free } = conversation.voice {
             conversation.voice = VoiceState::Understanding { hands_free };
         }
@@ -247,6 +348,8 @@ impl Voice {
         self.meter = None;
         conversation.mic_level = 0.0;
         conversation.mulling = false;
+        conversation.talking = false;
+        conversation.overhearing = false;
         if conversation.voice.is_listening() || conversation.voice.is_understanding() {
             conversation.voice = VoiceState::Off;
         }
@@ -304,6 +407,10 @@ impl Voice {
                 conversation.mulling = busy && conversation.voice.is_listening();
                 AfterHeard::Nothing
             }
+            Heard::Talking(talking) => {
+                conversation.talking = talking && conversation.voice.is_listening();
+                AfterHeard::Nothing
+            }
             Heard::Final(words) => {
                 self.listener = None;
                 let meter = self.meter.take();
@@ -316,6 +423,8 @@ impl Voice {
                 conversation.voice = VoiceState::Off;
                 conversation.mic_level = 0.0;
                 conversation.mulling = false;
+                conversation.talking = false;
+                conversation.overhearing = false;
                 if let Some(stopped) = self.stopped.take() {
                     tracing::info!(
                         elapsed_ms = stopped.elapsed().as_millis(),
@@ -359,6 +468,8 @@ impl Voice {
                 self.meter = None;
                 conversation.mic_level = 0.0;
                 conversation.mulling = false;
+                conversation.talking = false;
+                conversation.overhearing = false;
                 tracing::warn!(problem = %problem.message(), "listening stopped");
                 conversation.draft.clone_from(&self.typed);
                 conversation.voice = VoiceState::Problem(problem);
@@ -676,6 +787,51 @@ mod tests {
             conversation.voice,
             VoiceState::Listening { hands_free: false }
         );
+    }
+
+    #[test]
+    fn spoken_commands_stop_redirect_and_answer() {
+        assert_eq!(spoken_command("Stop.", false), Spoken::Stop);
+        assert_eq!(spoken_command("never mind", true), Spoken::Stop);
+        assert_eq!(
+            spoken_command("Instead, open Mail.", false),
+            Spoken::Instead("open Mail.".into())
+        );
+        assert_eq!(
+            spoken_command("actually close Notepad", false),
+            Spoken::Instead("close Notepad".into())
+        );
+        // A lead word that only starts another word is part of the request.
+        assert_eq!(
+            spoken_command("Actualize the plan", false),
+            Spoken::Words("Actualize the plan".into())
+        );
+        assert_eq!(spoken_command("Yes!", true), Spoken::Answer(true));
+        assert_eq!(spoken_command("hindi", true), Spoken::Answer(false));
+        // Without a question waiting, a yes is just more of the request.
+        assert_eq!(spoken_command("yes", false), Spoken::Words("yes".into()));
+        assert_eq!(
+            spoken_command("stop the music", false),
+            Spoken::Words("stop the music".into())
+        );
+        assert_eq!(
+            spoken_command("instead", false),
+            Spoken::Words("instead".into())
+        );
+    }
+
+    #[test]
+    fn talking_shows_only_while_listening() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        voice.hear(session, Heard::Talking(true), &mut conversation, POLICY);
+        assert!(conversation.talking);
+        voice.finish(&mut conversation);
+        assert!(!conversation.talking);
+        voice.hear(session, Heard::Talking(true), &mut conversation, POLICY);
+        assert!(!conversation.talking, "not listening any more");
     }
 
     #[test]

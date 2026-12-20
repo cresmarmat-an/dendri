@@ -415,8 +415,10 @@ fn mood_for(view: &DockView<'_>) -> Mood {
     if conversation.approval.is_some() {
         return Mood::Paused;
     }
-    // Talking to Dendri gets its hearing look; once the user stops, it thinks the words over.
-    if conversation.voice.is_listening() {
+    /* Talking to Dendri gets its hearing look; once the user stops, it thinks
+    the words over. Listening only for a stop while it works shows the hearing
+    look only while the user talks. */
+    if conversation.voice.is_listening() && (!conversation.overhearing || conversation.talking) {
         return Mood::Hearing;
     }
     if conversation.voice.is_understanding() {

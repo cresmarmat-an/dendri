@@ -1,12 +1,18 @@
 // Shortcuts, where the mascot sits, and extra instructions for the model.
 use dendri_agent::AgentSettings;
 use dendri_desktop::speech::Recognizer;
+use dendri_desktop::startup;
 use egui::{Slider, TextEdit, Ui};
 
 use crate::hotkeys::HotkeyAction;
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
-use crate::ui_settings::{DockSide, UiSettings, HANDS_FREE_PAUSE_RANGE};
+use crate::ui_settings::{DockSide, UiSettings, HANDS_FREE_PAUSE_RANGE, KEEP_LISTENING_RANGE};
 use crate::widgets::{self, Tone};
+
+/// Whether Dendri starts at sign-in, read from Windows once per visit to the page.
+const STARTUP_SCRATCH: &str = "general.startup";
+/// Why the last change to starting at sign-in did not work.
+const STARTUP_PROBLEM_SCRATCH: &str = "general.startup.problem";
 
 /// A shortcut's row in this page.
 struct ShortcutField {
@@ -280,6 +286,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui_settings.act_while_talking = early;
             page.update::<UiSettings>(|settings| settings.act_while_talking = early);
         }
+        keep_listening(ui, page, &ui_settings);
         hands_free(ui, page, &ui_settings);
         for problem in page.hotkey_problems {
             ui.add_space(look.theme.spacing.tight);
@@ -363,10 +370,93 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         follow_ups(ui, page, &agent);
     });
 
+    start_at_sign_in(ui, page);
+
     ui.add_space(look.theme.spacing.loose);
     ui.horizontal(|ui| {
         if widgets::pill_button(ui, look, "Quit Dendri", Some("close"), Tone::Raised).clicked() {
             page.command(Command::Quit);
         }
     });
+}
+
+/** Whether a spoken conversation goes on without the key, and how long Dendri
+waits for the next words. It needs Dendri's own recognizer, which works offline. */
+fn keep_listening(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSettings) {
+    let look = page.look;
+    let mut on = ui_settings.keep_listening;
+    widgets::setting_row(
+        ui,
+        look,
+        "Keep talking without the shortcut",
+        "After you say something, Dendri listens while it works, so \"stop\", \"instead, ...\" or a yes or no to its question work by voice, then waits a few seconds for your next words once it has answered. Only with Dendri's own recognizer, which stays on your computer.",
+        |ui| widgets::toggle(ui, look, &mut on),
+    );
+    if on != ui_settings.keep_listening {
+        page.update::<UiSettings>(|settings| settings.keep_listening = on);
+    }
+    if !on {
+        return;
+    }
+    let mut wait = ui_settings.keep_listening_secs;
+    widgets::setting_row(
+        ui,
+        look,
+        "Wait for my next words",
+        "How long Dendri listens after it answers before the microphone closes.",
+        |ui| {
+            ui.add(
+                Slider::new(&mut wait, KEEP_LISTENING_RANGE)
+                    .suffix(" s")
+                    .step_by(1.0),
+            )
+        },
+    );
+    if (wait - ui_settings.keep_listening_secs).abs() > f32::EPSILON {
+        page.update::<UiSettings>(|settings| settings.keep_listening_secs = wait);
+    }
+}
+
+/** Whether Dendri starts when the user signs in to Windows. Windows keeps the
+answer, so it is read once per visit to the page, and the Store build, which
+cannot start itself this way, shows nothing. */
+fn start_at_sign_in(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    if !startup::available() {
+        return;
+    }
+    let known: Option<bool> = scratch(ui, STARTUP_SCRATCH);
+    let mut on = known.unwrap_or_else(|| {
+        let found = startup::enabled();
+        set_scratch(ui, STARTUP_SCRATCH, Some(found));
+        found
+    });
+    let before = on;
+    ui.add_space(look.theme.spacing.normal);
+    widgets::card(ui, look, |ui| {
+        widgets::setting_row(
+            ui,
+            look,
+            "Start Dendri when I sign in",
+            "Windows opens Dendri for you after you sign in. You can also turn this off in Windows Settings > Apps > Startup.",
+            |ui| widgets::toggle(ui, look, &mut on),
+        );
+        let problem: Option<String> = scratch(ui, STARTUP_PROBLEM_SCRATCH);
+        if let Some(problem) = problem {
+            ui.colored_label(crate::look::color(look.theme.palette.danger), problem);
+        }
+    });
+    if on == before {
+        return;
+    }
+    match startup::set_enabled(on) {
+        Ok(()) => {
+            set_scratch(ui, STARTUP_SCRATCH, Some(on));
+            set_scratch::<Option<String>>(ui, STARTUP_PROBLEM_SCRATCH, None);
+        }
+        Err(problem) => {
+            tracing::warn!(%problem, "could not change starting at sign-in");
+            set_scratch(ui, STARTUP_PROBLEM_SCRATCH, Some(problem));
+        }
+    }
 }

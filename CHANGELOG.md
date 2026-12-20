@@ -4,6 +4,9 @@
 
 ## 0.1.0
 
+- Live by voice: after a spoken request the conversation goes on without the key. While Dendri works it listens for "stop", "instead, ..." or "actually, ..." to replace the request, and a yes or no (English or Filipino) to the question before an action; after it answers it listens a few seconds for your next words. The microphone never stays open while Dendri talks, it only works with Dendri's own offline recognizer, and Settings, General can turn it off or change the wait.
+- No startup wait with Claude: the next request's Claude Code CLI is started ahead of time and waits, already loaded, so a request starts as soon as it is sent. Notes Dendri keeps about you now travel with each request instead of the CLI's startup instructions.
+- Start Dendri when you sign in to Windows, from Settings, General (the zip build; Windows' Startup apps page can turn it off too).
 - Quieter bubbles: beside the prompt bar Dendri shows one short line for what it is doing now, its answer, the question before an action and problems, instead of a growing list of every step and note. Steps and notes such as which model answered go to the log. The picture of what Dendri sees is off by default, with a switch in Settings, Control.
 - Dendri says everything it tells you: its answers, the question it asks before an action and what went wrong, in short spoken lines when the details are on screen. Settings, Voice now offers voice and text, or text only; the old choice of speaking only after a spoken request speaks every answer. Up to 2,000 characters of an answer are read before "The rest is on screen."
 - Sturdier for shipping: a damaged settings file is set aside as `settings.broken.toml` and Dendri starts with defaults instead of refusing to start, and the last session's log is kept as `dendri.previous.log`, so a problem is still there to read after a restart.

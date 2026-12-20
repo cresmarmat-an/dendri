@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use dendri_agent::{AgentSettings, ControlSettings, RecentTurns};
 use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
-use dendri_desktop::speech::Heard;
+use dendri_desktop::speech::{Heard, Recognizer};
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
@@ -27,12 +27,20 @@ use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::start_guard::StartGuard;
 use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
 use crate::ui_settings::UiSettings;
-use crate::voice::{follow_up, AfterHeard, Talk, Voice, VoicePolicy};
+use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How often new windows are re-checked for capture exclusion.
 const SHIELD_INTERVAL: Duration = Duration::from_secs(1);
+/** How long Dendri has to be quiet before the microphone opens again, so the
+gap between two spoken sentences does not open it. */
+const QUIET_BEFORE_LISTENING: Duration = Duration::from_millis(800);
+/** Longest wait for words while Dendri works; a new session opens after it
+for as long as the run goes on. */
+const OVERHEAR_WAIT: Duration = Duration::from_secs(120);
+/// How often the chosen model's program is checked to still be started ahead of time.
+const WARM_CHECK: Duration = Duration::from_secs(30);
 
 pub struct DendriApp {
     paths: AppPaths,
@@ -66,6 +74,18 @@ pub struct DendriApp {
     commands: Vec<Command>,
     changed_at: Option<Instant>,
     last_shield: Option<Instant>,
+    /// The model last readied ahead of a request, and when.
+    warmed: Option<(String, String, Instant)>,
+    /// The current request was said, not typed, so the conversation goes on by voice.
+    spoken: bool,
+    /// Listen for the next words once Dendri has finished answering.
+    reply_due: bool,
+    /// A request said while the last run was stopped for it, sent once it ends.
+    instead: Option<String>,
+    /// Since when Dendri has been quiet, to open the microphone only after it is.
+    quiet_since: Option<Instant>,
+    /// Dendri's own recognizer is installed, which keeping the conversation going needs.
+    offline_hearing: bool,
     /// When the process started; cleared once the first frame is drawn and its time logged.
     started: Option<Instant>,
     /// Notes that the renderer is still starting; cleared once frames are on screen.
@@ -145,6 +165,12 @@ impl DendriApp {
             commands: Vec::new(),
             changed_at: None,
             last_shield: None,
+            warmed: None,
+            spoken: false,
+            reply_due: false,
+            instead: None,
+            quiet_since: None,
+            offline_hearing: dendri_desktop::speech::dendri_can_hear(),
             started: Some(started),
             start_guard: Some(start_guard),
         };
@@ -241,15 +267,94 @@ impl DendriApp {
             .hear(session, heard, &mut self.conversation, policy)
         {
             AfterHeard::Nothing => {}
-            AfterHeard::Send => {
-                self.send();
-                self.voice.handed(self.conversation.is_running());
-            }
+            AfterHeard::Send => match spoken_command(&self.conversation.draft, false) {
+                // "Never mind" in place of a request sends nothing.
+                Spoken::Stop => {
+                    self.conversation.draft.clear();
+                    self.voice.handed(true);
+                }
+                spoken => {
+                    if let Spoken::Instead(request) = spoken {
+                        self.conversation.draft = request;
+                    }
+                    self.spoken = true;
+                    self.send();
+                    self.voice.handed(self.conversation.is_running());
+                }
+            },
             AfterHeard::Add(words) => {
-                self.services.hear_more(&words);
-                self.conversation.draft.clear();
-                self.voice.handed(true);
+                let asking = self.conversation.approval.is_some();
+                match spoken_command(&words, asking) {
+                    Spoken::Stop => {
+                        tracing::info!("stopped by voice");
+                        self.stop_run();
+                    }
+                    Spoken::Answer(allowed) => {
+                        if let Some(approval) = self.conversation.approval.take() {
+                            approval.answer(allowed);
+                        }
+                        self.conversation.draft.clear();
+                        self.voice.handed(true);
+                    }
+                    Spoken::Instead(request) => {
+                        tracing::info!("a new request by voice replaces the one under way");
+                        self.instead = Some(request);
+                        self.stop_run();
+                    }
+                    Spoken::Words(words) => {
+                        self.services.hear_more(&words);
+                        self.conversation.draft.clear();
+                        self.voice.handed(true);
+                    }
+                }
             }
+        }
+    }
+
+    /**
+        Keeps a spoken conversation going without the key, when that is on and
+        Dendri's own recognizer, which works offline, is installed. While a run
+        goes on, the microphone stays open for a stop, a new request or an
+        answer; after Dendri has spoken, it opens once for the next words. It
+        never stays open while Dendri talks, so Dendri does not hear itself.
+    */
+    fn converse(&mut self) {
+        let settings = &self.ui_settings;
+        let able = settings.keep_listening
+            && settings.voice_recognizer == Recognizer::Dendri
+            && self.offline_hearing;
+        if !able || !self.spoken {
+            self.reply_due = false;
+            return;
+        }
+        if self.narrator.is_speaking() {
+            self.quiet_since = None;
+            if self.conversation.overhearing && !self.conversation.talking {
+                self.voice.cancel(&mut self.conversation);
+            }
+            return;
+        }
+        let quiet = *self.quiet_since.get_or_insert_with(Instant::now);
+        let busy = self.voice.is_listening()
+            || self.conversation.voice.is_understanding()
+            || matches!(self.conversation.voice, VoiceState::Problem(_));
+        if busy || quiet.elapsed() < QUIET_BEFORE_LISTENING {
+            return;
+        }
+        let pause = settings.hands_free_pause();
+        if self.conversation.is_running() {
+            if settings.act_while_talking {
+                self.voice.use_recognizer(settings.voice_recognizer);
+                let talk = Talk::Reply {
+                    pause,
+                    wait: OVERHEAR_WAIT,
+                };
+                self.voice.start(&mut self.conversation, talk);
+                self.conversation.overhearing = self.voice.is_listening();
+            }
+        } else if std::mem::take(&mut self.reply_due) {
+            let wait = settings.keep_listening_wait();
+            self.listen(Talk::Reply { pause, wait });
         }
     }
 
@@ -257,10 +362,23 @@ impl DendriApp {
     finished first, become a follow-up: sent on, unless the user stopped the run. */
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
+        // Listening only for a stop ends with the run, unless the user is talking now.
+        if self.conversation.overhearing && !self.conversation.talking {
+            self.voice.cancel(&mut self.conversation);
+        }
+        if let Some(request) = self.instead.take() {
+            self.remember_turn();
+            let _ = self.services.unheard();
+            self.conversation.draft = request;
+            self.send();
+            return;
+        }
         if let Some(problem) = self.conversation.error.as_deref() {
             let line = narrator::spoken_problem(problem);
             self.announce(&line);
         }
+        let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
+        self.reply_due = self.spoken && !stopped;
         self.remember_turn();
         let Some(words) = self.services.unheard() else {
             return;
@@ -270,7 +388,6 @@ impl DendriApp {
             return;
         }
         self.conversation.draft = follow_up(&words);
-        let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
         if self.ui_settings.voice_sends && !stopped {
             self.send();
         }
@@ -310,6 +427,8 @@ impl DendriApp {
                 Command::RefreshModels => self.refresh_models(),
                 Command::RebuildProviders => {
                     self.services.rebuild(self.agent.clone());
+                    // The rebuilt providers start their programs afresh.
+                    self.warmed = None;
                     self.refresh_models();
                 }
                 Command::ApplyControl => {
@@ -439,17 +558,45 @@ impl DendriApp {
         }
     }
 
+    /** Keeps the chosen model's program started ahead of time, so a request
+    does not wait for it: asked again when the model changes and every so
+    often after, which also replaces one that stopped. Nothing is started
+    while a run uses the program. */
+    fn keep_warm(&mut self) {
+        let (provider, model) = (&self.agent.provider, &self.agent.model);
+        if provider.is_empty() || model.is_empty() || self.conversation.is_running() {
+            return;
+        }
+        let current = self
+            .warmed
+            .as_ref()
+            .is_some_and(|(warm_provider, warm_model, at)| {
+                warm_provider == provider && warm_model == model && at.elapsed() < WARM_CHECK
+            });
+        if current {
+            return;
+        }
+        self.services.warm_up(provider, model);
+        self.warmed = Some((provider.clone(), model.clone(), Instant::now()));
+    }
+
     /// Says one line outside the reply, unless the microphone is open for a request.
     fn announce(&mut self, line: &str) {
-        if !self.voice.is_listening() {
+        if !self.hears_request() {
             self.narrator.announce(line, &self.speech);
         }
+    }
+
+    /** Whether the microphone is open for the user's words now, so Dendri keeps
+    quiet. Listening only for a stop gives way to Dendri until the user talks. */
+    fn hears_request(&self) -> bool {
+        self.voice.is_listening() && (!self.conversation.overhearing || self.conversation.talking)
     }
 
     /** Hands new sentences of the reply to the narrator. Nothing is spoken while
     the microphone is open for a request, so Dendri never hears itself. */
     fn narrate(&mut self) {
-        if self.voice.is_listening() {
+        if self.hears_request() {
             return;
         }
         let complete = !self.conversation.is_running();
@@ -486,7 +633,10 @@ impl DendriApp {
     fn handle_prompt(&mut self, actions: Vec<PromptAction>) {
         for action in actions {
             match action {
-                PromptAction::Send => self.send(),
+                PromptAction::Send => {
+                    self.spoken = false;
+                    self.send();
+                }
                 PromptAction::Stop => self.stop_run(),
                 PromptAction::OpenSettings => self.settings_window.show_window(),
                 PromptAction::Close => self.prompt.close(),
@@ -524,16 +674,21 @@ impl eframe::App for DendriApp {
         self.run_commands(ctx);
         self.watch_escape();
         self.narrate();
+        self.converse();
         self.voice
             .keep_watch(&mut self.conversation, self.ui_settings.listening_for());
         self.voice.sample_mic(&mut self.conversation);
+        // Listening only for a stop holds actions back only while the user talks.
+        let talking = self.voice.is_listening()
+            && (!self.conversation.overhearing || self.conversation.talking);
         self.services
-            .set_talking(self.ui_settings.act_while_talking && self.voice.is_listening());
+            .set_talking(self.ui_settings.act_while_talking && talking);
         // Only Windows draws the pointer layer, so only there do actions wait for it.
         self.services
             .set_pointer_shown(cfg!(windows) && self.ui_settings.show_pointer);
         self.save_soon();
         self.shield(false);
+        self.keep_warm();
         if self.settings.is_dirty() {
             ctx.request_repaint_after(SAVE_DELAY);
         }
