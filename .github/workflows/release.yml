@@ -21,7 +21,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Fetch Dendri's voice
-        run: python tools/voice/fetch.py --into target/voice
+        run: |
+          python -m pip install -r tools/voice/requirements.txt
+          python tools/voice/fetch.py --into target/voice
 
       - name: Build release
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent

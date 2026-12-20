@@ -2,10 +2,11 @@
 """
 Downloads the parts of Dendri's voice too large for git, and builds its voice packs.
 
-Everything comes from assets/voice/voice.toml: the Kokoro model and ONNX Runtime are
-downloaded, checked against their SHA-256 and put in the voice folder; with --packs,
-each voice pack is rebuilt by blending Kokoro's stock voices as voice.toml says.
-Only the Python standard library is used, so CI needs nothing installed.
+Everything comes from assets/voice/voice.toml: the Kokoro model, the Whisper model and
+ONNX Runtime are downloaded, checked against their SHA-256 and put in the voice folder;
+with --packs, each voice pack is rebuilt by blending Kokoro's stock voices as voice.toml
+says. Storing Whisper's word table at half precision needs the onnx package pinned in
+tools/voice/requirements.txt; everything else uses only the Python standard library.
 
     python tools/voice/fetch.py                 # into assets/voice, for this system
     python tools/voice/fetch.py --os windows --into dist/voice
@@ -66,6 +67,41 @@ def runtime_files(archive: bytes, url: str, members: list[str]) -> list[bytes]:
         return found
 
 
+def hearing_files(config: dict, cache: Path, into: Path) -> None:
+    """Whisper's encoder, tokens and decoder, the decoder's word table at half precision."""
+    hearing = config["hearing"]
+    archive = download(hearing["url"], hearing["sha256"], cache)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tarred:
+        def member(name: str) -> bytes:
+            extracted = tarred.extractfile(name)
+            if extracted is None:
+                sys.exit(f"{name} is not a file in {hearing['url']}")
+            return extracted.read()
+
+        (into / hearing["encoder"]).write_bytes(member(hearing["encoder_member"]))
+        (into / hearing["tokens"]).write_bytes(member(hearing["tokens_member"]))
+        decoder = half_precision(member(hearing["decoder_member"]), hearing["half_precision"])
+    found = hashlib.sha256(decoder).hexdigest()
+    if found != hearing["decoder_sha256"]:
+        sys.exit(f"the shrunk Whisper decoder has SHA-256 {found}, expected {hearing['decoder_sha256']}")
+    (into / hearing["decoder"]).write_bytes(decoder)
+
+
+def half_precision(model: bytes, weight: str) -> bytes:
+    """Stores one weight of an ONNX model at half precision, cast back to full on load."""
+    import numpy
+    import onnx
+    from onnx import helper, numpy_helper
+
+    graph = onnx.load_from_string(model)
+    full = next(tensor for tensor in graph.graph.initializer if tensor.name == weight)
+    half = numpy_helper.from_array(numpy_helper.to_array(full).astype(numpy.float16), f"{weight}.half")
+    graph.graph.initializer.remove(full)
+    graph.graph.initializer.append(half)
+    graph.graph.node.insert(0, helper.make_node("Cast", [f"{weight}.half"], [weight], to=onnx.TensorProto.FLOAT))
+    return graph.SerializeToString()
+
+
 def read_npy(data: bytes) -> tuple[tuple[int, ...], list[float]]:
     """Reads a little-endian float32 array from .npy bytes."""
     if data[:6] != b"\x93NUMPY":
@@ -123,6 +159,7 @@ def main() -> None:
     names = [runtime["library"], *(Path(member).name for member in runtime["files"][1:]), RUNTIME_LICENSE]
     for name, data in zip(names, runtime_files(archive, runtime["url"], members)):
         (into / name).write_bytes(data)
+    hearing_files(config, args.cache, into)
     if into != ASSETS.resolve():
         for name in [*SHIPPED, *(voice["file"] for voice in config["voices"])]:
             shutil.copyfile(ASSETS / name, into / name)

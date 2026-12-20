@@ -1,6 +1,6 @@
-# Dendri's own offline voice. Every file the voice needs and every voice it offers is
-# listed here once: the app reads it to speak, and tools/voice/fetch.py reads it to
-# download the large files and build the voice packs.
+# Dendri's own offline voice and hearing. Every file they need and every voice Dendri
+# offers is listed here once: the app reads it to speak and to understand speech, and
+# tools/voice/fetch.py reads it to download the large files and build the voice packs.
 
 # The Kokoro speech model (Apache-2.0), downloaded when building because it is too big for git.
 [model]
@@ -41,6 +41,39 @@ license = "onnxruntime-linux-x64-1.31.0/LICENSE"
 gold = "us_gold.json"
 silver = "us_silver.json"
 vocab = "vocab.json"
+
+# Whisper base (MIT) as exported by the sherpa-onnx project (Apache-2.0), which Dendri
+# uses to understand speech. fetch.py stores the decoder's word table at half precision,
+# which halves its size without changing what it hears; `decoder_sha256` is the result.
+[hearing]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2"
+sha256 = "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de"
+encoder_member = "sherpa-onnx-whisper-base/base-encoder.int8.onnx"
+decoder_member = "sherpa-onnx-whisper-base/base-decoder.int8.onnx"
+tokens_member = "sherpa-onnx-whisper-base/base-tokens.txt"
+encoder = "whisper-base-encoder.onnx"
+decoder = "whisper-base-decoder.onnx"
+tokens = "whisper-base-tokens.txt"
+decoder_sha256 = "a9836e7b0036524b9bac94673b5940912a41eacfcb641a81535dcc7077f87def"
+half_precision = "textDecoder.token_embedding.weight"
+# Languages Dendri listens for, as Whisper's codes; it picks whichever it hears.
+languages = ["en", "tl"]
+# The longest answer, in tokens, for one stretch of speech.
+max_tokens = 224
+# Above this chance that a stretch holds no speech, it is dropped instead of guessed at.
+no_speech = 0.6
+# The sound level, 0 to 1, below which a moment counts as silence, and how many times
+# louder than the background a moment must be to count as speech.
+quiet_level = 0.01
+speech_over_background = 3.0
+# Speech shorter than this, in seconds, is a cough or a click and is dropped.
+shortest_speech = 0.25
+# A pause this long, in seconds, ends a stretch of speech, which is then understood.
+phrase_pause = 0.7
+# Sound kept from just before speech starts, in seconds, so first syllables are not clipped.
+lead_in = 0.3
+# A stretch is cut and understood after this long, in seconds, even mid-sentence.
+longest_stretch = 25.0
 
 # Silence added after punctuation, in seconds.
 [pauses]

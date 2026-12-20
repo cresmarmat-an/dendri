@@ -1,7 +1,9 @@
 /*!
-    Dictation and the wake phrase. On Windows it uses the speech recognizer that ships
-    with Windows, so there is no key, no account and no model to download. Other
-    systems report that voice is not available yet.
+    Dictation and the wake phrase. Dictation uses Dendri's own offline recognizer
+    (Whisper, from `dendri_voice`) when its files are installed beside the app, and
+    the speech recognizer that ships with Windows otherwise, or when the user picks
+    it. The wake phrase always uses Windows' recognizer, which matches a fixed list.
+    Other systems report that voice is not available yet.
 
     A `Listener` runs on its own thread from `start` until `finish`, or until the
     user has been quiet for its silence limit, reporting words as they are
@@ -13,9 +15,31 @@
 */
 
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use dendri_voice::hearing::{self, Recognizer as Whisper};
+use dendri_voice::VoiceConfig;
+use serde::{Deserialize, Serialize};
+
+use crate::mic::{Recording, RecordingError};
+use crate::stretches::{StretchRules, Stretches};
+
+/// Which recognizer turns dictation into words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Recognizer {
+    /// Dendri's own offline recognizer, falling back to Windows' when it is not installed.
+    #[default]
+    Dendri,
+    Windows,
+}
+
+/// Dendri's recognizer, loaded once and kept, since loading takes a moment.
+static WHISPER: Mutex<Option<Whisper>> = Mutex::new(None);
+/// How long the listener waits for sound before checking whether to stop.
+const SOUND_WAIT: Duration = Duration::from_millis(50);
 
 /// What the listener heard, sent from its own thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +69,10 @@ pub enum VoiceProblem {
     NoSound {
         microphone: String,
     },
-    /// There was sound, but Windows made out no words in it.
-    NoWords,
+    /// There was sound, but no words were made out; `windows` when Windows' recognizer listened.
+    NoWords {
+        windows: bool,
+    },
     Other(String),
 }
 
@@ -67,8 +93,11 @@ impl VoiceProblem {
             Self::NoSound { microphone } => format!(
                 "Dendri heard no sound from {microphone}. Check that it isn't muted and that it's the microphone Windows records from."
             ),
-            Self::NoWords => {
+            Self::NoWords { windows: true } => {
                 "Dendri heard you, but Windows made out no words. Check that Windows' speech language matches the language you speak.".to_owned()
+            }
+            Self::NoWords { windows: false } => {
+                "Dendri heard you but couldn't make out the words. Try again a little closer to the microphone.".to_owned()
             }
             Self::Other(detail) => format!("Voice stopped: {detail}"),
         }
@@ -81,7 +110,8 @@ impl VoiceProblem {
             Self::MicrophoneBlocked => Some("ms-settings:privacy-microphone"),
             Self::LanguageUnsupported => Some("ms-settings:regionlanguage"),
             Self::NoSound { .. } => Some("ms-settings:sound"),
-            Self::NoWords => Some("ms-settings:speech"),
+            Self::NoWords { windows: true } => Some("ms-settings:speech"),
+            Self::NoWords { windows: false } => Some("ms-settings:sound"),
             Self::Unsupported | Self::Other(_) => None,
         }
     }
@@ -98,14 +128,25 @@ pub struct Listener {
 impl Listener {
     /** Starts listening until `finish`, or until the user has been quiet for
     `silence_limit`. Problems arrive through `sink` as `Heard::Failed`. */
-    pub fn start(sink: HeardSink, silence_limit: Duration) -> Self {
+    pub fn start(sink: HeardSink, silence_limit: Duration, recognizer: Recognizer) -> Self {
         let (stop, stopped) = mpsc::channel();
         let thread_sink = Arc::clone(&sink);
         let ended = stop.clone();
         let spawned = thread::Builder::new()
             .name("dendri-voice".into())
             .spawn(move || {
-                let heard = match imp::listen(&thread_sink, &stopped, ended, silence_limit) {
+                let own = match recognizer {
+                    Recognizer::Dendri => listen_own(&thread_sink, &stopped, silence_limit),
+                    Recognizer::Windows => Own::Unavailable,
+                };
+                let result = match own {
+                    Own::Heard(result) => result,
+                    Own::Unavailable => {
+                        tracing::info!("listening with Windows speech recognition");
+                        imp::listen(&thread_sink, &stopped, ended, silence_limit)
+                    }
+                };
+                let heard = match result {
                     Ok(text) => Heard::Final(text),
                     Err(problem) => Heard::Failed(problem),
                 };
@@ -133,6 +174,160 @@ impl Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.request_stop();
+    }
+}
+
+/// How listening with Dendri's own recognizer went.
+enum Own {
+    Heard(Result<String, VoiceProblem>),
+    /// Its files are missing or it could not load; Windows' recognizer listens instead.
+    Unavailable,
+}
+
+/// Whether Dendri's own recognizer is installed beside the app.
+pub fn dendri_can_hear() -> bool {
+    VoiceConfig::built_in().is_ok_and(|config| hearing::hearing_dir(&config).is_some())
+}
+
+/** Loads Dendri's recognizer in the background, so the first time the user
+talks is not held up by loading it. Does nothing when it is not installed. */
+pub fn prepare_hearing() {
+    let spawned = thread::Builder::new()
+        .name("dendri-hearing-load".into())
+        .spawn(|| {
+            if let Ok(mut slot) = WHISPER.lock() {
+                load_whisper(&mut slot);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::debug!(%error, "could not load Dendri's hearing ahead of time");
+    }
+}
+
+/// Fills `slot` with the recognizer if it is empty; false when it cannot load.
+fn load_whisper(slot: &mut Option<Whisper>) -> bool {
+    if slot.is_some() {
+        return true;
+    }
+    match Whisper::load() {
+        Ok(whisper) => {
+            *slot = Some(whisper);
+            true
+        }
+        Err(error) => {
+            tracing::info!(%error, "Dendri's own hearing is unavailable");
+            false
+        }
+    }
+}
+
+/** Records the microphone and hands each stretch of speech to Dendri's own
+recognizer as the user pauses, reporting the words so far after each one. */
+fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Duration) -> Own {
+    let Ok(config) = VoiceConfig::built_in() else {
+        return Own::Unavailable;
+    };
+    if hearing::hearing_dir(&config).is_none() {
+        return Own::Unavailable;
+    }
+    let (sound, recorded) = mpsc::channel::<Vec<f32>>();
+    let recording = match Recording::start(Box::new(move |samples| {
+        // The listener may have stopped already, which is fine.
+        let _ = sound.send(samples.to_vec());
+    })) {
+        Ok(recording) => recording,
+        Err(error) => {
+            tracing::warn!(%error, "could not record from the microphone");
+            return Own::Heard(Err(match error {
+                RecordingError::NoMicrophone | RecordingError::Blocked => {
+                    VoiceProblem::MicrophoneBlocked
+                }
+                RecordingError::Other(detail) => VoiceProblem::Other(detail),
+            }));
+        }
+    };
+    let Ok(mut slot) = WHISPER.lock() else {
+        return Own::Unavailable;
+    };
+    if !load_whisper(&mut slot) {
+        return Own::Unavailable;
+    }
+    let Some(whisper) = slot.as_mut() else {
+        return Own::Unavailable;
+    };
+    tracing::info!("listening with Dendri's own recognizer");
+    let rules = stretch_rules(whisper.config());
+    let mut stretches = Stretches::new(rules);
+    let mut phrases: Vec<String> = Vec::new();
+    let mut last_sound = Instant::now();
+    loop {
+        if stop.try_recv().is_ok() {
+            break;
+        }
+        match recorded.recv_timeout(SOUND_WAIT) {
+            Ok(samples) => {
+                for stretch in stretches.push(&samples) {
+                    last_sound = Instant::now();
+                    if understand(whisper, &stretch, &mut phrases) {
+                        sink(Heard::Settled(join(&phrases, None)));
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        // Quiet for the silence limit, counted from the last speech, ends listening.
+        if stretches.talking() {
+            last_sound = Instant::now();
+        } else if last_sound.elapsed() >= silence_limit {
+            break;
+        }
+    }
+    drop(recording);
+    while let Ok(samples) = recorded.try_recv() {
+        for stretch in stretches.push(&samples) {
+            understand(whisper, &stretch, &mut phrases);
+        }
+    }
+    if let Some(stretch) = stretches.finish() {
+        understand(whisper, &stretch, &mut phrases);
+    }
+    Own::Heard(Ok(join(&phrases, None)))
+}
+
+/// Understands one stretch and keeps its words; true when it held any.
+fn understand(whisper: &mut Whisper, stretch: &[f32], phrases: &mut Vec<String>) -> bool {
+    let seconds = stretch.len() as f32 / hearing::SAMPLE_RATE as f32;
+    match whisper.understand(stretch) {
+        Ok(understood) => {
+            tracing::info!(
+                language = %understood.language,
+                seconds,
+                characters = understood.text.chars().count(),
+                "understood a stretch of speech"
+            );
+            if understood.text.is_empty() {
+                return false;
+            }
+            phrases.push(understood.text);
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, seconds, "could not understand a stretch of speech");
+            false
+        }
+    }
+}
+
+fn stretch_rules(hearing: &dendri_voice::Hearing) -> StretchRules {
+    StretchRules {
+        sample_rate: hearing::SAMPLE_RATE,
+        quiet_level: hearing.quiet_level,
+        speech_over_background: hearing.speech_over_background,
+        shortest_speech: hearing.shortest_speech,
+        phrase_pause: hearing.phrase_pause,
+        lead_in: hearing.lead_in,
+        longest_stretch: hearing.longest_stretch,
     }
 }
 
@@ -183,8 +378,7 @@ impl Drop for WakeWatch {
     }
 }
 
-/// Joins recognized phrases with single spaces. Only Windows recognizes speech so far.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Joins recognized phrases with single spaces.
 fn join(phrases: &[String], tail: Option<&str>) -> String {
     phrases
         .iter()
@@ -589,7 +783,7 @@ mod tests {
         let sink: HeardSink = Arc::new(move |heard| {
             let _ = sender.send(heard);
         });
-        let listener = Listener::start(sink, Duration::from_secs(2));
+        let listener = Listener::start(sink, Duration::from_secs(2), Recognizer::Windows);
         listener.finish();
         let heard = receiver
             .recv_timeout(Duration::from_secs(5))

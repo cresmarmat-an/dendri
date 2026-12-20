@@ -1,11 +1,12 @@
 /*!
-    Dendri's own voice, which runs offline with nothing to install. English text
-    becomes phonemes through the pronunciation dictionaries the Kokoro model was
-    trained with, and the Kokoro model (Apache-2.0) turns them into speech
-    through ONNX Runtime (MIT).
+    Dendri's own voice and hearing, which run offline with nothing to install.
+    English text becomes phonemes through the pronunciation dictionaries the
+    Kokoro model was trained with, and the Kokoro model (Apache-2.0) turns them
+    into speech. Whisper base (MIT) turns speech back into text. Both run through
+    ONNX Runtime (MIT).
 
-    Every file the voice needs, and every voice it offers, is listed once in
-    `assets/voice/voice.toml`. The large files, the model and the runtime, are
+    Every file they need, and every voice Dendri offers, is listed once in
+    `assets/voice/voice.toml`. The large files, the models and the runtime, are
     downloaded when Dendri is built and sit in a `voice` folder beside the app.
 */
 
@@ -13,10 +14,12 @@ mod audio;
 mod config;
 mod engine;
 pub mod g2p;
+pub mod hearing;
 mod pack;
+mod runtime;
 
 pub use audio::wav;
-pub use config::{VoiceConfig, VoiceEntry};
+pub use config::{Hearing, VoiceConfig, VoiceEntry};
 pub use engine::{voice_dir, Engine, Speech};
 
 #[derive(Debug, thiserror::Error)]

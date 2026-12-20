@@ -1,0 +1,36 @@
+//! ONNX Runtime, loaded once from the voice folder and shared by speaking and hearing.
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use ort::environment::Environment;
+use ort::session::Session;
+
+use crate::config::VoiceConfig;
+use crate::VoiceError;
+
+/// ONNX Runtime can be loaded once per process.
+static RUNTIME: OnceLock<Result<Environment, String>> = OnceLock::new();
+
+/// Opens a model from the voice folder with the shared runtime.
+pub fn open(config: &VoiceConfig, dir: &Path, model: &str) -> Result<Session, VoiceError> {
+    let environment = RUNTIME
+        .get_or_init(|| {
+            let library = dir.join(&config.runtime().library);
+            ort::init_from(&library)
+                .map_err(|error| error.to_string())?
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| VoiceError::Model(error.clone()))?;
+    Ok(Session::builder(environment)?
+        .with_intra_threads(threads())
+        .map_err(|error| VoiceError::Model(error.to_string()))?
+        .commit_from_file(dir.join(model))?)
+}
+
+/// Half the processor's threads, so the models never starve the rest of the app.
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |count| (count.get() / 2).max(1))
+}

@@ -91,8 +91,11 @@ pass straight through all of it and it never takes focus. Screenshots leave Dend
 
 ## Voice
 
-Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri uses the speech
-recognition built into Windows, so there is no key or download. When you stop talking the
+Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri understands you with its
+own offline recognizer, Whisper base (MIT), which ships in the `voice` folder and handles English
+and Filipino, accents included. Each time you pause, what you said so far is understood and
+handed over. Settings, General can switch to the speech recognition built into Windows, which
+Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
 first. While Dendri listens, the rings around the mic move with your voice, so you can see that
 it hears you. If Windows' online speech recognition is off, the microphone is blocked, the
@@ -161,8 +164,9 @@ cargo build --release -p dendri -p dendri-agent
 The release build puts `dendri.exe` and `dendri-bridge.exe` in `target/release`. The CLIs start
 `dendri-bridge` to reach the screen and input tools, so keep the two files together.
 
-Dendri's own voice needs its model and ONNX Runtime, which are too large for git.
-`python tools/voice/fetch.py` downloads them into `assets/voice`, checking each against the
+Dendri's own voice and hearing need their models and ONNX Runtime, which are too large for git.
+`python tools/voice/fetch.py` downloads them into `assets/voice` (install
+`tools/voice/requirements.txt` first, which it uses to shrink the Whisper model), checking each against the
 SHA-256 in [assets/voice/voice.toml](assets/voice/voice.toml), where debug builds and the tests
 find them; `--into <folder>` fills a `voice` folder to put beside a release build. Every voice
 file and voice pack is listed once in that `voice.toml`, and `--packs` rebuilds the packs from

@@ -103,6 +103,9 @@ impl DendriApp {
         let (notifier, events) = Notifier::new(ctx.clone());
         let mut hotkeys = Hotkeys::new(notifier.clone());
         let voice = Voice::new(notifier.clone());
+        if ui_settings.voice_recognizer == dendri_desktop::speech::Recognizer::Dendri {
+            dendri_desktop::speech::prepare_hearing();
+        }
         hotkeys.apply(&shortcuts(&ui_settings));
         let services = Services::start(
             paths.clone(),
@@ -290,6 +293,7 @@ impl DendriApp {
     Talking to Dendri cuts off whatever it was saying. */
     fn listen(&mut self, talk: Talk) {
         self.narrator.stop();
+        self.voice.use_recognizer(self.ui_settings.voice_recognizer);
         self.voice.start(&mut self.conversation, talk);
         self.prompt.show_bar();
         self.dock.wake();

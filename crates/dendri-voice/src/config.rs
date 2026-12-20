@@ -12,6 +12,7 @@ pub struct VoiceConfig {
     pub model: Model,
     pub runtime: Runtimes,
     pub lexicon: Lexicon,
+    pub hearing: Hearing,
     pub pauses: Pauses,
     pub voices: Vec<VoiceEntry>,
 }
@@ -40,6 +41,31 @@ pub struct Lexicon {
     pub gold: String,
     pub silver: String,
     pub vocab: String,
+}
+
+/// The speech recognizer's files and how it listens.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Hearing {
+    pub encoder: String,
+    pub decoder: String,
+    pub tokens: String,
+    /// Whisper's codes for the languages Dendri listens for.
+    pub languages: Vec<String>,
+    pub max_tokens: usize,
+    /// Above this chance of no speech, a stretch is dropped.
+    pub no_speech: f32,
+    /// Sound level, 0 to 1, below which a moment is silence.
+    pub quiet_level: f32,
+    /// How many times louder than the background speech must be.
+    pub speech_over_background: f32,
+    /// Seconds of speech below which a stretch is dropped.
+    pub shortest_speech: f32,
+    /// Seconds of pause that end a stretch.
+    pub phrase_pause: f32,
+    /// Seconds kept from before speech starts.
+    pub lead_in: f32,
+    /// Seconds after which a stretch is cut and understood.
+    pub longest_stretch: f32,
 }
 
 /// Silence after punctuation, in seconds.
@@ -72,6 +98,11 @@ impl VoiceConfig {
             toml::from_str(text).map_err(|error| VoiceError::Config(error.to_string()))?;
         if config.voices.is_empty() {
             return Err(VoiceError::Config("voice.toml lists no voices".into()));
+        }
+        if config.hearing.languages.is_empty() || config.hearing.max_tokens == 0 {
+            return Err(VoiceError::Config(
+                "hearing needs at least one language and a token limit".into(),
+            ));
         }
         if config.model.max_tokens == 0 || config.model.sample_rate == 0 {
             return Err(VoiceError::Config(

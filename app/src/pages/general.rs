@@ -1,5 +1,6 @@
 // Shortcuts, where the mascot sits, and extra instructions for the model.
 use dendri_agent::AgentSettings;
+use dendri_desktop::speech::Recognizer;
 use egui::{Slider, TextEdit, Ui};
 
 use crate::hotkeys::HotkeyAction;
@@ -235,6 +236,25 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         if escape_twice != ui_settings.escape_twice_stops {
             ui_settings.escape_twice_stops = escape_twice;
             page.update::<UiSettings>(|settings| settings.escape_twice_stops = escape_twice);
+        }
+        let mut recognizer = ui_settings.voice_recognizer;
+        widgets::setting_row(
+            ui,
+            look,
+            "Understand speech with",
+            "Dendri's own works offline with English and Filipino. Windows uses its online speech recognition.",
+            |ui| {
+                widgets::segmented(
+                    ui,
+                    look,
+                    &mut recognizer,
+                    &[(Recognizer::Dendri, "Dendri"), (Recognizer::Windows, "Windows")],
+                )
+            },
+        );
+        if recognizer != ui_settings.voice_recognizer {
+            ui_settings.voice_recognizer = recognizer;
+            page.update::<UiSettings>(|settings| settings.voice_recognizer = recognizer);
         }
         let mut sends = ui_settings.voice_sends;
         widgets::setting_row(

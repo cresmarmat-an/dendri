@@ -1,4 +1,5 @@
 use dendri_core::SettingsSection;
+use dendri_desktop::speech::Recognizer;
 use serde::{Deserialize, Serialize};
 
 /// Which screen edge the mascot sits on.
@@ -74,6 +75,8 @@ pub struct UiSettings {
     pub voice_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
     pub voice_sends: bool,
+    /// Which recognizer turns what is said into words.
+    pub voice_recognizer: Recognizer,
     /// Starts working at the first pause while talking and hands it the rest as it comes.
     pub act_while_talking: bool,
     /** Listens for `wake_phrase` without a shortcut. Off by default, because it
@@ -137,6 +140,7 @@ impl Default for UiSettings {
             escape_twice_ms: 450,
             voice_hotkey: "Ctrl+Alt+V".into(),
             voice_sends: true,
+            voice_recognizer: Recognizer::Dendri,
             act_while_talking: true,
             hands_free: false,
             wake_phrase: "Hey Dendri".into(),

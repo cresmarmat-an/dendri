@@ -1,0 +1,4 @@
+# fetch.py stores Whisper's word table at half precision with these exact versions, so
+# the result matches the SHA-256 pinned in assets/voice/voice.toml.
+onnx==1.24.0
+protobuf==7.37.1

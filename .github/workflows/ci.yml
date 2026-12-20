@@ -37,9 +37,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # The tests speak a line with Dendri's own voice, so its model and runtime are fetched.
+      # The tests speak and understand a line with Dendri's own voice, so its models and runtime are fetched.
       - name: Fetch Dendri's voice
-        run: python3 tools/voice/fetch.py
+        run: |
+          python3 -m venv "$RUNNER_TEMP/voice-tools"
+          "$RUNNER_TEMP/voice-tools/bin/pip" install -r tools/voice/requirements.txt
+          "$RUNNER_TEMP/voice-tools/bin/python" tools/voice/fetch.py
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -68,6 +71,7 @@ jobs:
 
       - name: Fetch Dendri's voice
         run: |
+          python -m pip install -r tools/voice/requirements.txt
           python tools/voice/fetch.py
           python tools/voice/fetch.py --into target/voice
 

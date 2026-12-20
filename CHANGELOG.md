@@ -4,6 +4,7 @@
 
 ## 0.1.0
 
+- Dendri understands speech itself, offline: Whisper base listens for English and Filipino, so accents no longer leave Windows' recognizer with no words. Dendri records the microphone, hands over each phrase when you pause, and drops coughs, clicks and steady background noise. Windows speech stays as a choice in Settings, General and as the fallback. The log names the recognizer and the language it heard.
 - Dendri has its own voice: young, natural and offline, with no account, key or download. It is the Kokoro speech model with a blend of its voices, spoken as it is with no pitch change, and it ships in a `voice` folder beside the app. The next sentence is made while the current one plays, and Dendri's mouth now moves only while sound is actually playing. The voices that come with Windows stay in Settings, Voice, and Dendri falls back to one if its own voice is missing.
 - Voice input shows that it hears you: the rings around the mic move with your microphone's level while Dendri listens. A session that heard nothing no longer ends silently. Dendri says whether the microphone stayed silent (and names it), was blocked, or picked up sound with no words in it, with the Windows settings page that fixes it, and the log names the microphone and why each session ended.
 - Dendri's desktop tools now work with the OpenAI (Codex) CLI out of the box. Codex was declining them under its approval settings; Dendri now clears its own tools for Codex and nothing else, and still asks before terminal commands.

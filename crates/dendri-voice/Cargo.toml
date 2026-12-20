@@ -9,6 +9,9 @@ rust-version.workspace = true
 
 [dependencies]
 # Loads the ONNX Runtime library that ships beside Dendri, so builds need no download.
+base64.workspace = true
+# Fourier transforms for the speech recognizer's sound features.
+rustfft = "6.4.1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 serde.workspace = true
 serde_json.workspace = true

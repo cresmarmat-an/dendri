@@ -9,3 +9,4 @@
 /assets/voice/*.so
 /assets/voice/downloads/
 /assets/voice/onnxruntime-LICENSE.txt
+/assets/voice/whisper-*

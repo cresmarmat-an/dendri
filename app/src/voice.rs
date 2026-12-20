@@ -18,7 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dendri_desktop::mic::MicMeter;
-use dendri_desktop::speech::{Heard, HeardSink, Listener, VoiceProblem, WakeSink, WakeWatch};
+use dendri_desktop::speech::{
+    self, Heard, HeardSink, Listener, Recognizer, VoiceProblem, WakeSink, WakeWatch,
+};
 
 use crate::events::{Notifier, UiEvent};
 use crate::state::{Conversation, VoiceState};
@@ -69,6 +71,8 @@ pub struct Voice {
     loudest: f32,
     /// When this session started listening.
     started: Option<std::time::Instant>,
+    /// Which recognizer the next session uses, from the user's settings.
+    recognizer: Recognizer,
 }
 
 /// What the user wants voice to do, from their settings.
@@ -105,7 +109,13 @@ impl Voice {
             meter: None,
             loudest: 0.0,
             started: None,
+            recognizer: Recognizer::default(),
         }
+    }
+
+    /// Sets the recognizer for the next session.
+    pub fn use_recognizer(&mut self, recognizer: Recognizer) {
+        self.recognizer = recognizer;
     }
 
     /** Reads the microphone's level for the listening indicator. Called every
@@ -139,7 +149,7 @@ impl Voice {
             Talk::Held => (HELD_SILENCE_LIMIT, false),
             Talk::HandsFree { pause } => (pause, true),
         };
-        self.listener = Some(Listener::start(sink, silence));
+        self.listener = Some(Listener::start(sink, silence, self.recognizer));
         self.meter = Some(MicMeter::start());
         self.loudest = 0.0;
         self.started = Some(std::time::Instant::now());
@@ -330,7 +340,8 @@ impl Voice {
     /// Why a session heard nothing: a silent microphone, or sound with no words in it.
     fn why_nothing(&self, meter: Option<&MicMeter>) -> VoiceProblem {
         if self.loudest >= SOUND_FLOOR {
-            return VoiceProblem::NoWords;
+            let windows = self.recognizer == Recognizer::Windows || !speech::dendri_can_hear();
+            return VoiceProblem::NoWords { windows };
         }
         match meter.and_then(MicMeter::device) {
             Some(Err(_)) => VoiceProblem::MicrophoneBlocked,
@@ -563,7 +574,9 @@ mod tests {
         );
         assert_eq!(
             conversation.voice,
-            VoiceState::Problem(VoiceProblem::NoWords)
+            VoiceState::Problem(VoiceProblem::NoWords {
+                windows: !speech::dendri_can_hear()
+            })
         );
     }
 

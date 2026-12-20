@@ -9,9 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -19,7 +17,7 @@ use crate::audio;
 use crate::config::VoiceConfig;
 use crate::g2p::{Lexicon, Phonemizer};
 use crate::pack::{Pack, STYLE_WIDTH};
-use crate::VoiceError;
+use crate::{runtime, VoiceError};
 
 /// Overrides where the voice files are, for development.
 const DIR_VARIABLE: &str = "DENDRI_VOICE_DIR";
@@ -36,9 +34,6 @@ const STYLE_INPUT: &str = "style";
 const SPEED_INPUT: &str = "speed";
 /// The token that pads both ends of every phrase.
 const PAD: i64 = 0;
-
-/// ONNX Runtime can be loaded once per process.
-static RUNTIME: OnceLock<Result<Environment, String>> = OnceLock::new();
 
 /// One line of speech.
 pub struct Speech {
@@ -89,20 +84,7 @@ impl Engine {
     }
 
     fn load_from(config: VoiceConfig, dir: PathBuf) -> Result<Self, VoiceError> {
-        let environment = RUNTIME
-            .get_or_init(|| {
-                let library = dir.join(&config.runtime().library);
-                ort::init_from(&library)
-                    .map_err(|error| error.to_string())?
-                    .build()
-                    .map_err(|error| error.to_string())
-            })
-            .as_ref()
-            .map_err(|error| VoiceError::Model(error.clone()))?;
-        let session = Session::builder(environment)?
-            .with_intra_threads(threads())
-            .map_err(|error| VoiceError::Model(error.to_string()))?
-            .commit_from_file(dir.join(&config.model.file))?;
+        let session = runtime::open(&config, &dir, &config.model.file)?;
         let read = |file: &str| {
             std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
                 file: file.to_owned(),
@@ -198,11 +180,6 @@ impl Engine {
         let (_, audio) = outputs[0].try_extract_tensor::<f32>()?;
         Ok(audio.to_vec())
     }
-}
-
-/// Half the processor's threads, so speaking never starves the rest of the app.
-fn threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |count| (count.get() / 2).max(1))
 }
 
 fn parse_vocab(text: &str) -> Result<HashMap<char, i64>, VoiceError> {
