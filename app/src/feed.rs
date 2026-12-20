@@ -288,6 +288,21 @@ impl Feed<'_, '_> {
                 });
                 self.hits.push(bubble.response.rect);
             }
+            VoiceState::Understanding { .. } => {
+                ui.add_space(look.theme.spacing.normal);
+                let appear = self.appear(ui, "understanding");
+                let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
+                    icon_line(
+                        ui,
+                        look,
+                        "mic",
+                        look.accent(),
+                        1.0,
+                        "Making out what you said.",
+                    );
+                });
+                self.hits.push(bubble.response.rect);
+            }
             VoiceState::Problem(problem) => {
                 ui.add_space(look.theme.spacing.normal);
                 self.problem(ui, "voice", &problem.message());

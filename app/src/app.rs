@@ -207,7 +207,7 @@ impl DendriApp {
                 }
                 (Some(HotkeyAction::Stop), true) => self.stop_run(),
                 (Some(HotkeyAction::Voice), true) => self.listen(Talk::Held),
-                (Some(HotkeyAction::Voice), false) => self.voice.finish(),
+                (Some(HotkeyAction::Voice), false) => self.voice.finish(&mut self.conversation),
                 _ => {}
             },
             UiEvent::EscapeTwice => self.stop_run(),
@@ -491,7 +491,7 @@ impl DendriApp {
                 }
                 PromptAction::ToggleVoice => {
                     if self.voice.is_listening() {
-                        self.voice.finish();
+                        self.voice.finish(&mut self.conversation);
                     } else {
                         self.listen(Talk::Held);
                     }
@@ -640,7 +640,7 @@ impl eframe::App for DendriApp {
 
 impl Drop for DendriApp {
     fn drop(&mut self) {
-        self.voice.finish();
+        self.voice.finish(&mut self.conversation);
         self.conversation.stop();
         self.save_now();
     }

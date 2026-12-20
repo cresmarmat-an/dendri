@@ -97,8 +97,10 @@ and Filipino, accents included. Each time you pause, what you said so far is und
 handed over. Settings, General can switch to the speech recognition built into Windows, which
 Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
-first. While Dendri listens, the rings around the mic move with your voice, so you can see that
-it hears you. If Windows' online speech recognition is off, the microphone is blocked, the
+first. While Dendri listens it comes out of the screen edge, leans toward the screen with a hand
+cupped to its head, its antenna perked and sound arcs flowing in, and its bead glows with your
+voice. Once you stop it shows its thinking look while it makes out your words, and the rings
+around the mic move with your voice too. If Windows' online speech recognition is off, the microphone is blocked, the
 microphone stays silent, or Windows hears sound but makes out no words, Dendri says which one,
 names the microphone it listened to and opens the right Windows settings page with one click.
 The log (`%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`) names the microphone and why

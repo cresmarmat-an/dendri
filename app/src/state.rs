@@ -160,6 +160,11 @@ pub enum VoiceState {
         /// Started by the wake phrase, so a pause ends it instead of a key.
         hands_free: bool,
     },
+    /// Listening ended and Dendri is making out the last words.
+    Understanding {
+        /// Started by the wake phrase, as `Listening` was.
+        hands_free: bool,
+    },
     /// Voice did not work; the bar offers the one fix.
     Problem(VoiceProblem),
 }
@@ -173,6 +178,11 @@ impl VoiceState {
     /// Whether the microphone is open at all, for the on-screen indicator.
     pub fn mic_open(&self) -> bool {
         matches!(self, Self::Waiting | Self::Listening { .. })
+    }
+
+    /// Whether listening ended and the last words are still being made out.
+    pub fn is_understanding(&self) -> bool {
+        matches!(self, Self::Understanding { .. })
     }
 }
 
@@ -211,6 +221,8 @@ pub struct Conversation {
     pub voice: VoiceState,
     /// How loud the microphone is right now, 0 to 1, while Dendri listens.
     pub mic_level: f32,
+    /// Dendri is making out words it already heard while it keeps listening.
+    pub mulling: bool,
     /// What Dendri pointed at this run, oldest first, for the pointer layer.
     pub marks: Vec<ShownMark>,
 }

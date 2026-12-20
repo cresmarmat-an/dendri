@@ -50,13 +50,23 @@ const PEEK_ROCK: f32 = 0.035;
 const SYLLABLE_RATE: f32 = 5.2;
 /// Talking nods follow phrases, which are slower than syllables.
 const PHRASE_RATE: f32 = 1.3;
+/// How far Dendri leans toward the screen while hearing, in radians.
+const HEAR_LEAN: f32 = 0.2;
+/// The arm cupped to the head while hearing.
+const ARM_CUPPED: f32 = 2.2;
+/// How much the bead grows at the loudest voice.
+const HEAR_SWELL: f32 = 4.5;
 
 /// What Dendri is doing, which drives every animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Mood {
     #[default]
     Idle,
+    /// Attentive while the user types to Dendri.
     Listening,
+    /** Taking down what the user says aloud: leaning toward the screen with a
+    hand cupped to its head, antenna perked and the bead pulsing with the voice. */
+    Hearing,
     Thinking,
     Working,
     Paused,
@@ -97,6 +107,11 @@ pub struct Pose {
     the free arm swings. */
     pub walk: f32,
     pub stride: f32,
+    /// 0..=1, how loud the user's voice is while Dendri hears it.
+    pub hear: f32,
+    /** 0..=1, how busy Dendri is making out words it already heard while it
+    keeps listening; thinking dots rise beside its head. */
+    pub mull: f32,
 }
 
 impl Pose {
@@ -115,6 +130,8 @@ impl Pose {
             point: 0.0,
             walk: 0.0,
             stride: 0.0,
+            hear: 0.0,
+            mull: 0.0,
         }
     }
 }
@@ -172,6 +189,9 @@ struct Motion {
     peek: f32,
     /// 0..=1, how far the mouth is open while talking.
     speech: f32,
+    /// 0..=1, how loud the voice Dendri hears is, and which way the screen lies (-1 or 1).
+    hear: f32,
+    facing: f32,
 }
 
 /// Draws Dendri for one frame, back to front, in `DESIGN_SIZE` units.
@@ -278,7 +298,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let tug = hold * (time * 7.0).sin();
     let breath_speed = match pose.mood {
         Mood::Working => 2.4,
-        Mood::Listening | Mood::Thinking => 1.4,
+        Mood::Listening | Mood::Hearing | Mood::Thinking => 1.4,
         Mood::Paused => 0.6,
         _ => 1.0 - 0.4 * tuck,
     };
@@ -286,7 +306,15 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let talk = pose.talk.clamp(0.0, 1.0);
     let speech = talk * syllable(time);
     let phrase = talk * (time * TAU * PHRASE_RATE / 2.0).sin();
-    let mut lift = 4.0 * hover + 2.5 * speech;
+    let hearing = pose.mood == Mood::Hearing;
+    let hear = if hearing {
+        pose.hear.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    // The screen lies away from the edge Dendri is docked on.
+    let facing = if pose.edge > 0.0 { -1.0 } else { 1.0 };
+    let mut lift = 4.0 * hover + 2.5 * speech + 3.0 * hear;
     let mut shake = 0.0;
     match pose.mood {
         Mood::Working => lift += 4.0 * (time * 6.0).sin().abs(),
@@ -298,6 +326,13 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let edge = pose.edge.clamp(-1.0, 1.0);
     // `rotated` turns clockwise, so a right edge leans the head left, into the screen.
     let peek = -edge * tuck * (PEEK_TILT + PEEK_ROCK * (time * 1.1).sin());
+    /* Hearing, Dendri leans in toward the screen, a little further when the voice
+    is loud. Peeking from the edge already leans it that way, so it adds less. */
+    let peek = if hearing {
+        peek + facing * (1.0 - 0.7 * tuck) * (HEAR_LEAN + 0.04 * hear + 0.015 * (time * 1.7).sin())
+    } else {
+        peek
+    };
     let tint = match pose.mood {
         Mood::Paused => Some((palette.paused, 0.3)),
         Mood::Error => Some((palette.error, 0.15 + 0.4 * (-age * 1.5).exp())),
@@ -307,6 +342,7 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         Mood::Thinking => 0.6 + 0.4 * (time * 5.0).sin().abs(),
         Mood::Working => 0.75 + 0.25 * (time * 11.0).sin(),
         Mood::Listening => 0.9,
+        Mood::Hearing => 0.55 + 0.45 * hear,
         Mood::Paused => 0.2,
         Mood::Error => 0.3,
         _ => 0.6 + 0.12 * (time * 1.3).sin() + 0.3 * hover - 0.35 * tuck + 0.35 * speech,
@@ -320,6 +356,16 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
             (ARM_REST + 0.3 + pump, ARM_REST + 0.3 - pump)
         }
         Mood::Listening => (ARM_REST + 0.25, ARM_REST + 0.25),
+        // One hand cupped to the side of the head that faces the screen.
+        Mood::Hearing => {
+            let cupped = ARM_CUPPED + 0.06 * breath;
+            let resting = ARM_REST + 0.15;
+            if facing > 0.0 {
+                (resting, cupped)
+            } else {
+                (cupped, resting)
+            }
+        }
         Mood::Error | Mood::Paused => (ARM_REST - 0.2, ARM_REST - 0.2),
         // Talking, Dendri gestures a little with one arm in time with its phrases.
         _ if talk > 0.0 => {
@@ -346,6 +392,12 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
     let arm_right = arm_right + walk * WALK_ARM_SWING * pose.stride.cos();
     let (reach, lean) = match pose.mood {
         Mood::Listening => (1.08, -0.1),
+        // The antenna perks up tall and tips toward the voice, quivering as it gets louder.
+        Mood::Hearing => (
+            1.12 - 0.1 * tuck + 0.04 * hear,
+            facing * (1.0 - 0.8 * tuck) * (0.22 + 0.05 * (time * 2.2).sin())
+                + 0.07 * hear * (time * 17.0).sin(),
+        ),
         Mood::Error | Mood::Paused => (0.85, 0.55),
         _ => (
             1.0 + 0.05 * hover - 0.06 * tuck + 0.03 * speech,
@@ -375,6 +427,8 @@ fn motion(pose: &Pose, palette: &Palette) -> Motion {
         lean: lean - 0.22 * hold + 0.06 * tug,
         peek: peek + 0.025 * phrase,
         speech,
+        hear,
+        facing,
     }
 }
 
@@ -644,7 +698,7 @@ fn antenna(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Pale
         let index = ((stalk.len() - 1) as f32 * progress) as usize;
         glow(shapes, stalk[index], 9.0, palette.spark, 0.9);
     }
-    let radius = 10.5 + 1.5 * motion.signal;
+    let radius = 10.5 + 1.5 * motion.signal + HEAR_SWELL * motion.hear;
     glow(
         shapes,
         bead,
@@ -735,12 +789,21 @@ fn blink_openness(time: f32) -> f32 {
 
 fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
     let center = motion.center.offset(0.0, -4.0);
+    let mull = pose.mull.clamp(0.0, 1.0);
     let look = match pose.mood {
         Mood::Thinking => Point::new(0.7, -0.8),
+        // Hearing, the eyes turn to the screen, and drift up while Dendri works words out.
+        Mood::Hearing => Point::new(motion.facing * (0.75 - 0.3 * mull), -0.15 - 0.55 * mull),
         _ => Point::new(pose.look.x.clamp(-1.0, 1.0), pose.look.y.clamp(-1.0, 1.0)),
     };
     // Peeking from the edge, Dendri's eyes go a little wider, curious.
     let curious = 1.0 + 0.12 * pose.tuck.clamp(0.0, 1.0);
+    // Hearing, the eyes open wide.
+    let curious = if pose.mood == Mood::Hearing {
+        curious + 0.22 + 0.08 * motion.hear
+    } else {
+        curious
+    };
     let squint = pose.press.clamp(0.0, 1.0) > SQUINT_FROM;
     // Holding on, the eyes narrow in concentration.
     let focus = 1.0 - 0.45 * pose.hold.clamp(0.0, 1.0);
@@ -799,6 +862,22 @@ fn face(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette
             outline: ellipse(eye, 7.5, height, 0.0, SMALL_SEGMENTS),
             paint: Paint::Solid(palette.eye),
         });
+        if pose.mood == Mood::Hearing {
+            // Raised brows above wide eyes read as paying attention.
+            let brow = eye.offset(0.0, -height - 6.0 - 1.5 * motion.hear);
+            let arc = (0..=8)
+                .map(|step| {
+                    let angle = PI + PI * step as f32 / 8.0;
+                    Point::new(brow.x + 6.5 * angle.cos(), brow.y + 2.5 * angle.sin())
+                })
+                .collect();
+            shapes.push(Shape::Stroke {
+                points: arc,
+                width: 2.6,
+                color: palette.eye.faded(0.85),
+                closed: false,
+            });
+        }
         if openness > 0.5 {
             shapes.push(Shape::Fill {
                 outline: ellipse(eye.offset(-2.2, -4.2), 2.8, 3.2, 0.0, 12),
@@ -834,7 +913,10 @@ fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, anchor: Point, p
         });
         return;
     }
-    let talking = !matches!(pose.mood, Mood::Done | Mood::Error | Mood::Listening);
+    let talking = !matches!(
+        pose.mood,
+        Mood::Done | Mood::Error | Mood::Listening | Mood::Hearing
+    );
     if talking && motion.speech > 0.08 {
         // An open, rounded mouth whose height follows the syllables.
         let height = 3.0 + 7.5 * motion.speech;
@@ -857,6 +939,17 @@ fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, anchor: Point, p
     match pose.mood {
         Mood::Listening => shapes.push(Shape::Fill {
             outline: ellipse(anchor.offset(0.0, 1.5), 4.5, 5.5, 0.0, SMALL_SEGMENTS),
+            paint: Paint::Solid(palette.eye),
+        }),
+        // A small "ooh" that opens a little with the voice.
+        Mood::Hearing => shapes.push(Shape::Fill {
+            outline: ellipse(
+                anchor.offset(0.0, 1.5),
+                3.8 + 0.8 * motion.hear,
+                4.2 + 1.8 * motion.hear,
+                0.0,
+                SMALL_SEGMENTS,
+            ),
             paint: Paint::Solid(palette.eye),
         }),
         Mood::Done => {
@@ -900,18 +993,19 @@ fn mouth(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, anchor: Point, p
 
 fn effects(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
     match pose.mood {
-        Mood::Thinking => {
-            // Three dots rise beside the head, one after another.
-            for index in 0..3 {
-                let t = (pose.time * 0.8 - index as f32 * 0.33).rem_euclid(1.0);
-                let point = motion
-                    .center
-                    .offset(-48.0 - 6.0 * index as f32, -50.0 - 12.0 * index as f32);
-                let radius = 3.0 + 1.5 * index as f32;
-                shapes.push(Shape::Fill {
-                    outline: ellipse(point, radius, radius, 0.0, 12),
-                    paint: Paint::Solid(palette.ring.faded(0.35 + 0.65 * (t * PI).sin())),
-                });
+        Mood::Thinking => thinking_dots(shapes, pose, motion, palette, -1.0, 1.0),
+        Mood::Hearing => {
+            sound_arcs(shapes, pose, motion, palette);
+            if pose.mull > 0.01 {
+                // Still hearing, the dots rise on the far side from the sound arcs.
+                thinking_dots(
+                    shapes,
+                    pose,
+                    motion,
+                    palette,
+                    -motion.facing,
+                    pose.mull.min(1.0),
+                );
             }
         }
         Mood::Done if pose.mood_age < 1.2 => {
@@ -934,6 +1028,61 @@ fn effects(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Pale
             }
         }
         _ => {}
+    }
+}
+
+/** Sound arcs drift in from the screen side toward Dendri's head, brighter
+the louder the voice, so it plainly takes the sound in. */
+fn sound_arcs(shapes: &mut Vec<Shape>, pose: &Pose, motion: &Motion, palette: &Palette) {
+    let head = motion.center.offset(0.0, -16.0);
+    // Peeking from the edge leaves less room, so the arcs come in closer.
+    let room = 1.0 - 0.6 * pose.tuck.clamp(0.0, 1.0);
+    for phase in [0.0, 1.0 / 3.0, 2.0 / 3.0] {
+        let t = (pose.time * 1.1 + phase).fract();
+        let radius = BODY_RADIUS_X + 6.0 + (30.0 - 18.0 * t) * room;
+        let spread = 0.42 + 0.14 * t;
+        let points = (0..=14)
+            .map(|step| {
+                let angle = -spread + 2.0 * spread * step as f32 / 14.0;
+                head.offset(motion.facing * radius * angle.cos(), radius * angle.sin())
+            })
+            .collect();
+        // Each arc fades in far out and fades away as it reaches the head.
+        let fade = (t * PI).sin();
+        shapes.push(Shape::Stroke {
+            points,
+            width: 3.0 + 3.0 * motion.hear,
+            color: palette.ring.faded(fade * (0.35 + 0.65 * motion.hear)),
+            closed: false,
+        });
+    }
+}
+
+/** Three dots rising beside the head, one after another, on `side` (-1 left,
+1 right), at `strength` 0..=1. */
+fn thinking_dots(
+    shapes: &mut Vec<Shape>,
+    pose: &Pose,
+    motion: &Motion,
+    palette: &Palette,
+    side: f32,
+    strength: f32,
+) {
+    for index in 0..3 {
+        let t = (pose.time * 0.8 - index as f32 * 0.33).rem_euclid(1.0);
+        let point = motion.center.offset(
+            side * (48.0 + 6.0 * index as f32),
+            -50.0 - 12.0 * index as f32,
+        );
+        let radius = 3.0 + 1.5 * index as f32;
+        shapes.push(Shape::Fill {
+            outline: ellipse(point, radius, radius, 0.0, 12),
+            paint: Paint::Solid(
+                palette
+                    .ring
+                    .faded(strength * (0.35 + 0.65 * (t * PI).sin())),
+            ),
+        });
     }
 }
 
@@ -1049,9 +1198,10 @@ mod tests {
     use super::*;
     use crate::geometry::centroid;
 
-    const ALL: [Mood; 7] = [
+    const ALL: [Mood; 8] = [
         Mood::Idle,
         Mood::Listening,
+        Mood::Hearing,
         Mood::Thinking,
         Mood::Working,
         Mood::Paused,
@@ -1110,6 +1260,8 @@ mod tests {
                         point: 0.0,
                         walk: hover,
                         stride: time * 3.0,
+                        hear: (time * 3.7).sin().abs(),
+                        mull: press,
                     };
                     let (min, max) = bounds(&draw(&pose, &palette()));
                     assert!(
@@ -1123,6 +1275,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hearing_leans_toward_the_screen_and_follows_the_voice() {
+        // Docked on the left the screen is to the right, so Dendri leans right.
+        let quiet = Pose {
+            edge: -1.0,
+            ..Pose::still(Mood::Hearing)
+        };
+        let loud = Pose { hear: 1.0, ..quiet };
+        assert!(motion(&quiet, &palette()).peek > 0.0);
+        let docked_right = Pose { edge: 1.0, ..quiet };
+        assert!(motion(&docked_right, &palette()).peek < 0.0);
+        let (quiet_motion, loud_motion) = (motion(&quiet, &palette()), motion(&loud, &palette()));
+        assert!(
+            loud_motion.signal > quiet_motion.signal,
+            "the bead glows with the voice"
+        );
+        assert!(
+            loud_motion.reach > quiet_motion.reach,
+            "the antenna perks up"
+        );
+        assert_ne!(draw(&quiet, &palette()), draw(&loud, &palette()));
+        // The voice level only moves Dendri while it hears.
+        let idle = Pose::still(Mood::Idle);
+        assert_eq!(
+            draw(&idle, &palette()),
+            draw(&Pose { hear: 1.0, ..idle }, &palette())
+        );
+        // Working words out while still hearing adds the thinking dots.
+        let mulling = Pose { mull: 1.0, ..quiet };
+        assert!(draw(&mulling, &palette()).len() > draw(&quiet, &palette()).len());
     }
 
     #[test]

@@ -132,7 +132,8 @@ impl Voice {
 
     /// Starts a session unless one is running. Words go after what is already typed.
     pub fn start(&mut self, conversation: &mut Conversation, talk: Talk) {
-        if self.listener.is_some() {
+        // A new session now would drop the words still being made out.
+        if self.listener.is_some() || conversation.voice.is_understanding() {
             return;
         }
         // One recognizer at a time: the wake watch rests while a session listens.
@@ -216,24 +217,32 @@ impl Voice {
         }
     }
 
-    /// Ends the session; the full text arrives as `Heard::Final`.
-    pub fn finish(&mut self) {
-        if let Some(listener) = self.listener.take() {
-            listener.finish();
+    /** Ends the session; the full text arrives as `Heard::Final`. Until then
+    Dendri shows that it is making out the words. */
+    pub fn finish(&mut self, conversation: &mut Conversation) {
+        let Some(listener) = self.listener.take() else {
+            return;
+        };
+        listener.finish();
+        conversation.mulling = false;
+        if let VoiceState::Listening { hands_free } = conversation.voice {
+            conversation.voice = VoiceState::Understanding { hands_free };
         }
     }
 
     /** Drops the session without sending anything, for when the user stops
     Dendri mid-sentence. Words still on their way are ignored. */
     pub fn cancel(&mut self, conversation: &mut Conversation) {
-        if self.listener.take().is_none() {
+        let listening = self.listener.take().is_some();
+        if !listening && !conversation.voice.is_understanding() {
             return;
         }
         self.session += 1;
         self.offered = None;
         self.meter = None;
         conversation.mic_level = 0.0;
-        if conversation.voice.is_listening() {
+        conversation.mulling = false;
+        if conversation.voice.is_listening() || conversation.voice.is_understanding() {
             conversation.voice = VoiceState::Off;
         }
     }
@@ -286,13 +295,22 @@ impl Voice {
                     AfterHeard::Nothing
                 }
             }
+            Heard::Busy(busy) => {
+                conversation.mulling = busy && conversation.voice.is_listening();
+                AfterHeard::Nothing
+            }
             Heard::Final(words) => {
                 self.listener = None;
                 let meter = self.meter.take();
                 // A hands-free session just heard the wake phrase, so the microphone works.
-                let held = conversation.voice == VoiceState::Listening { hands_free: false };
+                let held = matches!(
+                    conversation.voice,
+                    VoiceState::Listening { hands_free: false }
+                        | VoiceState::Understanding { hands_free: false }
+                );
                 conversation.voice = VoiceState::Off;
                 conversation.mic_level = 0.0;
+                conversation.mulling = false;
                 let rest = self.unsent(&words);
                 if rest.is_empty() {
                     conversation.draft.clear();
@@ -329,6 +347,7 @@ impl Voice {
                 self.listener = None;
                 self.meter = None;
                 conversation.mic_level = 0.0;
+                conversation.mulling = false;
                 tracing::warn!(problem = %problem.message(), "listening stopped");
                 conversation.draft.clone_from(&self.typed);
                 conversation.voice = VoiceState::Problem(problem);
@@ -637,7 +656,7 @@ mod tests {
         let mut conversation = Conversation::default();
         voice.start(&mut conversation, Talk::Held);
         let old = voice.session;
-        voice.finish();
+        voice.cancel(&mut conversation);
         voice.start(&mut conversation, Talk::Held);
         let after = voice.hear(old, Heard::Final("stale".into()), &mut conversation, POLICY);
         assert_eq!(after, AfterHeard::Nothing);
@@ -646,6 +665,59 @@ mod tests {
             conversation.voice,
             VoiceState::Listening { hands_free: false }
         );
+    }
+
+    #[test]
+    fn finishing_shows_dendri_making_out_the_words() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        voice.finish(&mut conversation);
+        assert_eq!(
+            conversation.voice,
+            VoiceState::Understanding { hands_free: false }
+        );
+        // Starting again now would lose the words on their way.
+        voice.start(&mut conversation, Talk::Held);
+        assert_eq!(voice.session, session);
+        let heard = Heard::Final("open notepad".into());
+        let after = voice.hear(session, heard, &mut conversation, POLICY);
+        assert_eq!(after, AfterHeard::Send);
+        assert_eq!(conversation.draft, "open notepad");
+        assert_eq!(conversation.voice, VoiceState::Off);
+    }
+
+    #[test]
+    fn stopping_while_making_out_words_drops_them() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        voice.finish(&mut conversation);
+        voice.cancel(&mut conversation);
+        assert_eq!(conversation.voice, VoiceState::Off);
+        let heard = Heard::Final("open notepad".into());
+        let after = voice.hear(session, heard, &mut conversation, POLICY);
+        assert_eq!(after, AfterHeard::Nothing);
+        assert!(conversation.draft.is_empty());
+    }
+
+    #[test]
+    fn busy_shows_only_while_listening() {
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        voice.hear(session, Heard::Busy(true), &mut conversation, POLICY);
+        assert!(conversation.mulling);
+        voice.hear(session, Heard::Busy(false), &mut conversation, POLICY);
+        assert!(!conversation.mulling);
+        voice.hear(session, Heard::Busy(true), &mut conversation, POLICY);
+        voice.finish(&mut conversation);
+        assert!(!conversation.mulling, "the thinking look takes over");
+        voice.hear(session, Heard::Busy(true), &mut conversation, POLICY);
+        assert!(!conversation.mulling);
     }
 
     const PAUSE: Talk = Talk::HandsFree {

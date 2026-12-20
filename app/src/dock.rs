@@ -151,7 +151,12 @@ impl Dock {
             )
             .on_hover_cursor(CursorIcon::PointingHand);
 
-        let busy = view.conversation.is_running() || view.conversation.approval.is_some();
+        // Hearing the user, Dendri comes out of the edge so they can see it listen.
+        let voice = &view.conversation.voice;
+        let busy = view.conversation.is_running()
+            || view.conversation.approval.is_some()
+            || voice.is_listening()
+            || voice.is_understanding();
         if response.hovered() || busy || view.speaking || view.prompt_open || self.grab.is_some() {
             self.last_used = Instant::now();
         }
@@ -265,6 +270,19 @@ impl Dock {
             view.speaking,
             look.theme.motion.fast,
         );
+        // Speech peaks sit low on the meter, so the level is lifted before use.
+        let hear = look.glide(
+            ctx,
+            response.id.with("hear"),
+            view.conversation.mic_level.clamp(0.0, 1.0).sqrt(),
+            look.theme.motion.fast,
+        );
+        let mull = look.ease(
+            ctx,
+            response.id.with("mull"),
+            view.conversation.mulling,
+            look.theme.motion.fast,
+        );
         let mood = mood_for(view);
         if mood != self.mood {
             self.mood = mood;
@@ -314,6 +332,8 @@ impl Dock {
             point: 0.0,
             walk: 0.0,
             stride: 0.0,
+            hear,
+            mull,
         };
         let painter = ui.painter();
         let driving = view.mode == ControlMode::Autonomous && view.conversation.is_running();
@@ -387,8 +407,12 @@ fn mood_for(view: &DockView<'_>) -> Mood {
     if conversation.approval.is_some() {
         return Mood::Paused;
     }
+    // Talking to Dendri gets its hearing look; once the user stops, it thinks the words over.
     if conversation.voice.is_listening() {
-        return Mood::Listening;
+        return Mood::Hearing;
+    }
+    if conversation.voice.is_understanding() {
+        return Mood::Thinking;
     }
     if conversation.is_running() {
         return if conversation.acting() {

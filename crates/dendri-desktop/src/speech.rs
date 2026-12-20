@@ -48,6 +48,9 @@ pub enum Heard {
     Partial(String),
     /// Everything said so far, after a pause; these words will not change.
     Settled(String),
+    /** Dendri's own recognizer started (true) or finished (false) making out a
+    stretch of speech while it keeps listening. */
+    Busy(bool),
     /// Everything said, once listening stops.
     Final(String),
     /// Listening could not start or ended early.
@@ -268,7 +271,10 @@ fn listen_own(sink: &HeardSink, stop: &mpsc::Receiver<()>, silence_limit: Durati
             Ok(samples) => {
                 for stretch in stretches.push(&samples) {
                     last_sound = Instant::now();
-                    if understand(whisper, &stretch, &mut phrases) {
+                    sink(Heard::Busy(true));
+                    let heard = understand(whisper, &stretch, &mut phrases);
+                    sink(Heard::Busy(false));
+                    if heard {
                         sink(Heard::Settled(join(&phrases, None)));
                     }
                 }
