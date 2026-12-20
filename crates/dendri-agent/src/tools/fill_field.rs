@@ -3,8 +3,8 @@ use serde_json::{json, Value};
 
 use crate::mark::{point_arg, Mark};
 use crate::tool::{
-    real_pointer_schema, short, string, wants_real_pointer, ToolContext, ToolKind, ToolOutput,
-    ToolSpec, REAL_POINTER,
+    control_schema, place, real_pointer_schema, string, wants_real_pointer, ToolContext, ToolKind,
+    ToolOutput, ToolSpec, CONTROL, REAL_POINTER,
 };
 use crate::AgentError;
 
@@ -19,7 +19,7 @@ const SELECT_ALL_MODIFIER: Key = Key::Control;
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: "fill_field",
-        description: "Replace all the text of the field at a point in the last screenshot, without the keyboard where the app allows. Use type_text to add to text instead.",
+        description: "Replace all the text of a listed field by its number, or of the field at a point in the last screenshot, without the keyboard where the app allows. Use type_text to add to text instead.",
         kind: ToolKind::Act,
         schema: || {
             json!({
@@ -27,10 +27,11 @@ pub fn register() -> ToolSpec {
                 "properties": {
                     "x": { "type": "number" },
                     "y": { "type": "number" },
+                    CONTROL: control_schema(),
                     "text": { "type": "string" },
                     REAL_POINTER: real_pointer_schema()
                 },
-                "required": ["x", "y", "text"]
+                "required": ["text"]
             })
         },
         summarize: |args| {
@@ -41,11 +42,7 @@ pub fn register() -> ToolSpec {
             } else {
                 ""
             };
-            format!(
-                "Fill the field at ({}, {}) with \"{preview}{cut}\"",
-                short(args.get("x")),
-                short(args.get("y"))
-            )
+            format!("Fill the field at {} with \"{preview}{cut}\"", place(args))
         },
         mark: Some(|context, args| {
             Ok(Mark::Click {
@@ -59,11 +56,18 @@ pub fn register() -> ToolSpec {
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let at = point_arg("fill_field", context, args)?;
+    let listed = context.control_arg(args)?;
     let text = string("fill_field", args, "text")?;
     let real_pointer = wants_real_pointer(args);
     context.hand_at = Some(at);
-    if !real_pointer && context.ways_at(at).automation && context.reach.set_text(at, text).is_some()
-    {
+    let direct = !real_pointer
+        && context.ways_at(at).automation
+        && listed
+            .as_ref()
+            .and_then(|control| context.reach.set_control_text(control, text))
+            .or_else(|| context.reach.set_text(at, text))
+            .is_some();
+    if direct {
         return Ok(ToolOutput::text(
             "Filled the field through the control itself.",
         ));

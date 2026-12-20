@@ -11,7 +11,8 @@
     caller decides whether to borrow the real pointer for a moment.
 */
 
-use crate::Button;
+use crate::controls::{arranged, Control, Controls};
+use crate::{Button, ScreenRect};
 
 /// How an action reached the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +121,30 @@ impl Reach {
     pub fn set_text(&self, at: (i32, i32), text: &str) -> Option<Route> {
         self.imp.set_text(at, text)
     }
+
+    /** The controls of the window the user works in: the foreground window
+    unless it is Dendri's own, then the topmost other window. Only those
+    showing at least partly inside `area` count, at most `limit` of them.
+    Empty where the system has no UI Automation. */
+    pub fn controls(&self, area: ScreenRect, limit: usize) -> Controls {
+        if limit == 0 {
+            return Controls::default();
+        }
+        let (window, found) = self.imp.controls();
+        arranged(window, found, area, limit)
+    }
+
+    /** Clicks a listed control through its own UI Automation pattern, the
+    control itself rather than whatever is on top at its spot. `None` when it
+    has no pattern for this click; then a click at its middle is the way. */
+    pub fn click_control(&self, control: &Control, button: Button, count: u32) -> Option<Route> {
+        self.imp.click_control(control, button, count.clamp(1, 3))
+    }
+
+    /// Replaces the text of a listed field directly. `None` when it takes no text this way.
+    pub fn set_control_text(&self, control: &Control, text: &str) -> Option<Route> {
+        self.imp.set_control_text(control, text)
+    }
 }
 
 #[cfg(windows)]
@@ -164,6 +189,7 @@ mod imp {
     };
 
     use super::{Route, Ways, WindowAt};
+    use crate::controls::Control;
     use crate::Button;
 
     /// Parents above the element under the point that are checked for a pattern.
@@ -243,7 +269,39 @@ mod imp {
 
         pub fn set_text(&self, at: (i32, i32), text: &str) -> Option<Route> {
             let element = self.element_at(at)?;
-            for element in self.lineage(&element, at) {
+            self.set_text_on(&element, at, text)
+        }
+
+        pub fn controls(&self) -> (String, Vec<Control>) {
+            match self.automation.as_ref() {
+                Some(automation) => crate::controls::imp::controls(automation),
+                None => (String::new(), Vec::new()),
+            }
+        }
+
+        pub fn click_control(
+            &self,
+            control: &Control,
+            button: Button,
+            count: u32,
+        ) -> Option<Route> {
+            let element = control.handle.0.as_ref()?;
+            self.act_on(element, control.center(), button, count)
+        }
+
+        pub fn set_control_text(&self, control: &Control, text: &str) -> Option<Route> {
+            let element = control.handle.0.as_ref()?;
+            self.set_text_on(element, control.center(), text)
+        }
+
+        /// Sets the text of `element`, or of the nearest parent at `at` that holds text.
+        fn set_text_on(
+            &self,
+            element: &IUIAutomationElement,
+            at: (i32, i32),
+            text: &str,
+        ) -> Option<Route> {
+            for element in self.lineage(element, at) {
                 // SAFETY: a COM call on an element this thread holds.
                 let Ok(value) = (unsafe {
                     element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
@@ -269,14 +327,25 @@ mod imp {
 
         fn automation_click(&self, at: (i32, i32), button: Button, count: u32) -> Option<Route> {
             let element = self.element_at(at)?;
+            self.act_on(&element, at, button, count)
+        }
+
+        /// Clicks `element` through its own pattern, or a parent's that still covers `at`.
+        fn act_on(
+            &self,
+            element: &IUIAutomationElement,
+            at: (i32, i32),
+            button: Button,
+            count: u32,
+        ) -> Option<Route> {
             if button == Button::Left {
-                focus(&element);
+                focus(element);
             }
-            let lineage = self.lineage(&element, at);
+            let lineage = self.lineage(element, at);
             match (button, count) {
                 (Button::Left, 1) => lineage.iter().find_map(press),
                 (Button::Left, 2) => lineage.iter().find_map(open_item),
-                (Button::Right, 1) => context_menu(&element),
+                (Button::Right, 1) => context_menu(element),
                 _ => None,
             }
         }
@@ -1023,6 +1092,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::{Route, Ways, WindowAt};
+    use crate::controls::Control;
     use crate::Button;
 
     /// Elsewhere Dendri has no way past the real pointer yet, so every call reports undelivered.
@@ -1062,6 +1132,23 @@ mod imp {
         }
 
         pub fn set_text(&self, _at: (i32, i32), _text: &str) -> Option<Route> {
+            None
+        }
+
+        pub fn controls(&self) -> (String, Vec<Control>) {
+            (String::new(), Vec::new())
+        }
+
+        pub fn click_control(
+            &self,
+            _control: &Control,
+            _button: Button,
+            _count: u32,
+        ) -> Option<Route> {
+            None
+        }
+
+        pub fn set_control_text(&self, _control: &Control, _text: &str) -> Option<Route> {
             None
         }
     }

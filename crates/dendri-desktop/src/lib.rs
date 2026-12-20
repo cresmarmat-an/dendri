@@ -10,6 +10,7 @@
 mod alert;
 pub mod apps;
 mod capture;
+pub mod controls;
 mod escape;
 mod frameless;
 mod input;

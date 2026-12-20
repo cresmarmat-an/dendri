@@ -72,6 +72,15 @@ while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presse
 Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
 screen after every action and how long it waits for the screen to settle first.
 
+Dendri clicks what it means to click. Every screenshot the model gets comes with a numbered list
+of the controls in the window you are using, read from Windows UI Automation (the accessibility
+interface screen readers use): each button, field, link, tab, menu item and list item with its
+name and exact place. The model acts on a control by its number, and Dendri presses, fills or
+opens that control itself, so the click cannot land a few pixels off or on something lying on
+top of it. Only what an app does not describe, such as a game or a drawing canvas, is clicked
+by its spot in the screenshot. The log times each look: the capture, its encoding and the
+reading of the controls.
+
 Your mouse stays yours. When a task starts, Dendri sends out a small Dendri that walks across
 the screen to each spot and does the action with its hand: the click happens as it pushes
 down, and a drag starts once it has a grip and ends when it lets go. It walks home when the

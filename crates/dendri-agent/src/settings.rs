@@ -117,6 +117,9 @@ pub struct ControlSettings {
     pub settle_ms: u32,
     /// Longest side of the live view shown beside Dendri, in pixels.
     pub live_view_edge: u32,
+    /** Most controls of the window in use listed with each screenshot, for
+    the model to act on exactly by number. 0 lists none. */
+    pub controls_listed: usize,
     /// Terminal commands wait for a yes even when Dendri acts without asking.
     pub ask_before_commands: bool,
     /// A terminal command is stopped after this many seconds.
@@ -151,6 +154,7 @@ impl Default for ControlSettings {
             look_after_action: true,
             settle_ms: 400,
             live_view_edge: 360,
+            controls_listed: 150,
             ask_before_commands: true,
             command_timeout_secs: 120,
             command_output_chars: 12_000,

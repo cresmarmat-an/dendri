@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
+use std::time::Instant;
+
+use dendri_desktop::controls::{Control, Controls};
 use dendri_desktop::{
-    Desktop, DesktopError, HiddenOwnWindows, Reach, Route, Screenshot, Ways, WindowAt,
+    Desktop, DesktopError, HiddenOwnWindows, Reach, Route, ScreenRect, Screenshot, Ways, WindowAt,
 };
 use serde_json::{json, Value};
 
@@ -73,6 +76,8 @@ pub struct ToolContext {
     pub control: ControlSettings,
     /// The last screenshot, used to map its coordinates back to the screen.
     pub last_screenshot: Option<Screenshot>,
+    /// The controls listed with the last screenshot, which the model names by number.
+    pub controls: Controls,
     /// Where Dendri's own pointer is, in screen pixels; the user's pointer is theirs.
     pub hand_at: Option<(i32, i32)>,
     /// Lines for the user about this call, such as a borrowed pointer, shown as it runs.
@@ -100,13 +105,16 @@ impl ToolContext {
         coordinate mapping and the live view, and returns it for the model.
     */
     pub fn look(&mut self, display: Option<usize>) -> Result<ToolOutput, AgentError> {
+        let started = Instant::now();
         let pointer = match self.hand_at {
             Some(hand) => hand,
             None => self.desktop.pointer()?,
         };
         let shot = dendri_desktop::capture(display, pointer, self.control.screenshot_max_edge)?;
+        let captured = started.elapsed();
         let format = self.control.image_format;
         let bytes = shot.encode(format, self.control.jpeg_quality)?;
+        let encoded = started.elapsed();
         let mut text = format!(
             "Screenshot of display {} ({}), {}x{} pixels.",
             shot.display.index,
@@ -122,6 +130,18 @@ impl ToolContext {
         if let Some((x, y)) = shot.from_screen(pointer.0, pointer.1) {
             text.push_str(&format!(" {whose} is at ({}, {}).", x.round(), y.round()));
         }
+        self.controls = self.reach.controls(
+            ScreenRect::from(&shot.display),
+            self.control.controls_listed,
+        );
+        text.push_str(&controls_text(&self.controls, &shot));
+        tracing::info!(
+            capture_ms = captured.as_millis(),
+            encode_ms = (encoded - captured).as_millis(),
+            controls_ms = (started.elapsed() - encoded).as_millis(),
+            controls = self.controls.list.len(),
+            "looked at the screen"
+        );
         self.glimpse = Some(glimpse(&shot, self.control.live_view_edge));
         self.last_screenshot = Some(shot);
         Ok(ToolOutput {
@@ -129,6 +149,28 @@ impl ToolContext {
             image: Some((bytes, format.mime())),
             settled: false,
         })
+    }
+
+    /// Control `number` from the last list, counted from 1.
+    pub fn listed(&self, number: u64) -> Result<&Control, AgentError> {
+        usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| self.controls.list.get(index))
+            .ok_or_else(|| AgentError::BadArguments {
+                tool: CONTROL.to_owned(),
+                detail: format!(
+                    "there is no control {number} in the last list; take a screenshot for a fresh one"
+                ),
+            })
+    }
+
+    /// The listed control a call names with `control`, if it names one.
+    pub fn control_arg(&self, args: &Value) -> Result<Option<Control>, AgentError> {
+        args.get(CONTROL)
+            .and_then(Value::as_u64)
+            .map(|number| self.listed(number).cloned())
+            .transpose()
     }
 
     /// Moves Dendri's own pointer and lets the app there see it hover. The user's pointer stays put.
@@ -250,6 +292,55 @@ pub fn moved_beyond(from: (i32, i32), to: (i32, i32), limit: u32) -> bool {
     (dx * dx + dy * dy).sqrt() > f64::from(limit)
 }
 
+/** The controls under a screenshot as numbered lines, with where each one's
+middle is in the screenshot, for the model to act on by number. */
+fn controls_text(controls: &Controls, shot: &Screenshot) -> String {
+    let lines: Vec<String> = controls
+        .list
+        .iter()
+        .enumerate()
+        .filter_map(|(index, control)| {
+            let (x, y) = control.center();
+            let (x, y) = shot.from_screen(x, y)?;
+            let name = if control.name.is_empty() {
+                String::new()
+            } else {
+                format!(" \"{}\"", short_name(&control.name))
+            };
+            let greyed = if control.enabled { "" } else { ", greyed out" };
+            Some(format!(
+                "{} {}{name} at ({}, {}){greyed}",
+                index + 1,
+                control.role,
+                x.round(),
+                y.round()
+            ))
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "\nControls in \"{}\", by number. To act on a listed control, pass its number as `{CONTROL}` instead of x and y: the action lands exactly on it.\n{}",
+        short_name(&controls.window),
+        lines.join("\n")
+    );
+    if controls.left_out > 0 {
+        text.push_str(&format!("\n({} more not listed.)", controls.left_out));
+    }
+    text
+}
+
+/// A name cut to a readable length, so one long label cannot crowd the list.
+fn short_name(name: &str) -> String {
+    const LONGEST: usize = 80;
+    if name.chars().count() <= LONGEST {
+        return name.to_owned();
+    }
+    let cut: String = name.chars().take(LONGEST).collect();
+    format!("{cut}\u{2026}")
+}
+
 /// Shrinks a screenshot for the live view, keeping its shape.
 fn glimpse(shot: &Screenshot, edge: u32) -> Glimpse {
     let (width, height) = shot.image.dimensions();
@@ -341,6 +432,26 @@ pub fn short(value: Option<&Value>) -> String {
         .map_or_else(|| "?".to_owned(), |number| format!("{}", number.round()))
 }
 
+/// The argument that names a control from the last screenshot's list instead of a point.
+pub const CONTROL: &str = "control";
+
+/// The schema entry for `control`, shared by the tools that act at a point.
+pub fn control_schema() -> Value {
+    json!({
+        "type": "integer",
+        "minimum": 1,
+        "description": "The number of a control in the last screenshot's list. Use it instead of x and y whenever the control is listed: the action lands exactly on the control."
+    })
+}
+
+/// Where a call acts, for summaries: the control's number or the point.
+pub fn place(args: &Value) -> String {
+    match args.get(CONTROL).and_then(Value::as_u64) {
+        Some(number) => format!("control {number}"),
+        None => format!("({}, {})", short(args.get("x")), short(args.get("y"))),
+    }
+}
+
 /// The argument that asks for the user's real pointer, for a call that had no effect.
 pub const REAL_POINTER: &str = "real_pointer";
 
@@ -367,6 +478,63 @@ mod tests {
     fn small_jitter_is_not_a_takeover() {
         assert!(!moved_beyond((100, 100), (110, 105), 24));
         assert!(moved_beyond((100, 100), (140, 100), 24));
+    }
+
+    #[test]
+    fn controls_are_listed_where_they_are_in_the_screenshot() {
+        use dendri_desktop::controls::Handle;
+        use dendri_desktop::DisplayInfo;
+        let shot = Screenshot {
+            image: image::RgbaImage::new(960, 540),
+            display: DisplayInfo {
+                index: 0,
+                name: "Main".into(),
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                scale: 1.0,
+                primary: true,
+            },
+            ratio: 2.0,
+        };
+        let control = |role, name: &str, x, enabled| Control {
+            role,
+            name: name.into(),
+            rect: ScreenRect {
+                x,
+                y: 100,
+                width: 100,
+                height: 40,
+            },
+            enabled,
+            handle: Handle::default(),
+        };
+        let controls = Controls {
+            window: "Untitled - Notepad".into(),
+            list: vec![
+                control("button", "Save", 100, true),
+                control("text box", "", 400, false),
+                control("link", "Elsewhere", 5_000, true),
+            ],
+            left_out: 4,
+        };
+        let text = controls_text(&controls, &shot);
+        assert!(text.contains("Controls in \"Untitled - Notepad\""));
+        assert!(text.contains("\n1 button \"Save\" at (75, 60)\n"));
+        assert!(text.contains("\n2 text box at (225, 60), greyed out"));
+        assert!(
+            !text.contains("Elsewhere"),
+            "a control off this display is left out"
+        );
+        assert!(text.ends_with("(4 more not listed.)"));
+        assert_eq!(controls_text(&Controls::default(), &shot), "");
+    }
+
+    #[test]
+    fn summaries_name_the_control_or_the_point() {
+        assert_eq!(place(&json!({ CONTROL: 7 })), "control 7");
+        assert_eq!(place(&json!({ "x": 10.4, "y": 20 })), "(10, 20)");
     }
 
     #[test]

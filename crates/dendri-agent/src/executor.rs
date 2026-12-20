@@ -12,6 +12,8 @@ use crate::mark::MarkStage;
 use crate::memory::Memory;
 use crate::provider::RunEvent;
 use crate::settings::ControlSettings;
+use dendri_desktop::controls::Controls;
+
 use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
@@ -384,6 +386,7 @@ fn tool_thread(
         control,
         reach,
         last_screenshot: None,
+        controls: Controls::default(),
         hand_at: None,
         notices: Vec::new(),
         glimpse: None,
@@ -393,6 +396,7 @@ fn tool_thread(
         match message {
             Message::Reset => {
                 context.last_screenshot = None;
+                context.controls = Controls::default();
                 context.hand_at = None;
             }
             Message::Preview {

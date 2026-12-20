@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use crate::tool::{number, ToolContext};
+use crate::tool::{number, ToolContext, CONTROL};
 use crate::AgentError;
 
 /// A point on the screen in physical pixels.
@@ -73,11 +73,15 @@ pub enum MarkStage {
 /// Works out where a call lands from its arguments, without running it.
 pub type Locate = fn(&ToolContext, &Value) -> Result<Mark, AgentError>;
 
-/// Maps a tool's `x` and `y` arguments from screenshot pixels to the screen.
+/** Where a tool acts on the screen: the exact middle of the listed control
+it names, or else its `x` and `y` mapped from screenshot pixels. */
 pub fn point_arg(
     tool: &str,
     context: &ToolContext,
     args: &Value,
 ) -> Result<ScreenPoint, AgentError> {
+    if let Some(control) = args.get(CONTROL).and_then(Value::as_u64) {
+        return context.listed(control).map(|control| control.center());
+    }
     Ok(context.to_screen(number(tool, args, "x")?, number(tool, args, "y")?))
 }

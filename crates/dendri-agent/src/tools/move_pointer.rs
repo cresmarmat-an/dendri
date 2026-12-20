@@ -1,22 +1,26 @@
 use serde_json::{json, Value};
 
 use crate::mark::{point_arg, Mark};
-use crate::tool::{short, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::tool::{control_schema, place, ToolContext, ToolKind, ToolOutput, ToolSpec, CONTROL};
 use crate::AgentError;
 
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: "move_pointer",
-        description: "Move the pointer to a point in the last screenshot without clicking, for example to show a tooltip.",
+        description: "Move the pointer to a listed control by its number, or else to a point in the last screenshot, without clicking, for example to show a tooltip.",
         kind: ToolKind::Act,
         schema: || {
             json!({
                 "type": "object",
-                "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
-                "required": ["x", "y"]
+                "properties": {
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    CONTROL: control_schema()
+                },
+                "required": []
             })
         },
-        summarize: |args| format!("Move the pointer to ({}, {})", short(args.get("x")), short(args.get("y"))),
+        summarize: |args| format!("Move the pointer to {}", place(args)),
         mark: Some(|context, args| Ok(Mark::Point(point_arg("move_pointer", context, args)?))),
         run,
     }
