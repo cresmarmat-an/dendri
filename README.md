@@ -192,58 +192,6 @@ the blends it lists.
 On Linux, install the libraries listed in [.github/workflows/ci.yml](.github/workflows/ci.yml)
 first.
 
-### Adding to Dendri
-
-Icons, settings pages, providers, API formats and tools are each one file in a catalog folder.
-A build script picks up every file in the folder, so adding one never means editing a list
-somewhere else:
-
-| Folder | Each file adds |
-| --- | --- |
-| `app/src/icons` | An animated icon |
-| `app/src/pages` | A page in Settings |
-| `crates/dendri-agent/src/providers` | A provider in the model list |
-| `crates/dendri-agent/src/api_formats` | An API format for your own keys |
-| `crates/dendri-agent/src/tools` | A tool the model can use |
-
-Colors, sizes and timings live in [assets/theme.toml](assets/theme.toml). A `theme.toml` in
-Dendri's config folder overrides any of them without a rebuild.
-
-## Releases
-
-The CI workflow checks every push and pull request to `main` on Linux and Windows, and builds
-an MSIX package on Windows. To publish a release, set the new version in `Cargo.toml`, rename
-the Unreleased section of [CHANGELOG.md](CHANGELOG.md) to the new version, commit, and push a
-matching tag. Replace `YOUR_TAG` with the new version number after a `v`:
-
-```sh
-git tag YOUR_TAG
-git push origin YOUR_TAG
-```
-
-The release workflow then builds a zip of the two executables and the `voice` folder for running Dendri directly and
-the MSIX package for the Store, and attaches them to a GitHub Release with a `SHA256SUMS` file.
-The release notes are that version's changelog section followed by
-[packaging/release-install.md](packaging/release-install.md), which tells people which file
-to download.
-
-### Microsoft Store
-
-The MSIX goes to the Store unsigned, and the Store signs it when it is published. Before the
-first upload, reserve the name in Partner Center and copy the three values from the product's
-Product identity page into repository variables under Settings, Secrets and variables,
-Actions, Variables:
-
-| Variable | Value |
-| --- | --- |
-| `DENDRI_MSIX_IDENTITY_NAME` | Package/Identity/Name |
-| `DENDRI_MSIX_PUBLISHER` | Package/Identity/Publisher |
-| `DENDRI_MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName |
-
-Without them the package uses a local test identity, which is fine for trying it out but will
-not be accepted by the Store. To install a local build, sign it with a test certificate first.
-[packaging/msix/pack.ps1](packaging/msix/pack.ps1) builds the package and explains how.
-
 ## License
 
 Apache-2.0. See `LICENSE`.
