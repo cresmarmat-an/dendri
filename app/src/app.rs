@@ -7,7 +7,10 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
-use dendri_agent::{AgentSettings, ControlSettings, RecentTurns, RunEvent, Usage, UsageState};
+use dendri_agent::{
+    AgentSettings, ControlSettings, ProviderStatus, RecentTurns, RunEvent, Usage, UsageReading,
+    UsageSource, UsageState,
+};
 use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
 use dendri_desktop::speech::{Heard, Recognizer};
 use dendri_desktop::EscapeWatch;
@@ -42,6 +45,12 @@ for as long as the run goes on. */
 const OVERHEAR_WAIT: Duration = Duration::from_secs(120);
 /// How often the chosen model's program is checked to still be started ahead of time.
 const WARM_CHECK: Duration = Duration::from_secs(30);
+/// How often every program's usage limits are checked while Settings shows them.
+const USAGE_WHILE_SHOWN: Duration = Duration::from_secs(60);
+/// How often the chosen program's usage limits are checked otherwise, so Dendri can warn.
+const USAGE_IN_BACKGROUND: Duration = Duration::from_secs(10 * 60);
+/// How soon after a run its program's usage limits are checked, once the run has been counted.
+const USAGE_AFTER_RUN: Duration = Duration::from_secs(3);
 
 pub struct DendriApp {
     paths: AppPaths,
@@ -79,8 +88,10 @@ pub struct DendriApp {
     warmed: Option<(String, String, Instant)>,
     /// The provider of the run under way, which its usage reports belong to.
     run_provider: String,
-    /// The last limit and state each provider was warned about, so a warning comes once.
-    usage_warned: std::collections::BTreeMap<String, (String, UsageState)>,
+    /// The last state of each provider's limits, by provider and limit, so a warning comes once.
+    usage_warned: std::collections::BTreeMap<(String, String), UsageState>,
+    /// When each provider was last asked for its usage limits.
+    usage_asked: std::collections::BTreeMap<String, Instant>,
     /// The current request was said, not typed, so the conversation goes on by voice.
     spoken: bool,
     /// Listen for the next words once Dendri has finished answering.
@@ -173,6 +184,7 @@ impl DendriApp {
             warmed: None,
             run_provider: String::new(),
             usage_warned: std::collections::BTreeMap::new(),
+            usage_asked: std::collections::BTreeMap::new(),
             spoken: false,
             reply_due: false,
             instead: None,
@@ -222,7 +234,8 @@ impl DendriApp {
                 self.catalog.set_models(generation, &provider, result);
                 self.pick_first_model();
             }
-            UiEvent::Run(RunEvent::Usage(usage)) => self.usage_reported(usage),
+            UiEvent::Usage { provider, result } => self.usage_checked(provider, result),
+            UiEvent::Run(RunEvent::Usage(usage)) => self.usage_in_reply(usage),
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.finished(result),
             UiEvent::Approval { request, reply } => {
@@ -370,6 +383,7 @@ impl DendriApp {
     finished first, become a follow-up: sent on, unless the user stopped the run. */
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
+        self.check_usage_after_run();
         // Listening only for a stop ends with the run, unless the user is talking now.
         if self.conversation.overhearing && !self.conversation.talking {
             self.voice.cancel(&mut self.conversation);
@@ -432,13 +446,18 @@ impl DendriApp {
     fn run_commands(&mut self, ctx: &egui::Context) {
         for command in std::mem::take(&mut self.commands) {
             match command {
-                Command::RefreshModels => self.refresh_models(),
+                Command::RefreshModels => {
+                    self.usage_asked.clear();
+                    self.refresh_models();
+                }
                 Command::RebuildProviders => {
                     self.services.rebuild(self.agent.clone());
                     // The rebuilt providers start their programs afresh.
                     self.warmed = None;
+                    self.usage_asked.clear();
                     self.refresh_models();
                 }
+                Command::CheckUsage => self.usage_asked.clear(),
                 Command::ApplyControl => {
                     dendri_desktop::show_own_windows_in_captures(
                         self.control.include_own_ui_in_screenshots,
@@ -589,32 +608,108 @@ impl DendriApp {
         self.warmed = Some((provider.clone(), model.clone(), Instant::now()));
     }
 
-    /** Keeps a provider's report of its usage limits for Settings, and warns
-    once each time a limit becomes close or reached, on screen and aloud, so
-    the user knows when to stop. */
-    fn usage_reported(&mut self, usage: Usage) {
+    /** Keeps every program's usage limits current: each one while Settings
+    shows them, and the chosen one every so often otherwise, so Dendri can warn
+    before a limit stops the user. A program is asked again only once its last
+    answer is in. */
+    fn keep_usage_current(&mut self) {
+        let shown = self.settings_window.showing("models");
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .catalog
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.help.usage == UsageSource::Asked
+                    && matches!(
+                        entry.status,
+                        Some(ProviderStatus::Ready { .. } | ProviderStatus::NeedsSetup { .. })
+                    )
+                    && !self.catalog.checking.contains(&entry.id)
+            })
+            .filter(|entry| {
+                let every = if shown {
+                    USAGE_WHILE_SHOWN
+                } else if entry.id == self.agent.provider {
+                    USAGE_IN_BACKGROUND
+                } else {
+                    return false;
+                };
+                self.usage_asked
+                    .get(&entry.id)
+                    .is_none_or(|asked| now.duration_since(*asked) >= every)
+            })
+            .map(|entry| entry.id.clone())
+            .collect();
+        for provider in due {
+            self.services.check_usage(&provider);
+            self.usage_asked.insert(provider.clone(), now);
+            self.catalog.checking.insert(provider);
+        }
+    }
+
+    /// Has the run's program asked for its usage limits shortly, since the run used some.
+    fn check_usage_after_run(&mut self) {
         let provider = self.run_provider.clone();
-        let now = SystemTime::now();
-        let key = (usage.limit.clone(), usage.state);
-        let warned_before = self.usage_warned.get(&provider) == Some(&key);
+        match Instant::now().checked_sub(USAGE_IN_BACKGROUND.saturating_sub(USAGE_AFTER_RUN)) {
+            Some(as_if_asked) => self.usage_asked.insert(provider, as_if_asked),
+            None => self.usage_asked.remove(&provider),
+        };
+    }
+
+    /// A program answered with its usage limits: kept for Settings, and a warning when one got close.
+    fn usage_checked(&mut self, provider: String, result: Result<UsageReading, String>) {
+        let limits: Vec<Usage> = result
+            .as_ref()
+            .map(|reading| reading.limits().to_vec())
+            .unwrap_or_default();
+        self.catalog
+            .usage_checked(&provider, result, SystemTime::now());
+        // Only the program the user is working with warns; the rest wait in Settings.
+        let in_use = provider == self.agent.provider
+            || (self.conversation.is_running() && provider == self.run_provider);
+        self.warn_about_limits(&provider, &limits, in_use);
+    }
+
+    /// A limit that came with a reply during the run.
+    fn usage_in_reply(&mut self, usage: Usage) {
+        let provider = self.run_provider.clone();
+        self.catalog
+            .usage_in_reply(&provider, usage.clone(), SystemTime::now());
+        self.warn_about_limits(&provider, &[usage], true);
+    }
+
+    /** Warns, on screen and aloud, when one of a provider's limits has become
+    close or reached since last seen, so the user knows when to stop. The
+    tightest such limit is the one said; each limit warns once per state. */
+    fn warn_about_limits(&mut self, provider: &str, limits: &[Usage], in_use: bool) {
+        // A program not in use is not warned about, so switching to it later still warns.
+        if !in_use {
+            return;
+        }
+        let mut newly = Vec::new();
+        for limit in limits {
+            let key = (provider.to_owned(), limit.limit.clone());
+            let before = self.usage_warned.insert(key, limit.state);
+            if limit.state > before.unwrap_or(UsageState::Fine) {
+                newly.push(limit.clone());
+            }
+        }
+        let Some(limit) = dendri_agent::usage::tightest(&newly) else {
+            return;
+        };
         let name = self
             .catalog
             .entries
             .iter()
             .find(|entry| entry.id == provider)
-            .map_or_else(|| provider.clone(), |entry| entry.name.clone());
-        if let Some(line) = usage::warning(&name, &usage, now) {
-            if !warned_before {
-                tracing::warn!(%line, "usage limit");
-                self.conversation.usage_notice =
-                    Some((line.clone(), usage.state == UsageState::Reached));
-                self.announce(&line);
-            }
+            .map_or_else(|| provider.to_owned(), |entry| entry.name.clone());
+        if let Some(line) = usage::warning(&name, limit, SystemTime::now()) {
+            tracing::warn!(%line, "usage limit");
+            self.conversation.usage_notice =
+                Some((line.clone(), limit.state == UsageState::Reached));
+            self.announce(&line);
         }
-        self.usage_warned.insert(provider.clone(), key);
-        self.catalog
-            .usage
-            .insert(provider, usage::Reported { usage, at: now });
     }
 
     /// Says one line outside the reply, unless the microphone is open for a request.
@@ -726,6 +821,7 @@ impl eframe::App for DendriApp {
         self.save_soon();
         self.shield(false);
         self.keep_warm();
+        self.keep_usage_current();
         if self.settings.is_dirty() {
             ctx.request_repaint_after(SAVE_DELAY);
         }

@@ -1,11 +1,14 @@
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use dendri_agent::{
     ApprovalRequest, Glimpse, Mark, MarkStage, ModelInfo, ProviderHelp, ProviderStatus, RunEvent,
+    Usage, UsageReading,
 };
 use dendri_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+
+use crate::usage::Reported;
 
 /// A provider's live model list.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +36,9 @@ pub struct ModelCatalog {
     pub generation: u64,
     pub entries: Vec<ProviderEntry>,
     /// Each provider's last report of its usage limits, by provider id. Kept across refreshes.
-    pub usage: std::collections::BTreeMap<String, crate::usage::Reported>,
+    pub usage: std::collections::BTreeMap<String, Reported>,
+    /// Providers being asked for their usage limits now.
+    pub checking: std::collections::BTreeSet<String>,
 }
 
 impl ModelCatalog {
@@ -65,6 +70,38 @@ impl ModelCatalog {
             }
             entry.status = Some(status);
         }
+    }
+
+    /// A provider answered when asked for its usage limits, or could not be asked.
+    pub fn usage_checked(
+        &mut self,
+        provider: &str,
+        reading: Result<UsageReading, String>,
+        at: SystemTime,
+    ) {
+        self.checking.remove(provider);
+        self.usage
+            .insert(provider.to_owned(), Reported { reading, at });
+    }
+
+    /** A limit that came with a reply joins the provider's last reading. The
+    reading keeps its time, because its other limits are no newer. */
+    pub fn usage_in_reply(&mut self, provider: &str, usage: Usage, at: SystemTime) {
+        if let Some(Reported {
+            reading: Ok(reading),
+            ..
+        }) = self.usage.get_mut(provider)
+        {
+            reading.update(usage);
+            return;
+        }
+        self.usage.insert(
+            provider.to_owned(),
+            Reported {
+                reading: Ok(UsageReading::single(usage)),
+                at,
+            },
+        );
     }
 
     pub fn set_models(
@@ -295,7 +332,7 @@ impl Conversation {
             RunEvent::Text(text) => self.say(&text),
             // Notes about the run, such as which model answered, belong in the log, not the feed.
             RunEvent::Note(note) => tracing::info!(%note, "run note"),
-            // The app keeps usage per provider; see `DendriApp::usage_reported`.
+            // The app keeps usage per provider; see `DendriApp::usage_in_reply`.
             RunEvent::Usage(_) => {}
             RunEvent::Warning(warning) => self.warnings.push(warning),
             RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {

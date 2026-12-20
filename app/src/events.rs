@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use async_trait::async_trait;
-use dendri_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent};
+use dendri_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, UsageReading};
 use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
 
@@ -16,6 +16,11 @@ pub enum UiEvent {
         generation: u64,
         provider: String,
         result: Result<Vec<ModelInfo>, String>,
+    },
+    /// A provider's usage limits as it reported them when asked, or why it could not be asked.
+    Usage {
+        provider: String,
+        result: Result<UsageReading, String>,
     },
     Run(RunEvent),
     RunFinished(Result<String, String>),

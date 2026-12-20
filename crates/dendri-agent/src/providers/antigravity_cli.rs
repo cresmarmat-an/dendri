@@ -1,5 +1,6 @@
 /*!
-    Google Antigravity CLI (`agy`). Models come from `agy models`.
+    Google Antigravity CLI (`agy`). Models come from `agy models` and usage
+    limits from `agy usage --json`, the same numbers its `/usage` panel shows.
 
     The CLI reads MCP servers from its own config files, so Dendri adds its entry
     itself: to the workspace config in Dendri's own folder, where the CLI runs,
@@ -32,6 +33,7 @@ use crate::provider::{
     RunRequest, SignIn,
 };
 use crate::settings::AgentSettings;
+use crate::usage::{self, UsageReading, UsageSource};
 use crate::AgentError;
 
 const ID: &str = "antigravity-cli";
@@ -51,6 +53,28 @@ const WORKSPACE_CONFIG: [&str; 2] = [".agents", "mcp_config.json"];
 const PERMISSION_SETTINGS: [&str; 3] = [".gemini", "antigravity-cli", "settings.json"];
 /// Lets the CLI call every Dendri tool without its own prompt; Dendri's gate still asks.
 const ALLOW_DENDRI: &str = "mcp(dendri/*)";
+/// Words in the CLI's answer when it is older than `agy usage` (version 1.5.22).
+const TOO_OLD: &[&str] = &[
+    "unknown command",
+    "unknown flag",
+    "no such command",
+    "unrecognized",
+];
+/// Words in the CLI's answer when it uses a Gemini API key, which has no plan limits.
+const API_KEY: &[&str] = &["api key"];
+/// Words in the CLI's answer when no account is signed in.
+const SIGNED_OUT: &[&str] = &[
+    "not signed in",
+    "not logged in",
+    "login required",
+    "unauthenticated",
+    "sign in",
+];
+const UPDATE_FOR_LIMITS: &str =
+    "Update the Antigravity CLI to version 1.5.22 or later to see its limits.";
+const NO_LIMITS_WITH_KEY: &str =
+    "No plan limits to show with a Gemini API key. Google AI Studio shows that key's use.";
+const SIGN_IN_FOR_LIMITS: &str = "Sign in to the Antigravity CLI with `agy` to see its limits.";
 
 pub fn register() -> ProviderFactory {
     ProviderFactory {
@@ -153,7 +177,7 @@ impl Provider for AntigravityCli {
                 program,
                 args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
             }),
-            reports_usage: false,
+            usage: UsageSource::Asked,
         }
     }
 
@@ -174,6 +198,23 @@ impl Provider for AntigravityCli {
             });
         }
         Ok(models)
+    }
+
+    async fn usage(&self) -> Result<UsageReading, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        let mut child = cli::command(&program, &["usage", "--json"], &self.runtime)
+            .spawn()
+            .map_err(|error| cli::failure(&program, error.to_string()))?;
+        drop(child.stdin.take());
+        let output = tokio::time::timeout(cli::LIST_TIMEOUT, child.wait_with_output())
+            .await
+            .map_err(|_| usage_failure("timed out".into()))??;
+        usage_answer(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        )
+        .map_err(usage_failure)
     }
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
@@ -299,6 +340,40 @@ impl Stream {
 }
 
 /// An event's fields, wherever this version of the CLI puts them.
+/** What `agy usage --json` printed: its report, or why there is none. The
+CLI's wording for these cases is not documented, so each is told apart by
+the words it would have to contain. */
+fn usage_answer(stdout: &str, stderr: &str) -> Result<UsageReading, String> {
+    let problem = match usage::from_antigravity_report(stdout) {
+        Ok(reading) => return Ok(reading),
+        Err(problem) => problem,
+    };
+    let said = format!("{stderr}\n{stdout}").to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    if says(TOO_OLD) {
+        return Ok(UsageReading::NoLimits(UPDATE_FOR_LIMITS.to_owned()));
+    }
+    if says(API_KEY) {
+        return Ok(UsageReading::NoLimits(NO_LIMITS_WITH_KEY.to_owned()));
+    }
+    if says(SIGNED_OUT) {
+        return Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()));
+    }
+    let written = stderr.trim();
+    Err(if written.is_empty() {
+        problem
+    } else {
+        written.lines().last().unwrap_or(written).to_owned()
+    })
+}
+
+fn usage_failure(detail: String) -> AgentError {
+    AgentError::UsageCheck {
+        source_name: PROGRAM.into(),
+        detail,
+    }
+}
+
 fn payload<'a>(event: &'a Value, kind: &str) -> &'a Value {
     ["payload", kind, "data"]
         .into_iter()
@@ -406,5 +481,27 @@ mod tests {
         assert_eq!(models[0].id, "gemini-x-flash");
         assert_eq!(models[0].label, "Gemini X Flash");
         assert_eq!(models[1].label, "gemini-x-pro");
+    }
+
+    #[test]
+    fn usage_failures_say_what_to_do() {
+        assert_eq!(
+            usage_answer("", "Error: unknown command \"usage\" for \"agy\""),
+            Ok(UsageReading::NoLimits(UPDATE_FOR_LIMITS.to_owned()))
+        );
+        assert_eq!(
+            usage_answer("", "You are not signed in. Run agy login."),
+            Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()))
+        );
+        assert_eq!(
+            usage_answer("", "usage is unavailable with a Gemini API key"),
+            Ok(UsageReading::NoLimits(NO_LIMITS_WITH_KEY.to_owned()))
+        );
+        assert_eq!(
+            usage_answer("", "boom\nnetwork down"),
+            Err("network down".to_owned())
+        );
+        let report = r#"{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}"#;
+        assert_eq!(usage_answer(report, "").unwrap().limits().len(), 1);
     }
 }

@@ -67,6 +67,14 @@ impl SettingsWindow {
         self.show_window();
     }
 
+    /// Whether the window is open on the page with this id.
+    pub fn showing(&self, id: &str) -> bool {
+        self.open
+            && page::all()
+                .get(self.current)
+                .is_some_and(|page| page.id == id)
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, mut view: SettingsView<'_>) {
         if !self.open {
             return;

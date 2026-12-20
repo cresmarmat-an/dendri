@@ -656,6 +656,43 @@ pub fn setting_row<R>(
     .inner
 }
 
+/// Width of a usage meter's track, in points.
+const METER_WIDTH: f32 = 120.0;
+/// Height of a usage meter's track, in points.
+const METER_HEIGHT: f32 = 8.0;
+
+/** A sunken track filled to `share` (0 to 1): violet while fine, the warning
+color when close and the danger color at the limit. An unknown share leaves
+the track empty. The fill glides to a new share instead of jumping. */
+pub fn meter(ui: &mut Ui, look: &Look, share: Option<f32>, tint: Rgba) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(METER_WIDTH, METER_HEIGHT), Sense::hover());
+    let palette = &look.theme.palette;
+    let corner = radius(METER_HEIGHT / 2.0);
+    let painter = ui.painter();
+    painter.rect_filled(rect, corner, color(palette.surface_sunken));
+    painter.rect_stroke(
+        rect,
+        corner,
+        Stroke::new(1.0, color(palette.outline)),
+        StrokeKind::Inside,
+    );
+    let target = share.unwrap_or_default().clamp(0.0, 1.0);
+    let shown = look.glide(
+        ui.ctx(),
+        response.id.with("fill"),
+        target,
+        look.theme.motion.normal,
+    );
+    if shown > 0.0 {
+        // A sliver still shows as a rounded dot, so a little use is visible.
+        let width = (rect.width() * shown).max(METER_HEIGHT);
+        let fill = Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
+        painter.rect_filled(fill, corner, color(tint));
+    }
+    response
+}
+
 /// A small glowing dot with a label, for statuses.
 pub fn status_dot(ui: &mut Ui, tint: Color32, text: impl Into<WidgetText>) -> Response {
     ui.horizontal(|ui| {

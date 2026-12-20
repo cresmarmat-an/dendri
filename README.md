@@ -139,11 +139,16 @@ while the microphone is open, so Dendri never hears itself. Dendri also says the
 before an action and what went wrong. Settings, Voice picks voice and text or text only, the
 voice, its speed and volume, and has a sample button.
 
-Settings, Models shows how much of each provider's usage limit is used and when it resets, as
-the provider reports it: Claude Code reports its 5-hour and weekly limits, and the Anthropic and
-OpenAI APIs report theirs with every reply. The Codex and Antigravity CLIs report nothing, and
-the page says so rather than guessing. When a limit gets close or is reached, Dendri tells you
-once, on screen and aloud, with when it resets.
+Settings, Models shows every usage limit each program has, live, with a meter, the share used
+and when it resets, read from the same place the program's own usage view reads it: Claude
+Code's `/usage` (5-hour, weekly and per-model limits, and extra usage when it is on), Codex's
+`/status` limits (its 5-hour and weekly windows, and credits) and Antigravity's `/usage` panel
+(5-hour and weekly limits for each model group). Dendri asks each program every minute while the
+page is open, and the program you use every 10 minutes and right after each request. An API key
+shows the limits its API sends with each reply. When a program cannot say, for example Claude
+Code signed in with an API key or Codex not signed in, the page says why rather than guessing.
+When a limit gets close or is reached, Dendri tells you once, on screen and aloud, with when it
+resets.
 
 Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
 date" sends your last few requests and Dendri's answers along with the new one, so "it" means

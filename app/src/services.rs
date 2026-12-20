@@ -155,6 +155,31 @@ impl Services {
         });
     }
 
+    /// Asks a provider's program for its usage limits now; the answer comes back as `UiEvent::Usage`.
+    pub fn check_usage(&self, provider: &str) {
+        let Some(provider) = self.find(provider) else {
+            return;
+        };
+        let notifier = self.notifier.clone();
+        self.runtime.spawn(async move {
+            let result = provider.usage().await.map_err(|error| error.to_string());
+            if let Err(error) = &result {
+                tracing::warn!(provider = %provider.id(), %error, "could not check usage limits");
+            }
+            notifier.send(UiEvent::Usage {
+                provider: provider.id(),
+                result,
+            });
+        });
+    }
+
+    fn find(&self, provider: &str) -> Option<Arc<dyn Provider>> {
+        self.providers
+            .iter()
+            .find(|candidate| candidate.id() == provider)
+            .cloned()
+    }
+
     pub fn set_control(&self, control: ControlSettings) {
         let executor = self.executor.clone();
         self.runtime
@@ -189,12 +214,7 @@ impl Services {
     /** Has the provider get ready for a request with `model`, such as by
     starting its program ahead of time, in the background. */
     pub fn warm_up(&self, provider: &str, model: &str) {
-        let Some(provider) = self
-            .providers
-            .iter()
-            .find(|candidate| candidate.id() == provider)
-            .cloned()
-        else {
+        let Some(provider) = self.find(provider) else {
             return;
         };
         let model = model.to_owned();
@@ -205,10 +225,7 @@ impl Services {
     /// Starts a run. The returned token stops it.
     pub fn run(&self, spec: RunSpec) -> Result<CancellationToken, String> {
         let provider = self
-            .providers
-            .iter()
-            .find(|provider| provider.id() == spec.provider)
-            .cloned()
+            .find(&spec.provider)
             .ok_or_else(|| "That model's provider is gone. Pick another model.".to_owned())?;
         let cancel = CancellationToken::new();
         self.executor.begin_run(cancel.clone());

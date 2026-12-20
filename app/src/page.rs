@@ -24,6 +24,8 @@ pub enum Command {
     RefreshModels,
     /// Rebuild providers from settings, then refresh, after paths or keys changed.
     RebuildProviders,
+    /// Ask every provider that can say for its usage limits now.
+    CheckUsage,
     /// Hand new control settings to the tool executor.
     ApplyControl,
     /// Register the shortcuts from settings again.

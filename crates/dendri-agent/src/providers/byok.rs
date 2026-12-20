@@ -17,6 +17,7 @@ use crate::provider::{
     RunRequest,
 };
 use crate::settings::{AgentSettings, ByokProfile};
+use crate::usage::UsageSource;
 use crate::AgentError;
 
 /// Prefix of every BYOK provider id; the profile id follows it.
@@ -91,7 +92,7 @@ impl Provider for Byok {
     /// The APIs report their rate limits with every reply.
     fn help(&self) -> ProviderHelp {
         ProviderHelp {
-            reports_usage: true,
+            usage: UsageSource::Replies,
             ..ProviderHelp::default()
         }
     }

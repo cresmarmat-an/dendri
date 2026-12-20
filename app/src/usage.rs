@@ -1,42 +1,83 @@
 /*!
-    Usage limits in words: the line Settings, Models shows for each provider,
-    and the warning Dendri gives when a limit is close or reached. Only what a
-    provider reported is said; nothing is estimated.
+    Usage limits in words: the lines Settings, Models shows for each provider
+    and each of its limits, and the warning Dendri gives when a limit is close
+    or reached. Only what a provider reported is said; nothing is estimated.
 */
 
 use std::time::{Duration, SystemTime};
 
-use dendri_agent::{Usage, UsageState};
+use dendri_agent::{Usage, UsageReading, UsageSource, UsageState};
 
-/// A provider's last report and when it came.
+/// What a provider last said about its limits, or why it could not be asked, and when.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reported {
-    pub usage: Usage,
+    pub reading: Result<UsageReading, String>,
     pub at: SystemTime,
 }
 
-/// What Settings, Models says about one provider's limits.
-pub fn summary(reports_usage: bool, reported: Option<&Reported>, now: SystemTime) -> String {
-    if !reports_usage {
-        return "Not reported by this program.".to_owned();
-    }
+/** The line under a provider's name: its plan and how fresh the numbers are,
+or why there are none. `checking` is true while it is being asked. */
+pub fn status_line(
+    source: UsageSource,
+    reported: Option<&Reported>,
+    checking: bool,
+    now: SystemTime,
+) -> String {
     let Some(reported) = reported else {
-        return "Shows after your next request with it.".to_owned();
+        return match source {
+            UsageSource::None => "Not reported by this program.".to_owned(),
+            UsageSource::Replies => "Shows after your next request with it.".to_owned(),
+            UsageSource::Asked if checking => "Checking\u{2026}".to_owned(),
+            UsageSource::Asked => "Not checked yet.".to_owned(),
+        };
     };
-    let usage = &reported.usage;
-    let mut line = capitalized(&usage.limit);
-    match (usage.state, usage.used) {
-        (UsageState::Reached, _) => line.push_str(": reached"),
-        (_, Some(used)) => line.push_str(&format!(": {} used", percent(used))),
-        (UsageState::Near, None) => line.push_str(": close to the limit"),
-        (UsageState::Fine, None) => line.push_str(": not close"),
+    let fresh = if checking {
+        "checking again".to_owned()
+    } else {
+        format!(
+            "as of {}",
+            ago(now.duration_since(reported.at).unwrap_or_default())
+        )
+    };
+    match &reported.reading {
+        Err(problem) => format!("Could not check ({fresh}): {problem}"),
+        Ok(UsageReading::NoLimits(why)) => why.clone(),
+        Ok(UsageReading::Limits { plan, limits, note }) => {
+            let mut line = match plan {
+                Some(plan) => format!("{plan}, {fresh}."),
+                None => format!("{}.", capitalized(&fresh)),
+            };
+            if limits.is_empty() {
+                line.push_str(" No limits reported.");
+            }
+            if let Some(note) = note {
+                line.push(' ');
+                line.push_str(note);
+            }
+            line
+        }
     }
-    if let Some(left) = reset_left(usage, now) {
-        line.push_str(&format!(", resets in {}", span(left)));
+}
+
+/// How much of a limit is used, such as "42%", or that the provider did not say.
+pub fn used_text(usage: &Usage) -> String {
+    match (usage.used, usage.state) {
+        (Some(used), _) => percent(used),
+        (None, UsageState::Reached) => "Reached".to_owned(),
+        (None, UsageState::Near) => "Close".to_owned(),
+        (None, UsageState::Fine) => "Not reported".to_owned(),
     }
-    let age = now.duration_since(reported.at).unwrap_or_default();
-    line.push_str(&format!(" (as of {}).", ago(age)));
-    line
+}
+
+/// When a limit resets, such as "Resets in 2 h 15 min", or nothing when the provider did not say.
+pub fn reset_text(usage: &Usage, now: SystemTime) -> String {
+    reset_left(usage, now).map_or_else(String::new, |left| {
+        if left.is_zero() {
+            "Resetting now".to_owned()
+        } else {
+            format!("Resets in {}", span(left))
+        }
+    })
 }
 
 /** The warning for a limit that is close or reached, naming the provider, or
@@ -52,7 +93,7 @@ pub fn warning(provider: &str, usage: &Usage, now: SystemTime) -> Option<String>
         ),
         (UsageState::Near, None) => format!("You're close to your {provider} {}.", usage.limit),
     };
-    if let Some(left) = reset_left(usage, now) {
+    if let Some(left) = reset_left(usage, now).filter(|left| !left.is_zero()) {
         line.push_str(&format!(" It resets in {}.", span(left)));
     }
     Some(line)
@@ -64,11 +105,18 @@ fn reset_left(usage: &Usage, now: SystemTime) -> Option<Duration> {
         .map(|at| at.duration_since(now).unwrap_or_default())
 }
 
+/// A share as a whole percent; a little use that rounds to none reads "<1%".
 fn percent(share: f32) -> String {
-    format!("{}%", (share * 100.0).round().max(0.0) as u32)
+    let whole = (share * 100.0).round().max(0.0) as u32;
+    if whole == 0 && share > 0.0 {
+        "<1%".to_owned()
+    } else {
+        format!("{whole}%")
+    }
 }
 
-fn capitalized(text: &str) -> String {
+/// Text with its first letter in capitals, for a limit's name at the start of a line.
+pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -139,20 +187,72 @@ mod tests {
     }
 
     #[test]
-    fn settings_say_what_was_reported_or_that_nothing_was() {
+    fn status_lines_say_where_the_numbers_stand() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
-        assert_eq!(summary(false, None, now), "Not reported by this program.");
         assert_eq!(
-            summary(true, None, now),
+            status_line(UsageSource::None, None, false, now),
+            "Not reported by this program."
+        );
+        assert_eq!(
+            status_line(UsageSource::Replies, None, false, now),
             "Shows after your next request with it."
         );
-        let reported = Reported {
-            usage: usage(UsageState::Fine, Some(0.42), Some(7_200), now),
+        assert_eq!(
+            status_line(UsageSource::Asked, None, true, now),
+            "Checking\u{2026}"
+        );
+        let limits = Reported {
+            reading: Ok(UsageReading::Limits {
+                plan: Some("Max plan".into()),
+                limits: vec![usage(UsageState::Fine, Some(0.42), Some(7_200), now)],
+                note: None,
+            }),
             at: now - Duration::from_secs(600),
         };
         assert_eq!(
-            summary(true, Some(&reported), now),
-            "5-hour limit: 42% used, resets in 2 h (as of 10 min ago)."
+            status_line(UsageSource::Asked, Some(&limits), false, now),
+            "Max plan, as of 10 min ago."
+        );
+        assert_eq!(
+            status_line(UsageSource::Asked, Some(&limits), true, now),
+            "Max plan, checking again."
+        );
+        let none = Reported {
+            reading: Ok(UsageReading::NoLimits(
+                "Sign in to Codex to see its limits.".into(),
+            )),
+            at: now,
+        };
+        assert_eq!(
+            status_line(UsageSource::Asked, Some(&none), false, now),
+            "Sign in to Codex to see its limits."
+        );
+        let failed = Reported {
+            reading: Err("timed out".into()),
+            at: now,
+        };
+        assert_eq!(
+            status_line(UsageSource::Asked, Some(&failed), false, now),
+            "Could not check (as of just now): timed out"
+        );
+    }
+
+    #[test]
+    fn limit_lines_give_the_share_and_reset() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let used = usage(UsageState::Fine, Some(0.416), Some(8_100), now);
+        assert_eq!(used_text(&used), "42%");
+        assert_eq!(reset_text(&used, now), "Resets in 2 h 15 min");
+        let tiny = usage(UsageState::Fine, Some(0.002), None, now);
+        assert_eq!(used_text(&tiny), "<1%");
+        assert_eq!(reset_text(&tiny, now), "");
+        assert_eq!(
+            used_text(&usage(UsageState::Reached, None, None, now)),
+            "Reached"
+        );
+        assert_eq!(
+            reset_text(&usage(UsageState::Fine, None, Some(0), now), now),
+            "Resetting now"
         );
     }
 

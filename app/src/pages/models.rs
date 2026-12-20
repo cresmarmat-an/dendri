@@ -1,13 +1,16 @@
 // Which providers are installed, their live model lists, usage limits and CLI locations.
 use std::time::SystemTime;
 
-use dendri_agent::AgentSettings;
+use dendri_agent::{AgentSettings, ProviderStatus, Usage, UsageReading, UsageState};
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::picker::{self, Picked};
 use crate::usage;
 use crate::widgets::{self, Tone};
+
+/// Room for the share used beside each meter, so the meters line up.
+const USED_WIDTH: f32 = 84.0;
 
 pub fn register() -> Page {
     Page {
@@ -115,27 +118,71 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     });
 }
 
-/** How much of each provider's usage limits is used, as the provider last
-reported it. Dendri also warns in its bubbles and aloud when one gets close. */
+/** How much of each provider's usage limits is used, exactly as its program
+reports it: Claude Code's `/usage` data, Codex's `/status` limits and
+Antigravity's `/usage` panel, each asked live while this page is open, and
+an API key's limits as they came with its last reply. Dendri also warns in
+its bubbles and aloud when one gets close. */
 fn usage_limits(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     ui.add_space(look.theme.spacing.loose);
     widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Usage limits");
+        ui.horizontal(|ui| {
+            widgets::heading(ui, look, "Usage limits");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let checking = !page.catalog.checking.is_empty();
+                if widgets::icon_button(ui, look, "refresh", 32.0, Tone::Raised, checking)
+                    .on_hover_text("Check now")
+                    .clicked()
+                {
+                    page.command(Command::CheckUsage);
+                }
+            });
+        });
         widgets::caption(
             ui,
             look,
-            "What each program or API reports with its replies. Dendri warns you when a limit is close or reached.",
+            "Read live from each program, the same numbers its own usage view shows. Dendri warns you when a limit is close or reached.",
         );
-        ui.add_space(look.theme.spacing.normal);
         let now = SystemTime::now();
         for entry in &page.catalog.entries {
-            let line = usage::summary(
-                entry.help.reports_usage,
-                page.catalog.usage.get(&entry.id),
-                now,
+            if matches!(entry.status, Some(ProviderStatus::Missing { .. })) {
+                continue;
+            }
+            ui.add_space(look.theme.spacing.normal);
+            let reported = page.catalog.usage.get(&entry.id);
+            let checking = page.catalog.checking.contains(&entry.id);
+            ui.label(egui::RichText::new(&entry.name).color(look.ink()).strong());
+            widgets::caption(
+                ui,
+                look,
+                usage::status_line(entry.help.usage, reported, checking, now),
             );
-            widgets::setting_row(ui, look, &entry.name, "", |ui| ui.label(line));
+            let limits = reported
+                .and_then(|reported| reported.reading.as_ref().ok())
+                .map(UsageReading::limits)
+                .unwrap_or_default();
+            for limit in limits {
+                limit_row(ui, look, limit, now);
+            }
         }
+    });
+}
+
+/// One limit: its name and reset on the left, a meter and the share used on the right.
+fn limit_row(ui: &mut Ui, look: &crate::look::Look, limit: &Usage, now: SystemTime) {
+    let palette = &look.theme.palette;
+    let tint = match limit.state {
+        UsageState::Fine => palette.accent,
+        UsageState::Near => palette.warning,
+        UsageState::Reached => palette.danger,
+    };
+    let title = usage::capitalized(&limit.limit);
+    widgets::setting_row(ui, look, &title, &usage::reset_text(limit, now), |ui| {
+        ui.add_sized(
+            [USED_WIDTH, ui.spacing().interact_size.y],
+            egui::Label::new(egui::RichText::new(usage::used_text(limit)).color(look.ink())),
+        );
+        widgets::meter(ui, look, limit.used, tint)
     });
 }

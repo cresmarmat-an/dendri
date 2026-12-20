@@ -26,6 +26,7 @@ use crate::provider::{
     RunRequest, SignIn,
 };
 use crate::settings::AgentSettings;
+use crate::usage::{self, UsageReading, UsageSource};
 use crate::AgentError;
 
 const ID: &str = "claude-cli";
@@ -166,7 +167,7 @@ impl Provider for ClaudeCli {
                 program,
                 args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
             }),
-            reports_usage: true,
+            usage: UsageSource::Asked,
         }
     }
 
@@ -176,6 +177,17 @@ impl Provider for ClaudeCli {
         tokio::time::timeout(LIST_TIMEOUT, list_models(&program, &self.runtime))
             .await
             .map_err(|_| AgentError::ModelList {
+                source_name: PROGRAM.into(),
+                detail: "timed out".into(),
+            })?
+    }
+
+    async fn usage(&self) -> Result<UsageReading, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        tokio::time::timeout(LIST_TIMEOUT, read_usage(&program, &self.runtime))
+            .await
+            .map_err(|_| AgentError::UsageCheck {
                 source_name: PROGRAM.into(),
                 detail: "timed out".into(),
             })?
@@ -290,7 +302,7 @@ fn handle_line(
         Some("rate_limit_event") => {
             if let Some(usage) = event
                 .get("rate_limit_info")
-                .and_then(crate::usage::from_claude_event)
+                .and_then(usage::from_claude_event)
             {
                 let _ = request.events.send(RunEvent::Usage(usage));
             }
@@ -345,6 +357,45 @@ fn user_message(text: &str) -> String {
 }
 
 async fn list_models(program: &Path, working_dir: &Path) -> Result<Vec<ModelInfo>, AgentError> {
+    let event = ask(
+        program,
+        working_dir,
+        "dendri-models",
+        json!({ "subtype": "initialize" }),
+    )
+    .await?
+    .ok_or_else(|| AgentError::ModelList {
+        source_name: PROGRAM.into(),
+        detail: "the CLI exited without listing models; run `claude` once to sign in".into(),
+    })?;
+    parse_models(&event)
+}
+
+/** Asks for the usage limits `/usage` shows, with `get_usage`, skipping the
+scan of past sessions that only `/usage`'s breakdown needs. */
+async fn read_usage(program: &Path, working_dir: &Path) -> Result<UsageReading, AgentError> {
+    let failed = |detail: String| AgentError::UsageCheck {
+        source_name: PROGRAM.into(),
+        detail,
+    };
+    let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
+    let event = ask(program, working_dir, "dendri-usage", request)
+        .await?
+        .ok_or_else(|| {
+            failed("the CLI exited without answering; run `claude` once to sign in".into())
+        })?;
+    let response = event.get("response").unwrap_or(&Value::Null);
+    usage::from_claude_usage(response).map_err(failed)
+}
+
+/** Sends one control request to a CLI started for nothing else, and returns
+its `control_response`, or nothing when the CLI ends without one. */
+async fn ask(
+    program: &Path,
+    working_dir: &Path,
+    request_id: &str,
+    request: Value,
+) -> Result<Option<Value>, AgentError> {
     let args = [
         "-p",
         "--input-format",
@@ -361,8 +412,8 @@ async fn list_models(program: &Path, working_dir: &Path) -> Result<Vec<ModelInfo
         .stdin
         .take()
         .ok_or_else(|| cli::failure(program, "no stdin"))?;
-    let request = json!({ "type": "control_request", "request_id": "dendri-models", "request": { "subtype": "initialize" } });
-    stdin.write_all(format!("{request}\n").as_bytes()).await?;
+    let line = json!({ "type": "control_request", "request_id": request_id, "request": request });
+    stdin.write_all(format!("{line}\n").as_bytes()).await?;
     stdin.flush().await?;
     let stdout = child
         .stdout
@@ -373,17 +424,18 @@ async fn list_models(program: &Path, working_dir: &Path) -> Result<Vec<ModelInfo
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if event.get("type").and_then(Value::as_str) != Some("control_response") {
-            continue;
+        let answers = event.get("type").and_then(Value::as_str) == Some("control_response")
+            && event
+                .pointer("/response/request_id")
+                .and_then(Value::as_str)
+                == Some(request_id);
+        if answers {
+            drop(stdin);
+            let _ = child.kill().await;
+            return Ok(Some(event));
         }
-        drop(stdin);
-        let _ = child.kill().await;
-        return parse_models(&event);
     }
-    Err(AgentError::ModelList {
-        source_name: PROGRAM.into(),
-        detail: "the CLI exited without listing models; run `claude` once to sign in".into(),
-    })
+    Ok(None)
 }
 
 fn parse_models(event: &Value) -> Result<Vec<ModelInfo>, AgentError> {

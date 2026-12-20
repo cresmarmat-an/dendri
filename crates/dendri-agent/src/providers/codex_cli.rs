@@ -1,7 +1,9 @@
 /*!
     OpenAI Codex CLI (`codex`). Models come from `codex debug models`, keeping
     the ones the CLI marks for listing. Runs use `codex exec --json` in a
-    read-only sandbox with Dendri's bridge added as an MCP server.
+    read-only sandbox with Dendri's bridge added as an MCP server. Usage
+    limits come from `codex app-server`, which answers
+    `account/rateLimits/read` with the numbers Codex's own `/status` shows.
 
     A headless run cannot ask, so the CLI turns down any MCP tool it would ask
     about, and with a read-only sandbox it would ask about all of Dendri's. Dendri
@@ -14,11 +16,12 @@
     matters because quotes do not survive the Windows `.cmd` shim npm installs.
 */
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bridge::SERVER_NAME;
 use crate::cli;
@@ -29,6 +32,7 @@ use crate::provider::{
     RunRequest, SignIn,
 };
 use crate::settings::AgentSettings;
+use crate::usage::{self, UsageReading, UsageSource};
 use crate::AgentError;
 
 const ID: &str = "codex-cli";
@@ -40,6 +44,12 @@ const INSTALL_PAGE: &str = "https://github.com/openai/codex";
 const SIGN_IN_ARGS: &[&str] = &["login"];
 /// Codex's own visibility value for models meant to be offered to users.
 const LISTED: &str = "list";
+/// The app server's request id for reading the limits.
+const LIMITS_REQUEST: u64 = 2;
+/// Part of the app server's error when no account is signed in.
+const SIGNED_OUT: &str = "authentication required";
+/// Shown when Codex has no signed-in account to read limits for.
+const SIGN_IN_FOR_LIMITS: &str = "Sign in to Codex to see its limits.";
 
 pub fn register() -> ProviderFactory {
     ProviderFactory {
@@ -97,7 +107,7 @@ impl Provider for CodexCli {
                 program,
                 args: SIGN_IN_ARGS.iter().map(|arg| (*arg).to_owned()).collect(),
             }),
-            reports_usage: false,
+            usage: UsageSource::Asked,
         }
     }
 
@@ -111,6 +121,14 @@ impl Provider for CodexCli {
         )
         .await?;
         parse_models(&output)
+    }
+
+    async fn usage(&self) -> Result<UsageReading, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        tokio::time::timeout(cli::LIST_TIMEOUT, read_usage(&program, &self.runtime))
+            .await
+            .map_err(|_| usage_failure("timed out".into()))?
     }
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
@@ -137,6 +155,73 @@ impl Provider for CodexCli {
         .await;
         forward.abort();
         cli::settle(&program, &request.events, streamed, failure, reply)
+    }
+}
+
+/** Starts `codex app-server` and asks it for the account's limits. Its input
+stays open until the answer comes, because the server stops reading at the
+end of input before it has answered. */
+async fn read_usage(program: &Path, working_dir: &Path) -> Result<UsageReading, AgentError> {
+    let mut child = cli::command(program, &["app-server"], working_dir)
+        .spawn()
+        .map_err(|error| cli::failure(program, error.to_string()))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| cli::failure(program, "no stdin"))?;
+    let requests = [
+        json!({ "id": 1, "method": "initialize", "params": { "clientInfo": {
+            "name": "dendri", "version": env!("CARGO_PKG_VERSION") } } }),
+        json!({ "method": "initialized" }),
+        json!({ "id": LIMITS_REQUEST, "method": "account/rateLimits/read",
+            "params": { "excludeResetCreditDetails": true } }),
+    ];
+    for request in requests {
+        stdin.write_all(format!("{request}\n").as_bytes()).await?;
+    }
+    stdin.flush().await?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| cli::failure(program, "no stdout"))?;
+    let mut lines = BufReader::new(stdout).lines();
+    while let Some(line) = lines.next_line().await? {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message.get("id").and_then(Value::as_u64) == Some(LIMITS_REQUEST) {
+            drop(stdin);
+            let _ = child.kill().await;
+            return limits_answer(&message).map_err(usage_failure);
+        }
+    }
+    Err(usage_failure(
+        "the app server ended without answering".into(),
+    ))
+}
+
+/// The app server's answer: the limits, a note to sign in, or its error.
+fn limits_answer(message: &Value) -> Result<UsageReading, String> {
+    if let Some(error) = message.get("error") {
+        let text = error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("it refused the request");
+        if text.to_lowercase().contains(SIGNED_OUT) {
+            return Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()));
+        }
+        return Err(text.to_owned());
+    }
+    message
+        .get("result")
+        .map(usage::from_codex_rate_limits)
+        .ok_or_else(|| "its answer had no limits in it".to_owned())
+}
+
+fn usage_failure(detail: String) -> AgentError {
+    AgentError::UsageCheck {
+        source_name: PROGRAM.into(),
+        detail,
     }
 }
 
@@ -273,5 +358,23 @@ mod tests {
     #[test]
     fn garbage_is_an_error() {
         assert!(parse_models("not json").is_err());
+    }
+
+    #[test]
+    fn a_signed_out_account_is_asked_to_sign_in() {
+        let signed_out = json!({ "id": 2, "error": { "code": -32600,
+            "message": "codex account authentication required to read rate limits" } });
+        assert_eq!(
+            limits_answer(&signed_out),
+            Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()))
+        );
+        let other = json!({ "id": 2, "error": { "message": "backend unavailable" } });
+        assert_eq!(limits_answer(&other), Err("backend unavailable".to_owned()));
+        let limits = json!({ "id": 2, "result": { "rateLimits": {
+            "primary": { "usedPercent": 40, "windowDurationMins": 300 } } } });
+        assert_eq!(
+            limits_answer(&limits).unwrap().limits()[0].limit,
+            "5-hour limit"
+        );
     }
 }

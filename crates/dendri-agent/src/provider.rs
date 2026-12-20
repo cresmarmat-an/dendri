@@ -10,6 +10,7 @@ use crate::api::ApiFormatEntry;
 use crate::executor::Executor;
 use crate::mark::{Mark, MarkStage};
 use crate::settings::{AgentSettings, ControlMode};
+use crate::usage::{UsageReading, UsageSource};
 use crate::AgentError;
 
 /// A model as its provider reported it.
@@ -42,8 +43,8 @@ pub struct ProviderHelp {
     pub install_page: Option<String>,
     /// The command that signs in, run in a console window of its own.
     pub sign_in: Option<SignIn>,
-    /// It reports how much of its usage limits has been used.
-    pub reports_usage: bool,
+    /// Where its usage limits come from, if it reports them at all.
+    pub usage: UsageSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +133,15 @@ pub trait Provider: Send + Sync {
     ahead of time, so the next request does not wait for it. Calling it again
     while ready does nothing. */
     async fn warm_up(&self, _model: &str) {}
+    /** Asks the provider's program for its usage limits now, exactly as it
+    reports them. Only a provider whose `help().usage` is `UsageSource::Asked`
+    can answer; the rest say so. */
+    async fn usage(&self) -> Result<UsageReading, AgentError> {
+        Err(AgentError::UsageCheck {
+            source_name: self.name(),
+            detail: "it cannot be asked for its limits".into(),
+        })
+    }
 }
 
 /// What providers are built from.

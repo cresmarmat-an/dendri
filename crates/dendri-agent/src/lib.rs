@@ -45,7 +45,7 @@ pub use provider::{
 pub use recent::RecentTurns;
 pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
-pub use usage::{Usage, UsageState};
+pub use usage::{Usage, UsageReading, UsageSource, UsageState};
 
 /// Every API format Dendri can talk to with your own key.
 pub fn api_formats() -> Vec<api::ApiFormatEntry> {

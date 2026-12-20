@@ -10,6 +10,8 @@ pub enum AgentError {
     Cli { program: String, detail: String },
     #[error("could not read the model list from {source_name}: {detail}")]
     ModelList { source_name: String, detail: String },
+    #[error("could not read usage limits from {source_name}: {detail}")]
+    UsageCheck { source_name: String, detail: String },
     #[error("no API key saved for {profile}")]
     MissingKey { profile: String },
     #[error("key storage failed: {0}")]
