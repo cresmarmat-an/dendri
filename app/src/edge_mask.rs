@@ -64,6 +64,22 @@ impl EdgeMask {
         cuts
     }
 
+    /** The opacity a piece of text keeps. Short text takes the fade at its
+    middle. Text taller than a band, such as a long box of pasted text, takes
+    the fade at its visible point nearest the middle of the view, so a tall
+    block is never faded out whole because its middle lies off screen. */
+    pub fn text_alpha(&self, bounds: Rect) -> f32 {
+        if bounds.height() <= self.fade {
+            return self.alpha(bounds.center().y);
+        }
+        let top = bounds.top().max(self.view.top());
+        let bottom = bounds.bottom().min(self.view.bottom());
+        if top > bottom {
+            return self.alpha(bounds.center().y);
+        }
+        self.alpha(self.view.center().y.clamp(top, bottom))
+    }
+
     /// Whether a shape's bounds reach into a band that fades.
     fn touches_fade(&self, bounds: Rect) -> bool {
         let top_band = self.top > 0.0 && bounds.top() < self.view.top() + self.fade;
@@ -124,7 +140,7 @@ fn fade_shape(shape: Shape, mask: &EdgeMask, cuts: &[f32], tessellator: &mut Tes
         Shape::Text(mut text) => {
             let bounds = text.visual_bounding_rect();
             if mask.touches_fade(bounds) {
-                text.opacity_factor *= mask.alpha(bounds.center().y);
+                text.opacity_factor *= mask.text_alpha(bounds);
             }
             Shape::Text(text)
         }
@@ -259,6 +275,20 @@ mod tests {
     fn area(triangle: &[Vertex; 3]) -> f32 {
         let [a, b, c] = triangle.map(|vertex| vertex.pos);
         ((b - a).x * (c - a).y - (b - a).y * (c - a).x) * 0.5
+    }
+
+    #[test]
+    fn a_tall_block_of_text_stays_visible_when_its_middle_is_off_screen() {
+        let mask = mask();
+        // A pasted block from inside the view down far past its bottom edge.
+        let tall = Rect::from_min_max(Pos2::new(0.0, 160.0), Pos2::new(200.0, 5_000.0));
+        assert!(
+            mask.alpha(tall.center().y) < 1e-6,
+            "fading by the middle hid it"
+        );
+        assert!((mask.text_alpha(tall) - 1.0).abs() < 1e-6);
+        let line = Rect::from_min_max(Pos2::new(0.0, 480.0), Pos2::new(200.0, 496.0));
+        assert_eq!(mask.text_alpha(line), mask.alpha(line.center().y));
     }
 
     #[test]

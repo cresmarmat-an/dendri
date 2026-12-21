@@ -186,7 +186,10 @@ pub fn field_pill(
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let background = ui.painter().add(Shape::Noop);
-    let text_line = ui.text_style_height(&egui::TextStyle::Body);
+    // A text box is never shorter than the theme's control height, even for one line.
+    let text_line = ui
+        .text_style_height(&egui::TextStyle::Body)
+        .max(ui.spacing().interact_size.y);
     let padding = ((line_height - text_line) / 2.0).max(look.theme.spacing.tight);
     let text_rect = rect.shrink2(Vec2::new(look.theme.spacing.loose, padding));
     let scrolled = ui.scope_builder(
@@ -202,6 +205,8 @@ pub fn field_pill(
                 .show(ui, |ui| {
                     ui.add(
                         edit.frame(egui::Frame::NONE)
+                            .margin(egui::Margin::ZERO)
+                            .align(egui::Align2::LEFT_CENTER)
                             .text_color(look.ink())
                             .desired_width(text_rect.width())
                             .desired_rows(1),
@@ -210,7 +215,13 @@ pub fn field_pill(
         },
     );
     let field = scrolled.inner.inner;
-    let wanted = scrolled.inner.content_size.y + padding * 2.0;
+    // One line keeps the field exactly `line_height`, as tall as the buttons beside it.
+    let text_height = scrolled.inner.content_size.y;
+    let wanted = if text_height <= text_line + 1.0 {
+        line_height
+    } else {
+        text_height + padding * 2.0
+    };
     let focus = look.ease(
         ui.ctx(),
         field.id.with("focus"),
@@ -799,4 +810,42 @@ pub fn scroll<R>(
         edge_mask::apply(ui.ctx(), layer, from, to, &mask);
     }
     output.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINE: f32 = 36.0;
+
+    /// The height the prompt field asks for when it holds `text` and is `width` wide.
+    fn wanted_height(text: &str, width: f32) -> f32 {
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let ctx = egui::Context::default();
+        let mut draft = text.to_owned();
+        let mut wanted = 0.0;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                let edit = egui::TextEdit::multiline(&mut draft);
+                wanted = field_pill(ui, &look, LINE, LINE, edit).1;
+            });
+            // No renderer takes the font atlas here.
+            output.textures_delta.clear();
+        }
+        wanted
+    }
+
+    #[test]
+    fn an_empty_or_one_line_prompt_is_as_tall_as_the_buttons() {
+        assert_eq!(wanted_height("", 400.0), LINE);
+        assert_eq!(wanted_height("Open Notepad", 400.0), LINE);
+    }
+
+    #[test]
+    fn a_long_prompt_asks_for_more_room() {
+        let long = "word ".repeat(200);
+        assert!(wanted_height(&long, 400.0) > LINE * 2.0);
+        assert!(wanted_height("one\ntwo\nthree", 400.0) > LINE);
+    }
 }
