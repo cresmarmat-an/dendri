@@ -6,9 +6,15 @@
     The newest exchanges go with each request whole. Older ones are folded
     into a short digest, one clipped line each with how long ago it was, and
     the oldest digest lines are dropped, so requests stay fast and inside every
-    program's context window however long the conversation runs. The digest
-    is labelled as old and possibly out of date, and the new request always
-    comes last and wins, so a week-old remark cannot steer a fresh command.
+    program's context window however long the conversation runs.
+
+    After a reply, the app asks the model in the background to sum the folded
+    exchanges up into one short running summary (see `summary_job`), which
+    then stands in for the digest lines it covers. Until it exists, or when
+    asking fails, the trimmed digest lines go instead, so nothing waits on it.
+    Both are labelled as old and possibly out of date, and the new request
+    always comes last and wins, so a week-old remark cannot steer a fresh
+    command.
 
     The conversation is kept in one file on this computer and goes nowhere
     but to the program answering the request. Starting fresh deletes it.
@@ -31,6 +37,12 @@ const DIGEST_LINES: usize = 30;
 const DIGEST_CLIP: usize = 140;
 /// Recent exchanges older than this say how long ago they were, in seconds.
 const SAY_AGE_AFTER: u64 = 30 * 60;
+/// Longest summary kept, in characters; a longer answer is cut.
+const SUMMARY_CHARS: usize = 1_200;
+/// Most characters of folded exchanges kept whole while they wait to be summed up.
+const PENDING_CHARS: usize = 40_000;
+/// What the model is asked to do with older exchanges.
+const SUMMARY_TASK: &str = "You keep a short running summary of an earlier conversation between a user and Dendri, an assistant that works on their computer. Update the summary with the newer exchanges below. Keep what a later request may refer back to: names, files, folders, apps, websites, decisions, the user's preferences and anything left unfinished. Drop small talk and step by step detail. Write plain sentences in the third person, at most 120 words, with no heading and no preamble. Reply with the summary only, and do not use any tool.";
 
 /// One request and what Dendri said back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +58,24 @@ struct Turn {
 struct DigestLine {
     text: String,
     at: u64,
+    /// Folding order, counted from 1, so the summary can say which lines it covers.
+    #[serde(default)]
+    number: u64,
+}
+
+/// A folded exchange kept whole until the summary covers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Pending {
+    number: u64,
+    turn: Turn,
+}
+
+/// The model's summary of the folded exchanges up to and including `through`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Summary {
+    text: String,
+    through: u64,
+    at: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,12 +83,48 @@ struct DigestLine {
 struct HistoryFile {
     digest: Vec<DigestLine>,
     turns: Vec<Turn>,
+    /// How many exchanges have been folded so far.
+    folded: u64,
+    pending: Vec<Pending>,
+    summary: Option<Summary>,
+}
+
+impl HistoryFile {
+    /// Gives digest lines saved before lines were numbered a number of their own.
+    fn number_old_lines(&mut self) {
+        if self.digest.iter().all(|line| line.number > 0) {
+            return;
+        }
+        for (index, line) in self.digest.iter_mut().enumerate() {
+            line.number = index as u64 + 1;
+        }
+        self.folded = self.folded.max(self.digest.len() as u64);
+    }
+
+    /// The highest folded exchange the summary covers, or 0 without one.
+    fn summarized_through(&self) -> u64 {
+        self.summary.as_ref().map_or(0, |summary| summary.through)
+    }
+}
+
+/**
+    Asks the model to sum up the folded exchanges the summary does not cover
+    yet. Hand `question` to the model and the answer to `History::apply_summary`.
+*/
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryJob {
+    pub question: String,
+    through: u64,
+    /// Which conversation it was asked for; one that was cleared since takes no answer.
+    conversation: u64,
 }
 
 struct State {
     /// Empty for a conversation that is never saved, as in tests.
     path: PathBuf,
     file: HistoryFile,
+    /// Counts Start fresh, so a summary of a forgotten conversation is dropped.
+    conversation: u64,
 }
 
 /// The conversation so far. Clones share one store.
@@ -74,7 +140,10 @@ impl History {
     pub fn open(path: &Path) -> Self {
         let file = match std::fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str::<HistoryFile>(&text) {
-                Ok(file) => file,
+                Ok(mut file) => {
+                    file.number_old_lines();
+                    file
+                }
                 Err(error) => {
                     let aside = path.with_extension("unreadable.json");
                     tracing::warn!(%error, aside = %aside.display(), "conversation file is damaged; starting fresh");
@@ -93,6 +162,7 @@ impl History {
         Self(Arc::new(Mutex::new(State {
             path: path.to_owned(),
             file,
+            conversation: 0,
         })))
     }
 
@@ -101,6 +171,7 @@ impl History {
         Self(Arc::new(Mutex::new(State {
             path: PathBuf::new(),
             file: HistoryFile::default(),
+            conversation: 0,
         })))
     }
 
@@ -131,6 +202,7 @@ impl History {
     pub fn clear(&self) {
         let mut state = self.state();
         state.file = HistoryFile::default();
+        state.conversation += 1;
         if state.path.as_os_str().is_empty() {
             return;
         }
@@ -154,22 +226,99 @@ impl History {
         self.exchanges() == 0
     }
 
+    /** The question that sums up the folded exchanges the summary does not
+    cover yet, or none when it covers them all. */
+    pub fn summary_job(&self) -> Option<SummaryJob> {
+        let state = self.state();
+        let file = &state.file;
+        let covered = file.summarized_through();
+        let newer: Vec<&DigestLine> = file
+            .digest
+            .iter()
+            .filter(|line| line.number > covered)
+            .collect();
+        let through = newer.last()?.number;
+        let mut question = format!("{SUMMARY_TASK}\n\nCurrent summary:\n");
+        match &file.summary {
+            Some(summary) => question.push_str(&summary.text),
+            None => question.push_str("(none yet)"),
+        }
+        question.push_str("\n\nNewer exchanges, oldest first:\n");
+        for line in newer {
+            // The whole exchange where it is still kept, else its clipped line.
+            match file.pending.iter().find(|kept| kept.number == line.number) {
+                Some(kept) => {
+                    question.push_str(&format!("User: {}\n", kept.turn.asked));
+                    if !kept.turn.replied.is_empty() {
+                        question.push_str(&format!("Dendri: {}\n", kept.turn.replied));
+                    }
+                }
+                None => question.push_str(&format!("({})\n", line.text)),
+            }
+        }
+        Some(SummaryJob {
+            question,
+            through,
+            conversation: state.conversation,
+        })
+    }
+
+    /** Keeps the model's answer to `job` as the summary, unless the user
+    started fresh since it was asked. An empty answer changes nothing. */
+    pub fn apply_summary(&self, job: &SummaryJob, answer: &str, now: SystemTime) {
+        let text = answer.trim();
+        let mut state = self.state();
+        if state.conversation != job.conversation || text.is_empty() {
+            return;
+        }
+        if job.through <= state.file.summarized_through() {
+            return;
+        }
+        state.file.summary = Some(Summary {
+            text: clip_to(text, SUMMARY_CHARS),
+            through: job.through,
+            at: seconds(now),
+        });
+        state.file.pending.retain(|kept| kept.number > job.through);
+        state.save();
+    }
+
     /// `prompt` with the conversation so far in front of it, or unchanged when there is none.
     pub fn with_context(&self, prompt: &str, now: SystemTime) -> String {
         let state = self.state();
         let file = &state.file;
-        if file.turns.is_empty() && file.digest.is_empty() {
+        if file.turns.is_empty() && file.digest.is_empty() && file.summary.is_none() {
             return prompt.to_owned();
         }
         let now = seconds(now);
         let mut text = String::from(
             "Earlier in this conversation (for context only; act on the new request, which comes last and wins):\n",
         );
-        if !file.digest.is_empty() {
-            text.push_str("Older, in brief, and possibly out of date:\n");
-            for line in &file.digest {
+        let covered = file.summarized_through();
+        let unsummarized: Vec<&DigestLine> = file
+            .digest
+            .iter()
+            .filter(|line| line.number > covered)
+            .collect();
+        if let Some(summary) = &file.summary {
+            text.push_str(&format!(
+                "Older, summed up {}, and possibly out of date:\n{}\n",
+                ago(now, summary.at),
+                summary.text
+            ));
+        }
+        if !unsummarized.is_empty() {
+            let heading = if file.summary.is_some() {
+                "Since that summary, in brief:\n"
+            } else {
+                "Older, in brief, and possibly out of date:\n"
+            };
+            text.push_str(heading);
+            for line in unsummarized {
                 text.push_str(&format!("- {}: {}\n", ago(now, line.at), line.text));
             }
+        }
+        if file.summary.is_some() || !file.digest.is_empty() {
             text.push_str("Recent:\n");
         }
         for turn in &file.turns {
@@ -223,15 +372,34 @@ fn compact(file: &mut HistoryFile) {
         && (file.turns.len() > WHOLE_TURNS || whole_chars(&file.turns) > WHOLE_CHARS)
     {
         let oldest = file.turns.remove(0);
+        file.folded += 1;
         file.digest.push(DigestLine {
             text: digest_text(&oldest),
             at: oldest.at,
+            number: file.folded,
+        });
+        file.pending.push(Pending {
+            number: file.folded,
+            turn: oldest,
         });
     }
     if file.digest.len() > DIGEST_LINES {
         let extra = file.digest.len() - DIGEST_LINES;
         file.digest.drain(..extra);
     }
+    // Whole exchanges past the limit wait as their clipped digest lines instead.
+    while file.pending.len() > DIGEST_LINES
+        || (file.pending.len() > 1 && whole_chars_pending(&file.pending) > PENDING_CHARS)
+    {
+        file.pending.remove(0);
+    }
+}
+
+fn whole_chars_pending(pending: &[Pending]) -> usize {
+    pending
+        .iter()
+        .map(|kept| kept.turn.asked.chars().count() + kept.turn.replied.chars().count())
+        .sum()
 }
 
 fn whole_chars(turns: &[Turn]) -> usize {
@@ -257,8 +425,13 @@ fn digest_text(turn: &Turn) -> String {
 /// The text on one line, cut to `DIGEST_CLIP` characters with "..." when longer.
 fn clip(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = flat.chars();
-    let kept: String = chars.by_ref().take(DIGEST_CLIP).collect();
+    clip_to(&flat, DIGEST_CLIP)
+}
+
+/// `text` cut to `limit` characters with "..." when longer.
+fn clip_to(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let kept: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         format!("{}...", kept.trim_end())
     } else {
@@ -393,6 +566,115 @@ mod tests {
         assert!(history.is_empty());
         assert!(path.with_extension("unreadable.json").exists());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A conversation with ten exchanges, the oldest four of them folded.
+    fn folded_history() -> History {
+        let history = History::in_memory();
+        for index in 0..10u64 {
+            history.remember(
+                &format!("ask {index}"),
+                &format!("answer {index}"),
+                at(index * 60),
+            );
+        }
+        history
+    }
+
+    #[test]
+    fn folded_exchanges_are_summed_up_from_their_whole_text() {
+        let history = folded_history();
+        let job = history.summary_job().expect("four exchanges are folded");
+        assert!(job.question.starts_with(SUMMARY_TASK));
+        assert!(job.question.contains("(none yet)"));
+        assert!(job.question.contains("User: ask 0\nDendri: answer 0\n"));
+        assert!(job.question.contains("User: ask 3\n"));
+        assert!(
+            !job.question.contains("User: ask 4\n"),
+            "still whole in the prompt"
+        );
+        history.apply_summary(&job, "  The user opened four things.  ", at(700));
+        assert!(
+            history.summary_job().is_none(),
+            "everything folded is covered"
+        );
+        let prompt = history.with_context("next", at(800));
+        assert!(prompt.contains("Older, summed up 1 minute ago, and possibly out of date:\nThe user opened four things.\n"));
+        assert!(
+            !prompt.contains("asked \"ask 0\""),
+            "the summary stands in for its lines"
+        );
+        assert!(prompt.contains("User: ask 9\n"));
+    }
+
+    #[test]
+    fn lines_folded_after_the_summary_go_in_brief_until_the_next_one() {
+        let history = folded_history();
+        let job = history.summary_job().unwrap();
+        history.apply_summary(&job, "Earlier things.", at(700));
+        history.remember("ask 10", "answer 10", at(800));
+        let prompt = history.with_context("next", at(900));
+        assert!(prompt.contains("Since that summary, in brief:\n"));
+        assert!(prompt.contains("asked \"ask 4\"; you answered \"answer 4\""));
+        let next = history.summary_job().unwrap();
+        assert!(next.question.contains("Earlier things."));
+        assert!(next.question.contains("User: ask 4\n"));
+    }
+
+    #[test]
+    fn without_a_summary_the_trimmed_lines_go_instead() {
+        let history = folded_history();
+        let prompt = history.with_context("next", at(700));
+        assert!(prompt.contains("Older, in brief, and possibly out of date:\n"));
+        assert!(!prompt.contains("summed up"));
+        let job = history.summary_job().unwrap();
+        history.apply_summary(&job, "   ", at(700));
+        assert!(
+            history.summary_job().is_some(),
+            "an empty answer changes nothing"
+        );
+    }
+
+    #[test]
+    fn a_summary_asked_before_starting_fresh_is_dropped() {
+        let history = folded_history();
+        let job = history.summary_job().unwrap();
+        history.clear();
+        history.apply_summary(&job, "Old things.", at(700));
+        assert!(history.is_empty());
+        assert_eq!(history.with_context("next", at(800)), "next");
+    }
+
+    #[test]
+    fn a_long_summary_is_cut() {
+        let history = folded_history();
+        let job = history.summary_job().unwrap();
+        history.apply_summary(&job, &"word ".repeat(1_000), at(700));
+        let prompt = history.with_context("next", at(800));
+        let summary_line = prompt.lines().nth(2).unwrap();
+        assert!(summary_line.chars().count() <= SUMMARY_CHARS + 3);
+    }
+
+    #[test]
+    fn digest_lines_saved_before_numbering_get_numbers() {
+        let mut file = HistoryFile {
+            digest: vec![
+                DigestLine {
+                    text: "asked \"a\"".into(),
+                    at: 1,
+                    number: 0,
+                },
+                DigestLine {
+                    text: "asked \"b\"".into(),
+                    at: 2,
+                    number: 0,
+                },
+            ],
+            ..HistoryFile::default()
+        };
+        file.number_old_lines();
+        assert_eq!(file.digest[1].number, 2);
+        assert_eq!(file.folded, 2);
     }
 
     #[test]

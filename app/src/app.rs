@@ -70,6 +70,8 @@ pub struct DendriApp {
     speech: SpeechSettings,
     /// The running conversation, saved on disk and sent with each request so follow-ups make sense.
     history: History,
+    /// A summary of older conversation is being asked for in the background.
+    summarizing: bool,
     /// The request of the run that is going, as the user put it.
     asked: String,
     dock: Dock,
@@ -171,6 +173,7 @@ impl DendriApp {
             narrator: Narrator::new(),
             speech,
             history,
+            summarizing: false,
             asked: String::new(),
             dock,
             prompt: PromptBar::default(),
@@ -239,6 +242,14 @@ impl DendriApp {
             UiEvent::Run(RunEvent::Usage(usage)) => self.usage_in_reply(usage),
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.finished(result),
+            UiEvent::Summarized { job, result } => {
+                self.summarizing = false;
+                if let Ok(answer) = result {
+                    self.history.apply_summary(&job, &answer, SystemTime::now());
+                }
+                // Exchanges folded while it ran are summed up next.
+                self.summarize_older();
+            }
             UiEvent::Approval { request, reply } => {
                 self.announce(&narrator::spoken_question(&request.summary));
                 self.conversation.ask(request, reply);
@@ -432,7 +443,26 @@ impl DendriApp {
         };
         if self.agent.remember_conversation {
             self.history.remember(&asked, &reply, SystemTime::now());
+            self.summarize_older();
         }
+    }
+
+    /** Asks the model in the background, after the reply is done, to sum up
+    exchanges folded out of the whole-text window. One at a time; a failure
+    leaves their trimmed lines in place and is tried again after the next reply. */
+    fn summarize_older(&mut self) {
+        if self.summarizing || !self.agent.remember_conversation || self.conversation.is_running() {
+            return;
+        }
+        if self.agent.provider.is_empty() || self.agent.model.is_empty() {
+            return;
+        }
+        let Some(job) = self.history.summary_job() else {
+            return;
+        };
+        self.summarizing = true;
+        self.services
+            .summarize(&self.agent.provider, &self.agent.model, job);
     }
 
     /** Starts listening with the bar open, so the words show as they are heard.

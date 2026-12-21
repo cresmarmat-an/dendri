@@ -182,10 +182,12 @@ resets.
 Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
 date" sends the conversation along with the new request, so "it" means the folder. There is one
 conversation per installation, and it lasts across restarts until you press **Start fresh** in
-Settings, General and confirm. The newest exchanges go with each request whole; older ones are
-folded into a short digest, one clipped line each with how long ago it was, so requests stay fast
-and inside every program's limit however long you talk. The new request always comes last and
-wins over anything older. The conversation is saved in `conversation.json` in Dendri's data
+Settings, General and confirm. The newest exchanges go with each request whole. Older ones are
+summed up by your model into one short running summary, asked for in the background after a reply
+so no request waits on it, with no tools at all and quick thinking; until that summary exists, or
+if asking fails, they go as a digest of clipped lines that say how long ago each was. Either way
+requests stay fast and inside every program's limit however long you talk, and the new request
+always comes last and wins over anything older. The conversation is saved in `conversation.json` in Dendri's data
 folder, stays on this computer and goes only to the program answering the request. Turn it off
 with **Remember the conversation**. Facts Dendri should keep for good are memory notes, which
 Start fresh leaves alone.

@@ -62,6 +62,11 @@ const WARM_FOR: Duration = Duration::from_secs(20 * 60);
 before the CLI's own tools, so the CLI refuses them and ends the run with no
 answer; Dendri's tools ask through Dendri instead. */
 const OWN_TOOLS_REFUSED: &str = "In this session only the `dendri` tools work. The program's own tools for running commands, reading or writing files and fetching web pages are refused and end the session with no answer, so never call them. For a terminal command use dendri's `run_command`, which asks the user when needed; to see what is open, take a screenshot.";
+/// How long the model thinks before a plain answer.
+const ANSWER_EFFORT: &str = "low";
+/// Put before a plain question, which needs no tools of any kind.
+const ANSWER_ONLY: &str =
+    "Answer with text only. Do not call any tool, the program's own or Dendri's.";
 /// Part of what the CLI writes when it refuses one of its own tools in a background run.
 const HEADLESS_REFUSAL: &str = "headless mode cannot prompt";
 /// What comes right before the refused tool's kind in that message.
@@ -242,6 +247,30 @@ impl Provider for AntigravityCli {
             &String::from_utf8_lossy(&output.stderr),
         )
         .map_err(usage_failure)
+    }
+
+    async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        let owned = run_args(model, Some(ANSWER_EFFORT));
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let child = cli::spawn(cli::command(&program, &args, &self.runtime), &program)?;
+        let prompt = format!("{ANSWER_ONLY}\n\n{question}");
+        let mut input = json!({ "event": "user", "message": { "content": prompt } }).to_string();
+        input.push('\n');
+        // No run begins on the executor, so any reach for Dendri's tools is refused.
+        let request = crate::provider::quiet_request(model, question, cli::ANSWER_TIMEOUT);
+        let mut stream = Stream::default();
+        let session = cli::Session {
+            input: &input,
+            keep_input_open: true,
+        };
+        let streamed = cli::stream_child(child, &program, session, &request.cancel, |line| {
+            stream.line(line, &request)
+        })
+        .await;
+        let Stream { reply, failure, .. } = stream;
+        cli::settle(&program, &request.events, streamed, failure, reply)
     }
 
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {

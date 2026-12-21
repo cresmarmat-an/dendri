@@ -102,6 +102,25 @@ impl ClaudeCli {
     }
 }
 
+/** The arguments for one plain question: printed as text, no built-in tools,
+no MCP servers at all (not Dendri's, not the user's), nothing saved as a
+session, and quick thinking. The question comes in on stdin. */
+fn answer_args(model: &str) -> Vec<&str> {
+    vec![
+        "-p",
+        "--output-format",
+        "text",
+        "--model",
+        model,
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--effort",
+        "low",
+    ]
+}
+
 #[async_trait]
 impl Provider for ClaudeCli {
     fn id(&self) -> String {
@@ -184,6 +203,15 @@ impl Provider for ClaudeCli {
             return;
         }
         self.warm.fill(model, || self.start(model)).await;
+    }
+
+    async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        let command = cli::command(&program, &answer_args(model), &self.runtime);
+        let reply =
+            cli::output_within(command, &program, Some(question), cli::ANSWER_TIMEOUT).await?;
+        Ok(reply.trim().to_owned())
     }
 }
 

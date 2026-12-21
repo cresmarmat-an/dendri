@@ -1,7 +1,9 @@
 use std::sync::mpsc;
 
 use async_trait::async_trait;
-use dendri_agent::{Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, UsageReading};
+use dendri_agent::{
+    Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, SummaryJob, UsageReading,
+};
 use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
 
@@ -24,6 +26,11 @@ pub enum UiEvent {
     },
     Run(RunEvent),
     RunFinished(Result<String, String>),
+    /// The model's summary of older conversation, asked for in the background, or why it failed.
+    Summarized {
+        job: SummaryJob,
+        result: Result<String, String>,
+    },
     Approval {
         request: ApprovalRequest,
         reply: oneshot::Sender<bool>,

@@ -81,15 +81,28 @@ pub fn failure(program: &Path, detail: impl Into<String>) -> AgentError {
 
 /// Runs a command to the end and returns its stdout, failing on a non-zero exit.
 pub async fn output(
+    command: Command,
+    program: &Path,
+    stdin: Option<&str>,
+) -> Result<String, AgentError> {
+    output_within(command, program, stdin, LIST_TIMEOUT).await
+}
+
+/// Longest a plain question to a program may take, such as summing up older conversation.
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Like `output`, but gives the program up to `limit` and stops it after that.
+pub async fn output_within(
     mut command: Command,
     program: &Path,
     stdin: Option<&str>,
+    limit: Duration,
 ) -> Result<String, AgentError> {
     let mut child = command
         .spawn()
         .map_err(|error| failure(program, error.to_string()))?;
     write_stdin(&mut child, stdin).await?;
-    let result = tokio::time::timeout(LIST_TIMEOUT, child.wait_with_output())
+    let result = tokio::time::timeout(limit, child.wait_with_output())
         .await
         .map_err(|_| failure(program, "timed out"))?
         .map_err(|error| failure(program, error.to_string()))?;

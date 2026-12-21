@@ -128,6 +128,25 @@ impl Provider for CodexCli {
         read_usage(&program, &self.runtime).await
     }
 
+    async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {
+        let program = self.program()?;
+        std::fs::create_dir_all(&self.runtime)?;
+        let args = answer_args(model);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let request = crate::provider::quiet_request(model, question, cli::ANSWER_TIMEOUT);
+        let mut reply = String::new();
+        let mut failure = None;
+        let streamed = cli::stream_lines(
+            cli::command(&program, &args, &self.runtime),
+            &program,
+            question,
+            &request.cancel,
+            |line| handle_line(line, &request, &mut reply, &mut failure),
+        )
+        .await;
+        cli::settle(&program, &request.events, streamed, failure, reply)
+    }
+
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let program = self.program()?;
         std::fs::create_dir_all(&self.runtime)?;
@@ -213,6 +232,32 @@ fn usage_failure(detail: String) -> AgentError {
 /** The arguments for one headless run of `model` with Dendri's bridge at
 `bridge`. `effort` sets how long the model reasons; none leaves the CLI's own
 setting. The prompt comes last, on stdin. */
+/** The arguments for one plain question: no MCP servers at all, not Dendri's
+and not the user's, a read-only sandbox, nothing kept as a session, and quick
+thinking. The question comes in on stdin. */
+fn answer_args(model: &str) -> Vec<String> {
+    [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "-s",
+        "read-only",
+        "-m",
+        model,
+        "-c",
+        "approval_policy=never",
+        "-c",
+        "model_reasoning_effort=low",
+        "-c",
+        "mcp_servers={}",
+        "-",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
+}
+
 fn run_args(model: &str, effort: Option<&str>, bridge: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",

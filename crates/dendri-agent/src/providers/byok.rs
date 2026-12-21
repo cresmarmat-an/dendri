@@ -119,6 +119,19 @@ impl Provider for Byok {
         self.format()?.format.models(&self.http, &endpoint).await
     }
 
+    async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {
+        let endpoint = self.endpoint()?;
+        let format = &self.format()?.format;
+        let transcript = vec![Turn::User(question.to_owned())];
+        let reply = tokio::time::timeout(
+            crate::cli::ANSWER_TIMEOUT,
+            format.complete(&self.http, &endpoint, model, "", &[], &transcript),
+        )
+        .await
+        .map_err(|_| AgentError::Protocol("the API did not answer in time".to_owned()))??;
+        Ok(reply.text.trim().to_owned())
+    }
+
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let endpoint = self.endpoint()?;
         let format = &self.format()?.format;

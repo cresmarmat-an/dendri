@@ -225,6 +225,35 @@ impl Services {
             .spawn(async move { provider.warm_up(&model).await });
     }
 
+    /** Asks the model in the background to sum up older conversation, with no
+    tools at all. The answer arrives as `UiEvent::Summarized`; nothing waits on it. */
+    pub fn summarize(&self, provider: &str, model: &str, job: dendri_agent::SummaryJob) {
+        let Some(provider) = self.find(provider) else {
+            return;
+        };
+        let model = model.to_owned();
+        let notifier = self.notifier.clone();
+        self.runtime.spawn(async move {
+            let started = Instant::now();
+            let result = provider
+                .answer(&model, &job.question)
+                .await
+                .map_err(|error| error.to_string());
+            match &result {
+                Ok(_) => tracing::info!(
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "summed up older conversation"
+                ),
+                Err(error) => tracing::warn!(
+                    %error,
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "could not sum up older conversation; its trimmed lines go instead"
+                ),
+            }
+            notifier.send(UiEvent::Summarized { job, result });
+        });
+    }
+
     /// Starts a run. The returned token stops it.
     pub fn run(&self, spec: RunSpec) -> Result<CancellationToken, String> {
         let provider = self
@@ -270,6 +299,8 @@ impl Services {
             /* The run's last events, such as a warning that explains an empty
             reply, must reach the UI before the run is marked finished. */
             let _ = tokio::time::timeout(EVENT_DRAIN, forwarding).await;
+            // Nothing outside a run may use Dendri's tools.
+            executor.end_run();
             if let Err(error) = &result {
                 tracing::warn!(%error, "run failed");
             }

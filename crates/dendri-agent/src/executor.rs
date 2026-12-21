@@ -127,7 +127,7 @@ impl Executor {
             control: Arc::new(Mutex::new(control)),
             serial: Arc::new(Mutex::new(())),
             events,
-            run: Arc::new(std::sync::Mutex::new(CancellationToken::new())),
+            run: Arc::new(std::sync::Mutex::new(stopped_token())),
             talking: Arc::new(watch::channel(false).0),
             heard: Arc::new(std::sync::Mutex::new(Vec::new())),
             calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -159,6 +159,15 @@ impl Executor {
             *run = cancel;
         }
         self.take_heard();
+    }
+
+    /** Ends the run that is going, if any. Until the next `begin_run`, every
+    tool call is refused, so a program that is not answering one of the user's
+    requests, such as one summing up the conversation, cannot touch the desktop. */
+    pub fn end_run(&self) {
+        if let Ok(mut run) = self.run.lock() {
+            *run = stopped_token();
+        }
     }
 
     /** Says whether the user is still speaking. While they are, the model may
@@ -501,4 +510,11 @@ fn check_result(context: &mut ToolContext, output: ToolOutput) -> Result<ToolOut
             Ok(output)
         }
     }
+}
+
+/// A token that is already cancelled, which is what "no run is going" looks like.
+fn stopped_token() -> CancellationToken {
+    let token = CancellationToken::new();
+    token.cancel();
+    token
 }

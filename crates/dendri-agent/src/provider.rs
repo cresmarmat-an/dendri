@@ -113,6 +113,30 @@ pub struct RunRequest {
     pub cancel: CancellationToken,
 }
 
+/**
+    A request for a plain answer, so a provider can read the reply with its
+    usual parser. Its events go nowhere and it never begins a run on the
+    executor, so Dendri's tools stay refused for the whole time. It stops
+    itself after `limit`.
+*/
+pub fn quiet_request(model: &str, question: &str, limit: std::time::Duration) -> RunRequest {
+    let (events, _ignored) = mpsc::unbounded_channel();
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(limit).await;
+        stop.cancel();
+    });
+    RunRequest {
+        prompt: question.to_owned(),
+        memory: String::new(),
+        model: model.to_owned(),
+        mode: ControlMode::Ask,
+        events,
+        cancel,
+    }
+}
+
 /// A source of models: a CLI or an API endpoint with your key.
 #[async_trait]
 pub trait Provider: Send + Sync {
@@ -133,6 +157,12 @@ pub trait Provider: Send + Sync {
     ahead of time, so the next request does not wait for it. Calling it again
     while ready does nothing. */
     async fn warm_up(&self, _model: &str) {}
+    /** Answers one plain question with `model` and no tools at all, Dendri's
+    or the program's own, for Dendri's housekeeping such as summing up older
+    conversation. It never touches the desktop. */
+    async fn answer(&self, _model: &str, _question: &str) -> Result<String, AgentError> {
+        Err(AgentError::CannotAnswer(self.name()))
+    }
     /** Asks the provider's program for its usage limits now, exactly as it
     reports them. Only a provider whose `help().usage` is `UsageSource::Asked`
     can answer; the rest say so. */

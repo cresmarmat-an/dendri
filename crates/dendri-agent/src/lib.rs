@@ -37,7 +37,7 @@ mod tool_catalog {
 
 pub use error::AgentError;
 pub use executor::{Approval, ApprovalRequest, Executor};
-pub use history::History;
+pub use history::{History, SummaryJob};
 pub use mark::{Mark, MarkStage};
 pub use memory::Memory;
 pub use provider::{

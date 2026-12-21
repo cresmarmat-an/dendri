@@ -44,6 +44,8 @@ pub enum AgentError {
     NeedsRealPointer { app: String },
     #[error("stopped")]
     Cancelled,
+    #[error("{0} cannot answer a question without its tools")]
+    CannotAnswer(String),
     #[error("the step limit of {0} was reached")]
     StepLimit(u32),
     #[error("{0}")]
