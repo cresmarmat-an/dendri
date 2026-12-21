@@ -4,6 +4,7 @@
 
 ## 0.1.0
 
+- The Settings search box matches the sidebar: a raised pill as tall as the page rows, a magnifier icon that catches the light on hover, its text centred, and a clear button while there is text. Clicking anywhere on it puts the cursor in it.
 - Settings has a search box above its pages: type a few words and every matching setting shows with its page, and choosing one opens that page, scrolls to the setting and lights it up for a moment. Each page's headings and settings are read straight from the page, so a new setting is searchable the moment it exists. Quit Dendri moved from the bottom of General into the sidebar, under About.
 - The prompt's text sits in the middle of the box. It sat about 4 points low because the text box kept the theme's control height inside the smaller pill.
 - Long text in Settings stays visible: a tall block, such as instructions you paste, used to fade out whole when its middle sat below the window, so the box looked empty. The empty prompt box is now exactly as tall as the buttons beside it.

@@ -224,6 +224,22 @@ pub fn field_pill(
     } else {
         text_height + padding * 2.0
     };
+    let corner = line_height.min(height) / 2.0;
+    pill_chrome(ui, look, background, rect, corner, &field, field.hovered());
+    (field, wanted)
+}
+
+/** Paints a raised text pill into `background`: shadow, a soft glow and an
+accent outline while `field` has focus, and a lift on `hovered`. */
+fn pill_chrome(
+    ui: &Ui,
+    look: &Look,
+    background: egui::layers::ShapeIdx,
+    rect: Rect,
+    corner: f32,
+    field: &Response,
+    hovered: bool,
+) {
     let focus = look.ease(
         ui.ctx(),
         field.id.with("focus"),
@@ -233,11 +249,10 @@ pub fn field_pill(
     let hover = look.ease(
         ui.ctx(),
         field.id.with("hover"),
-        field.hovered(),
+        hovered,
         look.theme.motion.fast,
     );
     let palette = &look.theme.palette;
-    let corner = line_height.min(height) / 2.0;
     let (top, bottom) = paint::card_colors(look);
     let shadow = paint::raised_shadow(look, hover + focus);
     let ring = Stroke::new(
@@ -255,7 +270,113 @@ pub fn field_pill(
         Shape::rect_stroke(rect, radius(corner), ring, StrokeKind::Inside),
     ];
     ui.painter().set(background, Shape::Vec(shapes));
-    (field, wanted)
+}
+
+/// Size of the search pill's clear button.
+const CLEAR_BUTTON: f32 = 22.0;
+
+/**
+    A search box drawn as a raised pill filling `rect`: a magnifier on the
+    left, the text centred in the middle and a clear button on the right while
+    there is text. A click anywhere on it puts the cursor in the text. Returns
+    the text field.
+*/
+pub fn search_pill(
+    ui: &mut Ui,
+    look: &Look,
+    rect: Rect,
+    id_salt: &str,
+    query: &mut String,
+    hint: &str,
+) -> Response {
+    let background = ui.painter().add(Shape::Noop);
+    let area = ui.interact(rect, ui.scope_id().with((id_salt, "area")), Sense::click());
+    let spacing = &look.theme.spacing;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Vec2::splat(18.0),
+    );
+    let clear_rect = (!query.is_empty()).then(|| {
+        Rect::from_center_size(
+            Pos2::new(
+                rect.right() - spacing.normal - CLEAR_BUTTON / 2.0,
+                rect.center().y,
+            ),
+            Vec2::splat(CLEAR_BUTTON),
+        )
+    });
+    let text_right = clear_rect.map_or(rect.right() - spacing.loose, |clear| {
+        clear.left() - spacing.tight
+    });
+    let text_line = ui.text_style_height(&egui::TextStyle::Body);
+    let text_rect = Rect::from_min_max(
+        Pos2::new(icon_rect.right() + 10.0, rect.center().y - text_line / 2.0),
+        Pos2::new(text_right, rect.center().y + text_line / 2.0),
+    );
+    let field = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+            // The field takes its text's own height, so the text sits in the middle.
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.add(
+                egui::TextEdit::singleline(query)
+                    .id_salt(id_salt)
+                    .hint_text(hint)
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .text_color(look.ink())
+                    .desired_width(text_rect.width()),
+            )
+        })
+        .inner;
+    if area.clicked() {
+        field.request_focus();
+    }
+    if let Some(clear_rect) = clear_rect {
+        let clear = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(clear_rect), |ui| {
+                icon_button(ui, look, "close", CLEAR_BUTTON, Tone::Ghost, false)
+            })
+            .inner;
+        if clear.on_hover_text("Clear").clicked() {
+            query.clear();
+            field.request_focus();
+        }
+    }
+    let hovered = area.hovered() || field.hovered();
+    let active = !query.is_empty() || field.has_focus();
+    let hover = look.ease(
+        ui.ctx(),
+        field.id.with("icon-hover"),
+        hovered,
+        look.theme.motion.fast,
+    );
+    let frame = IconFrame {
+        rect: icon_rect,
+        color: if active { look.ink() } else { look.ink_soft() },
+        accent: look.accent(),
+        hover,
+        press: 0.0,
+        active: look.ease(
+            ui.ctx(),
+            field.id.with("icon-active"),
+            active,
+            look.theme.motion.fast,
+        ),
+        time: look.clock(ui.ctx()),
+    };
+    icon::paint(ui.painter(), "search", &frame);
+    pill_chrome(
+        ui,
+        look,
+        background,
+        rect,
+        look.theme.radius.control,
+        &field,
+        hovered,
+    );
+    area.on_hover_cursor(egui::CursorIcon::Text);
+    field
 }
 
 /** Expanding rings around a round control while it is live, such as the voice
@@ -879,34 +1000,69 @@ mod tests {
         look.apply(&ctx);
         let mut draft = String::new();
         let mut pill_middle = 0.0;
-        let mut ink = (f32::MAX, f32::MIN);
+        let mut middle = None;
         // The first frame only loads fonts; the second draws the hint text.
         for _ in 0..2 {
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(400.0);
                 pill_middle = ui.cursor().top() + LINE / 2.0;
                 let edit = egui::TextEdit::multiline(&mut draft).hint_text("Ask Dendri");
                 field_pill(ui, &look, LINE, LINE, edit);
             });
-            output.textures_delta.clear();
-            let shapes = std::mem::take(&mut output.shapes);
-            ink = (f32::MAX, f32::MIN);
-            for clipped in ctx.tessellate(shapes, output.pixels_per_point) {
-                let egui::epaint::Primitive::Mesh(mesh) = clipped.primitive else {
-                    continue;
-                };
-                for vertex in &mesh.vertices {
-                    if vertex.uv != egui::epaint::WHITE_UV {
-                        ink = (ink.0.min(vertex.pos.y), ink.1.max(vertex.pos.y));
-                    }
+            middle = drawn_text_middle(&ctx, output);
+        }
+        let middle = middle.expect("the hint text was drawn");
+        assert!(
+            (middle - pill_middle).abs() <= 1.5,
+            "text middle {middle} vs pill middle {pill_middle}"
+        );
+    }
+
+    /// The middle of the text drawn in the last frame, from the glyphs' own pixels.
+    fn drawn_text_middle(ctx: &egui::Context, mut output: egui::FullOutput) -> Option<f32> {
+        output.textures_delta.clear();
+        let shapes = std::mem::take(&mut output.shapes);
+        let mut ink = (f32::MAX, f32::MIN);
+        for clipped in ctx.tessellate(shapes, output.pixels_per_point) {
+            let egui::epaint::Primitive::Mesh(mesh) = clipped.primitive else {
+                continue;
+            };
+            for vertex in &mesh.vertices {
+                if vertex.uv != egui::epaint::WHITE_UV {
+                    ink = (ink.0.min(vertex.pos.y), ink.1.max(vertex.pos.y));
                 }
             }
         }
-        assert!(ink.0 < ink.1, "the hint text was drawn");
-        let ink_middle = (ink.0 + ink.1) / 2.0;
+        (ink.0 < ink.1).then_some((ink.0 + ink.1) / 2.0)
+    }
+
+    #[test]
+    fn the_search_box_text_sits_in_the_middle() {
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let ctx = egui::Context::default();
+        look.apply(&ctx);
+        let pill = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(212.0, 40.0));
+        let mut query = String::new();
+        let mut middle = None;
+        // The first frame only loads fonts; the second draws the hint text.
+        for _ in 0..2 {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                search_pill(
+                    ui,
+                    &look,
+                    pill,
+                    "test-search",
+                    &mut query,
+                    "Search settings",
+                );
+            });
+            middle = drawn_text_middle(&ctx, output);
+        }
+        let middle = middle.expect("the hint text was drawn");
         assert!(
-            (ink_middle - pill_middle).abs() <= 1.5,
-            "text middle {ink_middle} vs pill middle {pill_middle}"
+            (middle - pill.center().y).abs() <= 1.5,
+            "text middle {middle} vs box middle {}",
+            pill.center().y
         );
     }
 

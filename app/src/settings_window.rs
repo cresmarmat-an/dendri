@@ -33,8 +33,8 @@ const NAV_ROW: f32 = 40.0;
 const NAV_ROW_MIN: f32 = 28.0;
 /// Space between navigation rows.
 const NAV_GAP: f32 = 4.0;
-/// Height of the search box above the navigation.
-const SEARCH_HEIGHT: f32 = 36.0;
+/// Height of the search box above the navigation: a row's height, so they line up.
+const SEARCH_HEIGHT: f32 = NAV_ROW;
 
 /// Everything the settings window reads or changes this frame.
 pub struct SettingsView<'a> {
@@ -290,16 +290,17 @@ impl SettingsWindow {
 
     /// The search box; `Esc` in it clears the search.
     fn search_box(&mut self, ui: &mut Ui, look: &Look, rect: Rect) {
-        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-            let edit = egui::TextEdit::singleline(&mut self.query)
-                .id_salt("settings-search")
-                .hint_text("Search settings")
-                .desired_width(f32::INFINITY);
-            let field = widgets::text_field(ui, look, edit);
-            if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                self.query.clear();
-            }
-        });
+        let field = widgets::search_pill(
+            ui,
+            look,
+            rect,
+            "settings-search",
+            &mut self.query,
+            "Search settings",
+        );
+        if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.query.clear();
+        }
     }
 
     /** Every heading and setting that matches the search. Choosing one opens
