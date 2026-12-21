@@ -1,8 +1,9 @@
 /*!
     The settings window: a frameless panel over the sky gradient, a
-    left column listing every page from the page catalog and the chosen page
-    on the right. Pages are found by the build step, so adding one is adding
-    one file under src/pages.
+    left column with a search box, every page from the page catalog and Quit,
+    and the chosen page or the search results on the right. Pages are found by
+    the build step, so adding one is adding one file under src/pages, and its
+    settings are searchable without listing them anywhere else.
 */
 
 use dendri_core::{AppPaths, SettingsStore};
@@ -16,6 +17,7 @@ use crate::icon::{self, IconFrame};
 use crate::look::{color, Look};
 use crate::page::{self, Command, PageContext};
 use crate::paint::{self, Raised};
+use crate::settings_search::{self, Entry};
 use crate::state::ModelCatalog;
 use crate::widgets::{self, Tone};
 
@@ -27,6 +29,12 @@ const SCREEN_MARGIN: f32 = 56.0;
 const TITLE_HEIGHT: f32 = 52.0;
 const NAV_WIDTH: f32 = 212.0;
 const NAV_ROW: f32 = 40.0;
+/// The shortest a navigation row gets on a small screen, so every row still fits.
+const NAV_ROW_MIN: f32 = 28.0;
+/// Space between navigation rows.
+const NAV_GAP: f32 = 4.0;
+/// Height of the search box above the navigation.
+const SEARCH_HEIGHT: f32 = 36.0;
 
 /// Everything the settings window reads or changes this frame.
 pub struct SettingsView<'a> {
@@ -47,6 +55,10 @@ pub struct SettingsWindow {
     current: usize,
     notice: Option<String>,
     focus_pending: bool,
+    /// What the user typed in the search box.
+    query: String,
+    /// Every heading and setting, read from the pages the first time a search needs it.
+    index: Vec<Entry>,
 }
 
 impl SettingsWindow {
@@ -57,6 +69,8 @@ impl SettingsWindow {
     pub fn show_window(&mut self) {
         self.open = true;
         self.focus_pending = true;
+        // Settings can change while the window is shut, so the next search reads them afresh.
+        self.index.clear();
     }
 
     /// Opens the window on the page with this id, or where it was if there is none.
@@ -132,8 +146,12 @@ impl SettingsWindow {
             Pos2::new(nav.right() + look.theme.spacing.loose, body.top()),
             body.max,
         );
-        self.nav(ui, look, nav);
-        self.page(ui, view, content);
+        self.nav(ui, look, nav, view.commands);
+        if self.query.trim().is_empty() {
+            self.page(ui, view, content);
+        } else {
+            self.results(ui, view, content);
+        }
         if !look.reduce_motion {
             // The sky drifts; repaint every frame so the display's refresh paces it.
             ui.ctx().request_repaint();
@@ -199,80 +217,138 @@ impl SettingsWindow {
         }
     }
 
-    fn nav(&mut self, ui: &mut Ui, look: &Look, rect: Rect) {
+    /** The search box, then a row for each page, then Quit. Rows shrink on a
+    small screen so Quit always fits. */
+    fn nav(&mut self, ui: &mut Ui, look: &Look, rect: Rect, commands: &mut Vec<Command>) {
         let pages = page::all();
         if self.current >= pages.len() {
             self.current = 0;
         }
-        let painter = ui.painter();
-        let first = rect.top() + look.theme.spacing.tight;
-        let target = first + self.current as f32 * (NAV_ROW + 4.0);
+        let search = Rect::from_min_size(rect.min, Vec2::new(rect.width(), SEARCH_HEIGHT));
+        self.search_box(ui, look, search);
+        let first = search.bottom() + look.theme.spacing.normal;
+        let rows = pages.len() + 1;
+        let row_height =
+            ((rect.bottom() - first) / rows as f32 - NAV_GAP).clamp(NAV_ROW_MIN, NAV_ROW);
+        let row_at = |index: usize| {
+            Rect::from_min_size(
+                Pos2::new(rect.left(), first + index as f32 * (row_height + NAV_GAP)),
+                Vec2::new(rect.width(), row_height),
+            )
+        };
+        let searching = !self.query.trim().is_empty();
         let slide = look.glide(
             ui.ctx(),
             ui.scope_id().with("nav-selection"),
-            target,
+            row_at(self.current).top(),
             look.theme.motion.normal,
         );
-        let selection = Rect::from_min_size(
-            Pos2::new(rect.left(), slide),
-            Vec2::new(rect.width(), NAV_ROW),
-        );
-        paint::raised(
-            painter,
+        if !searching {
+            let selection = Rect::from_min_size(
+                Pos2::new(rect.left(), slide),
+                Vec2::new(rect.width(), row_height),
+            );
+            paint::raised(
+                ui.painter(),
+                look,
+                &Raised {
+                    rect: selection,
+                    corner: look.theme.radius.control,
+                    top: color(look.theme.palette.surface_raised),
+                    bottom: color(look.theme.palette.surface),
+                    lift: 1.0,
+                },
+            );
+        }
+        for (index, entry) in pages.iter().enumerate() {
+            let selected = !searching && index == self.current;
+            if nav_row(
+                ui,
+                look,
+                row_at(index),
+                entry.id,
+                entry.icon,
+                entry.title,
+                selected,
+            ) {
+                self.current = index;
+                self.query.clear();
+            }
+        }
+        if nav_row(
+            ui,
             look,
-            &Raised {
-                rect: selection,
-                corner: look.theme.radius.control,
-                top: color(look.theme.palette.surface_raised),
-                bottom: color(look.theme.palette.surface),
-                lift: 1.0,
+            row_at(pages.len()),
+            "quit",
+            "close",
+            "Quit Dendri",
+            false,
+        ) {
+            commands.push(Command::Quit);
+        }
+    }
+
+    /// The search box; `Esc` in it clears the search.
+    fn search_box(&mut self, ui: &mut Ui, look: &Look, rect: Rect) {
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            let edit = egui::TextEdit::singleline(&mut self.query)
+                .id_salt("settings-search")
+                .hint_text("Search settings")
+                .desired_width(f32::INFINITY);
+            let field = widgets::text_field(ui, look, edit);
+            if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.query.clear();
+            }
+        });
+    }
+
+    /** Every heading and setting that matches the search. Choosing one opens
+    its page and scrolls to it. The pages are read for the index the first
+    time a search needs it, drawn where nobody sees them and can touch them. */
+    fn results(&mut self, ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) {
+        let look = view.look;
+        let pages = page::all();
+        if self.index.is_empty() {
+            self.index = read_pages(ui, view, rect);
+        }
+        let titles: Vec<&str> = pages.iter().map(|page| page.title).collect();
+        let found = settings_search::search(&self.index, &titles, &self.query);
+        let mut chosen = None;
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                widgets::heading(ui, look, "Search");
+                ui.add_space(look.theme.spacing.normal);
+                if found.is_empty() {
+                    widgets::caption(
+                        ui,
+                        look,
+                        format!("Nothing in Settings matches \"{}\".", self.query.trim()),
+                    );
+                    return;
+                }
+                let spec = widgets::ScrollSpec {
+                    id_salt: "settings-search-results",
+                    max_height: f32::INFINITY,
+                    stick_to_bottom: false,
+                };
+                widgets::scroll(ui, look, &spec, |ui| {
+                    for entry in &found {
+                        let page_title = titles.get(entry.page).copied().unwrap_or_default();
+                        if result_row(ui, look, entry, page_title) {
+                            chosen = Some((entry.page, entry.title.clone()));
+                        }
+                        ui.add_space(look.theme.spacing.tight);
+                    }
+                });
             },
         );
-        let time = look.clock(ui.ctx());
-        for (index, entry) in pages.iter().enumerate() {
-            let row = Rect::from_min_size(
-                Pos2::new(rect.left(), first + index as f32 * (NAV_ROW + 4.0)),
-                Vec2::new(rect.width(), NAV_ROW),
-            );
-            let response = ui.interact(row, ui.scope_id().with(("nav", entry.id)), Sense::click());
-            let hover = look.ease(
-                ui.ctx(),
-                response.id,
-                response.hovered(),
-                look.theme.motion.fast,
-            );
-            let selected = index == self.current;
-            if response.clicked() {
-                self.current = index;
-            }
-            let shift = hover * look.theme.motion.hover_lift;
-            let icon_rect = Rect::from_center_size(
-                Pos2::new(row.left() + 22.0 + shift, row.center().y),
-                Vec2::splat(20.0),
-            );
-            let ink = if selected {
-                look.ink()
-            } else {
-                look.ink_soft()
-            };
-            let frame = IconFrame {
-                rect: icon_rect,
-                color: ink,
-                accent: look.accent(),
-                hover,
-                press: 0.0,
-                active: if selected { 1.0 } else { 0.0 },
-                time,
-            };
-            icon::paint(painter, entry.icon, &frame);
-            painter.text(
-                Pos2::new(icon_rect.right() + 12.0, row.center().y),
-                egui::Align2::LEFT_CENTER,
-                entry.title,
-                egui::FontId::proportional(look.theme.type_scale.body),
-                ink,
-            );
-            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if let Some((page, title)) = chosen {
+            self.current = page;
+            self.query.clear();
+            settings_search::show(ui, &title);
         }
     }
 
@@ -332,6 +408,111 @@ impl SettingsWindow {
     }
 }
 
+/** One navigation row: icon and title, sliding a little on hover. Returns
+whether it was clicked. */
+fn nav_row(
+    ui: &mut Ui,
+    look: &Look,
+    row: Rect,
+    id: &str,
+    icon_id: &str,
+    title: &str,
+    selected: bool,
+) -> bool {
+    let response = ui.interact(row, ui.scope_id().with(("nav", id)), Sense::click());
+    let hover = look.ease(
+        ui.ctx(),
+        response.id,
+        response.hovered(),
+        look.theme.motion.fast,
+    );
+    let shift = hover * look.theme.motion.hover_lift;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(row.left() + 22.0 + shift, row.center().y),
+        Vec2::splat(20.0),
+    );
+    let ink = if selected {
+        look.ink()
+    } else {
+        look.ink_soft()
+    };
+    let frame = IconFrame {
+        rect: icon_rect,
+        color: ink,
+        accent: look.accent(),
+        hover,
+        press: 0.0,
+        active: if selected { 1.0 } else { 0.0 },
+        time: look.clock(ui.ctx()),
+    };
+    icon::paint(ui.painter(), icon_id, &frame);
+    ui.painter().text(
+        Pos2::new(icon_rect.right() + 12.0, row.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(look.theme.type_scale.body),
+        ink,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// One search result: the setting, then its page and explanation. Returns whether it was clicked.
+fn result_row(ui: &mut Ui, look: &Look, entry: &Entry, page_title: &str) -> bool {
+    let card = widgets::card(ui, look, |ui| {
+        ui.label(RichText::new(&entry.title).color(look.ink()).strong());
+        let place = if entry.detail.is_empty() {
+            page_title.to_owned()
+        } else {
+            format!("{page_title} \u{00B7} {}", entry.detail)
+        };
+        ui.label(
+            RichText::new(place)
+                .size(look.theme.type_scale.small + 0.5)
+                .color(look.ink_soft()),
+        );
+    });
+    let id = ui.scope_id().with(("result", entry.page, &entry.title));
+    ui.interact(card.response.rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/** Draws every page once where it is neither seen nor touched, so the
+widgets on it report their headings and settings to the search index. A
+page drawn this way cannot change anything: it takes no clicks or keys, and
+anything it asks the app to do is dropped. */
+fn read_pages(ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) -> Vec<Entry> {
+    let mut index = Vec::new();
+    for (number, entry) in page::all().iter().enumerate() {
+        let mut ignored_commands = Vec::new();
+        let mut ignored_notice = None;
+        let mut hidden = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("settings-search-reading", entry.id))
+                .max_rect(rect)
+                .layout(Layout::top_down(Align::Min))
+                .invisible(),
+        );
+        settings_search::start_recording(&hidden, number);
+        let mut context = PageContext {
+            look: view.look,
+            settings: view.settings,
+            catalog: view.catalog,
+            paths: view.paths,
+            hotkey_problems: view.hotkey_problems,
+            bridge_error: view.bridge_error,
+            memory: view.memory,
+            commands: &mut ignored_commands,
+            notice: &mut ignored_notice,
+        };
+        (entry.show)(&mut hidden, &mut context);
+        index.extend(settings_search::finish_recording(&hidden));
+    }
+    index
+}
+
 /// The app icon for the settings window's taskbar entry.
 pub fn window_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../assets/brand/icon.png"))
@@ -354,6 +535,53 @@ fn fitted_size(screen: Vec2) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_page_is_read_into_the_search_index_without_changing_anything() {
+        let folder = std::env::temp_dir().join(format!("dendri-search-{}", std::process::id()));
+        let paths = AppPaths::at(&folder.join("config"), &folder.join("data"));
+        let settings_file = folder.join("settings.toml");
+        let mut settings = SettingsStore::load(&settings_file).expect("settings start empty");
+        let catalog = ModelCatalog::default();
+        let memory = dendri_agent::Memory::in_memory();
+        let mut commands = Vec::new();
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let ctx = egui::Context::default();
+        look.apply(&ctx);
+        let mut index = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut view = SettingsView {
+                look: &look,
+                settings: &mut settings,
+                catalog: &catalog,
+                paths: &paths,
+                hotkey_problems: &[],
+                bridge_error: None,
+                memory: &memory,
+                commands: &mut commands,
+                screen: SIZE,
+            };
+            index = read_pages(ui, &mut view, ui.max_rect());
+        });
+        output.textures_delta.clear();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(
+            commands.is_empty(),
+            "reading pages asked the app for {commands:?}"
+        );
+        assert!(!settings.is_dirty(), "reading pages changed a setting");
+        let pages = page::all();
+        for (number, page) in pages.iter().enumerate() {
+            assert!(
+                index.iter().any(|entry| entry.page == number),
+                "nothing on {} was indexed",
+                page.id
+            );
+        }
+        let titles: Vec<&str> = pages.iter().map(|page| page.title).collect();
+        let found = settings_search::search(&index, &titles, "instructions");
+        assert!(found.iter().any(|entry| entry.title == "Your instructions"));
+    }
 
     #[test]
     fn the_window_fits_a_scaled_laptop_screen() {

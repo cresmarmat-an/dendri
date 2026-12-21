@@ -14,6 +14,7 @@ use crate::edge_mask::{self, EdgeMask};
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
 use crate::paint::{self, Raised};
+use crate::settings_search;
 
 /// The color scheme of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,17 +187,18 @@ pub fn field_pill(
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let background = ui.painter().add(Shape::Noop);
-    // A text box is never shorter than the theme's control height, even for one line.
-    let text_line = ui
-        .text_style_height(&egui::TextStyle::Body)
-        .max(ui.spacing().interact_size.y);
-    let padding = ((line_height - text_line) / 2.0).max(look.theme.spacing.tight);
+    /* The text box is held to its text's own height (see the scope below), so
+    one line sits exactly in the middle of the pill. */
+    let text_line = ui.text_style_height(&egui::TextStyle::Body);
+    let padding = ((line_height - text_line) / 2.0).max(0.0);
     let text_rect = rect.shrink2(Vec2::new(look.theme.spacing.loose, padding));
     let scrolled = ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(text_rect)
             .layout(egui::Layout::top_down(egui::Align::Min)),
         |ui| {
+            // Without this the box takes the theme's control height and pushes the text down.
+            ui.spacing_mut().interact_size.y = 0.0;
             egui::ScrollArea::vertical()
                 .id_salt("dendri-field-scroll")
                 .max_height(text_rect.height())
@@ -643,22 +645,43 @@ pub fn text_field(ui: &mut Ui, look: &Look, edit: egui::TextEdit<'_>) -> Respons
     field
 }
 
-/// A section heading inside a page.
+/// A section heading inside a page. Settings search can find it.
 pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
-    ui.label(
+    let background = ui.painter().add(Shape::Noop);
+    let response = ui.label(
         egui::RichText::new(text)
             .size(look.theme.type_scale.title)
             .strong()
             .color(look.ink()),
     );
+    let glow = settings_search::note(ui, text, "", response.rect);
+    found_glow(ui, look, background, response.rect, glow);
 }
 
-/// Secondary explanatory text that wraps.
+/// Secondary explanatory text that wraps. Search finds it with the heading above it.
 pub fn caption(ui: &mut Ui, look: &Look, text: impl Into<String>) {
+    let text = text.into();
+    settings_search::note_caption(ui, &text);
     ui.label(
-        egui::RichText::new(text.into())
+        egui::RichText::new(text)
             .size(look.theme.type_scale.small + 0.5)
             .color(look.ink_soft()),
+    );
+}
+
+/// Lights up what a settings search just opened, behind it, fading with `glow`.
+fn found_glow(ui: &Ui, look: &Look, background: egui::layers::ShapeIdx, rect: Rect, glow: f32) {
+    if glow <= 0.0 {
+        return;
+    }
+    let palette = &look.theme.palette;
+    ui.painter().set(
+        background,
+        Shape::rect_filled(
+            rect.expand(look.theme.spacing.tight),
+            radius(look.theme.radius.control),
+            color(palette.glow).gamma_multiply(0.6 * glow),
+        ),
     );
 }
 
@@ -671,19 +694,26 @@ pub fn setting_row<R>(
     control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     ui.add_space(look.theme.spacing.tight);
-    ui.horizontal(|ui| {
+    let background = ui.painter().add(Shape::Noop);
+    let row = ui.horizontal(|ui| {
         let control_width = ui.available_width() * 0.42;
         ui.vertical(|ui| {
             ui.set_width(ui.available_width() - control_width);
             ui.label(egui::RichText::new(title).color(look.ink()).strong());
             if !detail.is_empty() {
-                caption(ui, look, detail);
+                ui.label(
+                    egui::RichText::new(detail)
+                        .size(look.theme.type_scale.small + 0.5)
+                        .color(look.ink_soft()),
+                );
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
             .inner
-    })
-    .inner
+    });
+    let glow = settings_search::note(ui, title, detail, row.response.rect);
+    found_glow(ui, look, background, row.response.rect, glow);
+    row.inner
 }
 
 /// Width of a usage meter's track, in points.
@@ -840,6 +870,44 @@ mod tests {
     fn an_empty_or_one_line_prompt_is_as_tall_as_the_buttons() {
         assert_eq!(wanted_height("", 400.0), LINE);
         assert_eq!(wanted_height("Open Notepad", 400.0), LINE);
+    }
+
+    #[test]
+    fn the_prompt_text_sits_in_the_middle_of_the_pill() {
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let ctx = egui::Context::default();
+        look.apply(&ctx);
+        let mut draft = String::new();
+        let mut pill_middle = 0.0;
+        let mut ink = (f32::MAX, f32::MIN);
+        // The first frame only loads fonts; the second draws the hint text.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(400.0);
+                pill_middle = ui.cursor().top() + LINE / 2.0;
+                let edit = egui::TextEdit::multiline(&mut draft).hint_text("Ask Dendri");
+                field_pill(ui, &look, LINE, LINE, edit);
+            });
+            output.textures_delta.clear();
+            let shapes = std::mem::take(&mut output.shapes);
+            ink = (f32::MAX, f32::MIN);
+            for clipped in ctx.tessellate(shapes, output.pixels_per_point) {
+                let egui::epaint::Primitive::Mesh(mesh) = clipped.primitive else {
+                    continue;
+                };
+                for vertex in &mesh.vertices {
+                    if vertex.uv != egui::epaint::WHITE_UV {
+                        ink = (ink.0.min(vertex.pos.y), ink.1.max(vertex.pos.y));
+                    }
+                }
+            }
+        }
+        assert!(ink.0 < ink.1, "the hint text was drawn");
+        let ink_middle = (ink.0 + ink.1) / 2.0;
+        assert!(
+            (ink_middle - pill_middle).abs() <= 1.5,
+            "text middle {ink_middle} vs pill middle {pill_middle}"
+        );
     }
 
     #[test]

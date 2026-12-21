@@ -21,6 +21,7 @@ mod picker;
 mod pointer_layer;
 mod prompt_bar;
 mod services;
+mod settings_search;
 mod settings_window;
 mod start_guard;
 mod state;

@@ -22,7 +22,8 @@ question before an action and anything that went wrong (Settings, Control can ad
 what it sees). Every step is in the log. Dendri's own windows are
 hidden from every screenshot it takes unless you switch that on, so the model only sees your
 apps, and Dendri clicks with its own pointer while your mouse stays yours. Right-click Dendri to
-open Settings. Windows comes first; Linux, macOS, Android and iOS follow
+open Settings, where the search box above the pages finds any setting by its words and Quit Dendri
+sits under About. Windows comes first; Linux, macOS, Android and iOS follow
 once the Windows version is stable.
 
 ## Installing

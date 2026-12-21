@@ -371,13 +371,6 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     });
 
     start_at_sign_in(ui, page);
-
-    ui.add_space(look.theme.spacing.loose);
-    ui.horizontal(|ui| {
-        if widgets::pill_button(ui, look, "Quit Dendri", Some("close"), Tone::Raised).clicked() {
-            page.command(Command::Quit);
-        }
-    });
 }
 
 /** Whether a spoken conversation goes on without the key, and how long Dendri

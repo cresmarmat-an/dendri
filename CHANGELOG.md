@@ -4,6 +4,8 @@
 
 ## 0.1.0
 
+- Settings has a search box above its pages: type a few words and every matching setting shows with its page, and choosing one opens that page, scrolls to the setting and lights it up for a moment. Each page's headings and settings are read straight from the page, so a new setting is searchable the moment it exists. Quit Dendri moved from the bottom of General into the sidebar, under About.
+- The prompt's text sits in the middle of the box. It sat about 4 points low because the text box kept the theme's control height inside the smaller pill.
 - Long text in Settings stays visible: a tall block, such as instructions you paste, used to fade out whole when its middle sat below the window, so the box looked empty. The empty prompt box is now exactly as tall as the buttons beside it.
 - No length limit of Dendri's own: the prompt box grows as you type or paste and scrolls past a few lines, Enter sends and Shift+Enter starts a new line, so pasted text keeps its lines. Follow-ups now carry your earlier requests and Dendri's answers whole instead of cut at 700 characters. Only your model's own limit applies. Memory notes stay one sentence by design; long standing instructions go in Your instructions, which has no limit.
 - Copy, cut and paste work in every text box (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`): the prompt, Your instructions, API keys and the rest. Dendri was built without clipboard support before, so none of them did.
