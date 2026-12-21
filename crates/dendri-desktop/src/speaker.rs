@@ -148,7 +148,8 @@ impl Speaker {
 
     /** Queues a line after anything already queued. Dendri's own voice gets a
     long line in pieces cut at commas and the like, so the first piece plays
-    while the rest is still being made. */
+    while the rest is still being made. When nothing is playing, the first
+    piece is kept short, because the user hears nothing until it is made. */
     pub fn say(&self, line: &str, delivery: &Delivery) {
         let line = line.trim();
         if line.is_empty() {
@@ -156,7 +157,12 @@ impl Speaker {
         }
         let delivery = delivery.clamped();
         let parts = if wants_own(&delivery) {
-            pieces(line)
+            let first = if self.is_speaking() {
+                PIECE_CHARS
+            } else {
+                FIRST_PIECE_CHARS
+            };
+            pieces(line, first)
         } else {
             vec![line.to_owned()]
         };
@@ -189,8 +195,12 @@ impl Speaker {
     }
 }
 
-/// Longest first piece of a line, in characters, so the first sound comes soon.
-const FIRST_PIECE_CHARS: usize = 60;
+/** Longest first piece when Dendri starts talking, in characters. On a slow
+processor the voice is made at about its own length, so this is roughly two
+seconds of waiting before the first sound. */
+const FIRST_PIECE_CHARS: usize = 32;
+/// Longest second piece: made while the first plays, so it may only be a little longer.
+const SECOND_PIECE_CHARS: usize = 80;
 /// Longest later piece; these are made while earlier ones play.
 const PIECE_CHARS: usize = 140;
 /// Shortest piece worth its own pause, so a line is never cut into scraps.
@@ -205,12 +215,14 @@ fn wants_own(delivery: &Delivery) -> bool {
 
 /** Cuts a line into pieces Dendri's own voice can start on sooner: after a
 clause mark where it can, else at a space, never mid-word, and never leaving
-a piece shorter than `MIN_PIECE_CHARS`. Short lines stay whole. */
-fn pieces(line: &str) -> Vec<String> {
+a piece shorter than `MIN_PIECE_CHARS`. The first piece is at most `first`
+characters, the next at most `SECOND_PIECE_CHARS` and the rest at most
+`PIECE_CHARS`. Short lines stay whole. */
+fn pieces(line: &str, first: usize) -> Vec<String> {
     let chars: Vec<char> = line.trim().chars().collect();
     let mut found = Vec::new();
     let mut start = 0;
-    let mut limit = FIRST_PIECE_CHARS;
+    let mut limit = first;
     while chars.len() - start > limit {
         let Some(cut) = cut_point(&chars, start, limit) else {
             break;
@@ -226,7 +238,11 @@ fn pieces(line: &str) -> Vec<String> {
         while chars.get(start).is_some_and(|c| c.is_whitespace()) {
             start += 1;
         }
-        limit = PIECE_CHARS;
+        limit = if found.len() == 1 {
+            SECOND_PIECE_CHARS.max(first)
+        } else {
+            PIECE_CHARS
+        };
     }
     let rest: String = chars[start..].iter().collect();
     if !rest.trim().is_empty() {
@@ -769,10 +785,11 @@ mod tests {
 
     #[test]
     fn long_lines_are_cut_after_clause_marks_and_short_ones_stay_whole() {
-        assert_eq!(pieces("  Done.  "), ["Done."]);
+        assert_eq!(pieces("  Done.  ", FIRST_PIECE_CHARS), ["Done."]);
         let line = "I opened the settings page for you, found the display section, \
                     and turned the night light on so the screen is warmer tonight.";
-        let cut = pieces(line);
+        assert_eq!(pieces(line, PIECE_CHARS), [line]);
+        let cut = pieces(line, 60);
         assert_eq!(cut[0], "I opened the settings page for you,");
         assert!(cut.len() >= 2);
         assert_eq!(cut.join(" "), line);
@@ -782,22 +799,36 @@ mod tests {
     }
 
     #[test]
+    fn the_first_words_come_in_a_short_piece_when_dendri_starts_talking() {
+        let line = "Sure, I can do that for you right now and then tell you what I found.";
+        let cut = pieces(line, FIRST_PIECE_CHARS);
+        assert!(cut[0].chars().count() <= FIRST_PIECE_CHARS, "{cut:?}");
+        assert_eq!(cut.join(" "), line);
+    }
+
+    #[test]
     fn a_line_without_marks_is_cut_at_spaces_and_never_mid_word() {
         let words = "word ".repeat(60);
-        let cut = pieces(&words);
+        let cut = pieces(&words, FIRST_PIECE_CHARS);
         assert!(cut[0].chars().count() <= FIRST_PIECE_CHARS);
+        assert!(cut[1].chars().count() <= SECOND_PIECE_CHARS);
         assert!(cut
             .iter()
             .all(|piece| piece.split(' ').all(|w| w == "word")));
         assert_eq!(cut.join(" "), words.trim());
         let one_word = "a".repeat(200);
-        assert_eq!(pieces(&one_word), std::slice::from_ref(&one_word));
+        assert_eq!(
+            pieces(&one_word, FIRST_PIECE_CHARS),
+            std::slice::from_ref(&one_word)
+        );
     }
 
     #[test]
     fn numbers_with_commas_are_not_cut() {
         let line = format!("{} 1,000,000 dollars were moved.", "Exactly ".repeat(7));
-        assert!(pieces(&line).iter().all(|piece| !piece.starts_with("000")));
+        assert!(pieces(&line, FIRST_PIECE_CHARS)
+            .iter()
+            .all(|piece| !piece.starts_with("000")));
     }
 
     #[test]

@@ -169,29 +169,48 @@ pub fn bubble<R>(
     inner
 }
 
-/** A single-line text field drawn as a raised pill, `height` tall, for the
-prompt bar. Its outline glows while focused. */
-pub fn field_pill(ui: &mut Ui, look: &Look, height: f32, edit: egui::TextEdit<'_>) -> Response {
+/**
+    The prompt bar's text field, drawn as a raised pill whose outline glows
+    while focused. `height` is the room the row gives it this frame and
+    `line_height` the room for one line, which sets its rounding and padding.
+    The text wraps and scrolls inside once it is taller than `height`. Returns
+    the field and the height its text wants, for the next frame's row.
+*/
+pub fn field_pill(
+    ui: &mut Ui,
+    look: &Look,
+    line_height: f32,
+    height: f32,
+    edit: egui::TextEdit<'_>,
+) -> (Response, f32) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let background = ui.painter().add(Shape::Noop);
-    let inset = Vec2::new(look.theme.spacing.loose, 0.0);
-    let text_rect = rect.shrink2(inset);
-    let field = ui
-        .scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(text_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| {
-                ui.add(
-                    edit.frame(egui::Frame::NONE)
-                        .text_color(look.ink())
-                        .desired_width(text_rect.width())
-                        .align(egui::Align2::LEFT_CENTER),
-                )
-            },
-        )
-        .inner;
+    let text_line = ui.text_style_height(&egui::TextStyle::Body);
+    let padding = ((line_height - text_line) / 2.0).max(look.theme.spacing.tight);
+    let text_rect = rect.shrink2(Vec2::new(look.theme.spacing.loose, padding));
+    let scrolled = ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("dendri-field-scroll")
+                .max_height(text_rect.height())
+                .auto_shrink([false, true])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.add(
+                        edit.frame(egui::Frame::NONE)
+                            .text_color(look.ink())
+                            .desired_width(text_rect.width())
+                            .desired_rows(1),
+                    )
+                })
+        },
+    );
+    let field = scrolled.inner.inner;
+    let wanted = scrolled.inner.content_size.y + padding * 2.0;
     let focus = look.ease(
         ui.ctx(),
         field.id.with("focus"),
@@ -205,7 +224,7 @@ pub fn field_pill(ui: &mut Ui, look: &Look, height: f32, edit: egui::TextEdit<'_
         look.theme.motion.fast,
     );
     let palette = &look.theme.palette;
-    let corner = height / 2.0;
+    let corner = line_height.min(height) / 2.0;
     let (top, bottom) = paint::card_colors(look);
     let shadow = paint::raised_shadow(look, hover + focus);
     let ring = Stroke::new(
@@ -223,7 +242,7 @@ pub fn field_pill(ui: &mut Ui, look: &Look, height: f32, edit: egui::TextEdit<'_
         Shape::rect_stroke(rect, radius(corner), ring, StrokeKind::Inside),
     ];
     ui.painter().set(background, Shape::Vec(shapes));
-    field
+    (field, wanted)
 }
 
 /** Expanding rings around a round control while it is live, such as the voice

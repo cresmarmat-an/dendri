@@ -12,7 +12,9 @@
 <p align="center">A desktop AI companion that sees your screen and uses your mouse and keyboard to get things done.</p>
 
 Dendri lives at the edge of your screen as a little violet vinyl toy with a glowing antenna. Click Dendri, or press
-`Ctrl+Alt+Space`, and a prompt bar opens beside it. Type or say what you want, and the model
+`Ctrl+Alt+Space`, and a prompt bar opens beside it. Type, paste or say what you want, as long as
+you like: the box grows with your text, Enter sends and Shift+Enter starts a new line, and the
+only limit is your model's own. Copy, cut and paste work in every box in Dendri. The model
 you picked looks at the screen, then clicks, types and scrolls until the task is done. After
 every action it looks again, so it can tell whether the click landed and correct course, and
 the bubbles beside the bar stay short: one line for what it is doing now, its answer, the
@@ -120,10 +122,11 @@ names the microphone it listened to and opens the right Windows settings page wi
 The log (`%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`) names the microphone and why
 each listening session ended.
 
-Dendri does not wait for you to finish. At your first pause it starts on what you said so far,
-looking at the screen and planning, and every later phrase is handed to it as you speak. It
-only clicks, types or drags once you stop talking, so half a sentence never turns into an
-action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
+Dendri does not wait for you to finish. At your first pause after a finished thought it starts on
+what you said so far, looking at the screen and planning, and every later phrase is handed to it
+as you speak. A pause after words that trail off, such as "open Edge and", waits for the rest, so
+a breath mid-sentence is not sent as a request of its own. It only clicks, types or drags once
+you stop talking, so half a sentence never turns into an action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
 with **Start while I'm talking** in Settings, General.
 
 Once you have said something, the conversation goes on without the key. While Dendri works, it
@@ -144,8 +147,8 @@ Dendri talks back. Replies are read aloud as they come in, in Dendri's own young
 Dendri's mouth and antenna move with the sound. The voice runs offline on your PC with no
 account or key: it is the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app,
 reading English through the pronunciation dictionaries it was trained with. A long sentence is
-made in pieces cut at its commas, so Dendri starts talking after the first few words are ready
-instead of the whole sentence, and the log gives each piece's making time against its length. The voices that ship
+made in pieces cut at its commas, and the first piece of a reply is kept to a few words, so Dendri
+starts talking after those are ready instead of the whole sentence, and the log gives each piece's making time against its length. The voices that ship
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out

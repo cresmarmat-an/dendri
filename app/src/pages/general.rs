@@ -279,7 +279,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Start while I'm talking",
-            "Dendri starts planning at your first pause and hears the rest as you go. It only clicks or types once you stop talking.",
+            "Dendri starts planning when you pause after a finished thought and hears the rest as you go. It only clicks or types once you stop talking.",
             |ui| widgets::toggle(ui, look, &mut early),
         );
         if early != ui_settings.act_while_talking {

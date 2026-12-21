@@ -5,15 +5,14 @@
     makes talking back and forth work.
 
     Only recent turns count: after a quiet spell the conversation starts over,
-    so an old task never colours a new one. Nothing here is written to disk;
+    so an old task never colours a new one. Each turn is carried whole, however
+    long, so pasted text is still there for the follow-up; only the provider's
+    own limits apply. Nothing here is written to disk;
     lasting facts go through `memory` instead.
 */
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-
-/// Longest part of one request or reply carried into the next request, in characters.
-const TURN_CHARS: usize = 700;
 
 /// One request and what Dendri said back.
 #[derive(Debug, Clone)]
@@ -37,8 +36,8 @@ impl RecentTurns {
             return;
         }
         self.turns.push_back(Turn {
-            asked: shorten(asked),
-            replied: shorten(replied.trim()),
+            asked: asked.to_owned(),
+            replied: replied.trim().to_owned(),
             at: now,
         });
         while self.turns.len() > keep {
@@ -85,17 +84,6 @@ impl RecentTurns {
 
     pub fn is_empty(&self) -> bool {
         self.turns.is_empty()
-    }
-}
-
-/// Keeps the first `TURN_CHARS` characters, ending with an ellipsis when cut.
-fn shorten(text: &str) -> String {
-    let mut chars = text.chars();
-    let kept: String = chars.by_ref().take(TURN_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{}...", kept.trim_end())
-    } else {
-        kept
     }
 }
 
@@ -154,11 +142,13 @@ mod tests {
     }
 
     #[test]
-    fn long_turns_are_shortened() {
-        let long = "word ".repeat(400);
-        let short = shorten(&long);
-        assert!(short.ends_with("..."));
-        assert!(short.chars().count() <= TURN_CHARS + 3);
-        assert_eq!(shorten("brief"), "brief");
+    fn long_turns_are_carried_whole() {
+        let now = Instant::now();
+        let long = "word ".repeat(4_000);
+        let mut recent = RecentTurns::default();
+        recent.remember(&long, &long, 4, now);
+        let prompt = recent.with_context("next", FRESH, now);
+        assert!(prompt.contains(&format!("User: {}\n", long.trim())));
+        assert!(prompt.contains(&format!("You: {}\n", long.trim())));
     }
 }

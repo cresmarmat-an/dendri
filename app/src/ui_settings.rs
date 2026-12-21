@@ -77,7 +77,7 @@ pub struct UiSettings {
     pub voice_sends: bool,
     /// Which recognizer turns what is said into words.
     pub voice_recognizer: Recognizer,
-    /// Starts working at the first pause while talking and hands it the rest as it comes.
+    /// Starts working at the first pause after a finished thought and hands it the rest as it comes.
     pub act_while_talking: bool,
     /** After a spoken request, keeps the conversation going without the key:
     Dendri listens for a stop, a new request or an answer while it works, and

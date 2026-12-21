@@ -1,7 +1,9 @@
 /*!
     The prompt bar, beside Dendri with nothing behind it: one row with the text
-    field, send, the voice toggle and settings, and the activity feed as separate
-    bubbles under the row, or above it when Dendri sits low on the screen.
+    field, send, the voice toggle and settings, which grows as a long request
+    wraps, and the activity feed as separate bubbles under the row, or above it
+    when Dendri sits low on the screen. The field has no length limit of its
+    own; Enter sends and Shift+Enter starts a new line.
 
     The window keeps one size and place while Dendri stays put, because resizing
     a transparent window shows a blank frame. Clicks on its empty parts fall
@@ -10,8 +12,8 @@
 
 use dendri_agent::{AgentSettings, ControlMode};
 use egui::{
-    Align, Key, Layout, Pos2, Rect, ScrollArea, TextEdit, Ui, UiBuilder, Vec2, ViewportBuilder,
-    ViewportCommand, ViewportId, WindowLevel,
+    Align, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect, ScrollArea, TextEdit, Ui,
+    UiBuilder, Vec2, ViewportBuilder, ViewportCommand, ViewportId, WindowLevel,
 };
 
 use crate::feed::{FeedMemory, FeedView};
@@ -25,8 +27,11 @@ use crate::widgets::{self, Tone};
 const TITLE: &str = "Dendri prompt bar";
 /// Space between Dendri and the bar.
 const GAP: f32 = 2.0;
-/// Height of the row; every control in it shares this height.
+/// Height of the row with one line of text; every button in it is this tall.
 const ROW_HEIGHT: f32 = 36.0;
+/** Most of the window the row may take as a long request grows it, so the
+feed keeps room; past this the text scrolls inside the field. */
+const ROW_SHARE: f32 = 0.6;
 /// The most height the feed may take; longer feeds scroll.
 const FEED_ROOM: f32 = 520.0;
 /// How often the bar looks at the cursor while clicks pass through it.
@@ -74,6 +79,8 @@ pub struct PromptBar {
     pub open: bool,
     /// The feed's measured height, to stack it upward from the row.
     feed_height: f32,
+    /// The height the text field wanted last frame, which sets the row's height.
+    field_height: f32,
     focus_pending: bool,
     passthrough: bool,
     feed: FeedMemory,
@@ -171,18 +178,26 @@ impl PromptBar {
     ) {
         let look = view.look;
         let gap = look.theme.spacing.normal;
+        // A long request grows the row away from Dendri, so the buttons stay put.
+        let row_height = row_height(self.field_height, content.height());
         let row_top = if feed_above {
-            content.bottom() - ROW_HEIGHT
+            content.bottom() - row_height
         } else {
             content.top()
         };
         let row_rect = Rect::from_min_size(
             Pos2::new(content.left(), row_top),
-            Vec2::new(content.width(), ROW_HEIGHT),
+            Vec2::new(content.width(), row_height),
         );
-        ui.scope_builder(UiBuilder::new().max_rect(row_rect), |ui| {
-            row(ui, view, focus, hits, actions);
-        });
+        let wanted = ui
+            .scope_builder(UiBuilder::new().max_rect(row_rect), |ui| {
+                row(ui, view, row_height, feed_above, focus, hits, actions)
+            })
+            .inner;
+        if (wanted - self.field_height).abs() > 0.5 {
+            self.field_height = wanted;
+            ui.ctx().request_repaint();
+        }
         let feed_area = if feed_above {
             Rect::from_min_max(content.min, Pos2::new(content.right(), row_top - gap))
         } else {
@@ -308,21 +323,33 @@ fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f
     }
 }
 
+/// The row's height: one line, or as tall as the text wants up to its share of `room`.
+fn row_height(wanted: f32, room: f32) -> f32 {
+    wanted.min(room * ROW_SHARE).max(ROW_HEIGHT)
+}
+
 /** Text field, send, voice and settings, left to right. The row fills from the
-right so the buttons keep their size and the field takes what is left. */
+right so the buttons keep their size and the field takes what is left. The
+buttons sit on the row's edge nearest Dendri: the top, or the bottom when the
+feed is above. Returns the height the field's text wants. */
+#[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut Ui,
     view: &mut PromptView<'_>,
+    height: f32,
+    feed_above: bool,
     focus: bool,
     hits: &mut Vec<Rect>,
     actions: &mut Vec<PromptAction>,
-) {
+) -> f32 {
     let look = view.look;
     let running = view.conversation.is_running();
     let listening = view.conversation.voice.is_listening();
     let waiting = view.conversation.voice == VoiceState::Waiting;
-    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
-    let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+    let size = Vec2::new(ui.available_width(), height);
+    let align = if feed_above { Align::Max } else { Align::Min };
+    let mut wanted = ROW_HEIGHT;
+    let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(align), |ui| {
         let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
         if settings.on_hover_text("Settings").clicked() {
             actions.push(PromptAction::OpenSettings);
@@ -366,20 +393,24 @@ fn row(
         } else {
             "Ask Dendri to do something"
         };
-        let edit = TextEdit::singleline(&mut view.conversation.draft)
+        // Enter sends; Shift+Enter starts a new line, and pasted lines stay as they are.
+        let edit = TextEdit::multiline(&mut view.conversation.draft)
             .id_salt("dendri-prompt")
-            .hint_text(hint_text);
-        let field = widgets::field_pill(ui, look, ROW_HEIGHT, edit);
+            .hint_text(hint_text)
+            .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+        let (field, field_wants) = widgets::field_pill(ui, look, ROW_HEIGHT, height, edit);
+        wanted = field_wants;
         if focus {
             field.request_focus();
         }
-        let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+        let submitted = field.has_focus()
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         if submitted && !running {
             actions.push(PromptAction::Send);
-            field.request_focus();
         }
     });
     hits.push(row.response.rect);
+    wanted
 }
 
 /// Bubbles and controls hug the side Dendri is on.
@@ -453,5 +484,13 @@ mod tests {
             };
             assert!((row_top + ROW_HEIGHT / 2.0 - y).abs() <= 1.0);
         }
+    }
+
+    #[test]
+    fn a_long_request_grows_the_row_up_to_its_share_and_no_further() {
+        assert_eq!(row_height(10.0, 500.0), ROW_HEIGHT);
+        assert_eq!(row_height(120.0, 500.0), 120.0);
+        assert_eq!(row_height(10_000.0, 500.0), 500.0 * ROW_SHARE);
+        assert_eq!(row_height(10_000.0, 20.0), ROW_HEIGHT);
     }
 }

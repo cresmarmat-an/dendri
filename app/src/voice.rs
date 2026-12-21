@@ -3,9 +3,11 @@
     turns what was heard into the draft. Each session is numbered, so words
     that arrive late from an earlier session never land in the draft.
 
-    With acting while talking on, the first pause in speech starts the run with
-    what was said so far, and every later phrase is handed to that run, so
-    Dendri plans and looks while the user is still speaking. Actions wait until
+    With acting while talking on, the first pause after a finished thought
+    starts the run with what was said so far, and every later phrase is handed
+    to that run, so Dendri plans and looks while the user is still speaking. A
+    pause after words that trail off, such as "open Edge and", waits for the
+    rest, so a breath mid-sentence does not send half a request. Actions wait until
     the user stops (see the executor), so nothing is done on half a sentence.
 
     Talking without a shortcut is opt-in. While it is on and nothing else is
@@ -51,6 +53,14 @@ pub enum Talk {
     words; nothing said within `wait` ends it quietly. */
     Reply { pause: Duration, wait: Duration },
 }
+
+/** Last words that mean more is coming, in English and Filipino. A pause after
+one of them is a breath, not the end of the request. */
+const TRAILING_WORDS: [&str; 34] = [
+    "and", "or", "but", "then", "so", "to", "the", "a", "an", "of", "in", "on", "at", "for",
+    "with", "from", "into", "because", "if", "my", "your", "this", "that", "please", "also",
+    "kung", "tapos", "para", "yung", "ang", "ng", "sa", "mga", "pero",
+];
 
 /// Words that stop Dendri when said on their own while it works.
 const STOP_WORDS: [&str; 7] = [
@@ -180,7 +190,7 @@ pub struct Voice {
 pub struct VoicePolicy {
     /// Send as soon as listening ends, instead of leaving the words to edit.
     pub sends: bool,
-    /// Start working at the first pause and hand later words to the run.
+    /// Start working at the first pause after a finished thought and hand later words to the run.
     pub act_while_talking: bool,
 }
 
@@ -397,7 +407,7 @@ impl Voice {
                     AfterHeard::Nothing
                 } else if conversation.is_running() {
                     self.offer(words, AfterHeard::Add(conversation.draft.clone()))
-                } else if policy.sends {
+                } else if policy.sends && !trails_off(&conversation.draft) {
                     self.offer(words, AfterHeard::Send)
                 } else {
                     AfterHeard::Nothing
@@ -504,6 +514,24 @@ impl Voice {
     }
 }
 
+/** Whether words stop mid-thought: they end on a comma, a dash or dots, or on
+a word such as "and" that needs more after it. The recognizer usually ends a
+finished thought with a full stop, so the words have to end on one, a
+question mark or an exclamation mark to count as finished. */
+fn trails_off(words: &str) -> bool {
+    let words = words.trim();
+    if !words.ends_with(['.', '?', '!']) || words.ends_with("..") || words.ends_with('\u{2026}') {
+        return true;
+    }
+    let last = words
+        .split_whitespace()
+        .last()
+        .unwrap_or_default()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    TRAILING_WORDS.contains(&last.as_str())
+}
+
 /// A request that continues one an earlier run already started on.
 pub fn follow_up(words: &str) -> String {
     format!("{FOLLOW_UP} {}", words.trim())
@@ -558,18 +586,18 @@ mod tests {
         let session = voice.session;
         let after = voice.hear(
             session,
-            Heard::Settled("open notepad".into()),
+            Heard::Settled("open notepad.".into()),
             &mut conversation,
             POLICY,
         );
         assert_eq!(after, AfterHeard::Send);
-        assert_eq!(conversation.draft, "please open notepad");
+        assert_eq!(conversation.draft, "please open notepad.");
         voice.handed(true);
         conversation.begin(tokio_util::sync::CancellationToken::new());
         conversation.draft.clear();
         voice.hear(
             session,
-            Heard::Partial("open notepad and wri".into()),
+            Heard::Partial("open notepad. and wri".into()),
             &mut conversation,
             POLICY,
         );
@@ -579,7 +607,7 @@ mod tests {
         );
         let after = voice.hear(
             session,
-            Heard::Settled("open notepad and write hello".into()),
+            Heard::Settled("open notepad. and write hello".into()),
             &mut conversation,
             POLICY,
         );
@@ -587,12 +615,42 @@ mod tests {
         voice.handed(true);
         let after = voice.hear(
             session,
-            Heard::Final("open notepad and write hello".into()),
+            Heard::Final("open notepad. and write hello".into()),
             &mut conversation,
             POLICY,
         );
         assert_eq!(after, AfterHeard::Nothing, "nothing new to hand over");
         assert!(conversation.draft.is_empty());
+    }
+
+    #[test]
+    fn a_pause_after_words_that_trail_off_waits_for_the_rest() {
+        assert!(trails_off("open Edge and"));
+        assert!(trails_off("open Edge, and."));
+        assert!(trails_off("buksan mo ang"));
+        assert!(trails_off("open Edge,"));
+        assert!(trails_off("open Edge..."));
+        assert!(!trails_off("Open Edge."));
+        assert!(!trails_off("What time is it?"));
+        let mut voice = voice();
+        let mut conversation = Conversation::default();
+        voice.start(&mut conversation, Talk::Held);
+        let session = voice.session;
+        let after = voice.hear(
+            session,
+            Heard::Settled("Open Edge and".into()),
+            &mut conversation,
+            POLICY,
+        );
+        assert_eq!(after, AfterHeard::Nothing);
+        let after = voice.hear(
+            session,
+            Heard::Settled("Open Edge and search for the weather.".into()),
+            &mut conversation,
+            POLICY,
+        );
+        assert_eq!(after, AfterHeard::Send);
+        assert_eq!(conversation.draft, "Open Edge and search for the weather.");
     }
 
     #[test]
