@@ -95,8 +95,8 @@ decoder_bytes = 262226114
 
 # Silence added after punctuation, in seconds.
 [pauses]
-sentence = 0.25
-clause = 0.1
+sentence = 0.35
+clause = 0.15
 
 # The first voice is Dendri's default. A pack is Kokoro voices blended by weight,
 # spoken as they are with no pitch change.
@@ -108,15 +108,4 @@ speed = 1.05
 blend = [
     { voice = "am_eric", weight = 0.55 },
     { voice = "af_heart", weight = 0.45 },
-]
-
-# A calm adult voice built from Kokoro's own male voices, offered beside Dendri.
-[[voices]]
-id = "dendri:warm"
-name = "Warm"
-file = "warm.voice"
-speed = 1.0
-blend = [
-    { voice = "am_michael", weight = 0.6 },
-    { voice = "am_fenrir", weight = 0.4 },
 ]

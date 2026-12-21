@@ -163,8 +163,9 @@ against its length. The voices that ship
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
-while the microphone is open, so Dendri never hears itself. Dendri also says the question it asks
-before an action and what went wrong. Settings, Voice picks voice and text, voice only or text
+while the microphone is open, so Dendri never hears itself. Replies are written to be heard:
+short sentences, a file's name instead of its path, and dates such as 2026-12-21 said as
+"December 21st, 2026". Dendri also says the question it asks before an action and what went wrong. Settings, Voice picks voice and text, voice only or text
 only, the voice, its speed and volume, and has a sample button. Voice only speaks answers
 without a bubble; the bubble still shows when part of an answer is not read out, such as code, a
 table, a link or what runs past the spoken length.

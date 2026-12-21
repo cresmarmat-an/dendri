@@ -26,6 +26,21 @@ const ASK_ON_SCREEN: &str = "May I go ahead? It's on screen.";
 const SPOKEN_LINE_CHARS: usize = 80;
 /// What a bare web address is read as.
 const LINK_WORDS: &str = "a link";
+/// Month names for dates read aloud.
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /** Whether Dendri reads out what it says, shows it, or both. Settings saved
 when a choice that read out only answers to spoken requests existed speak
@@ -308,6 +323,8 @@ fn clean_line(line: &str) -> String {
         .map(|word| {
             if word.starts_with("http://") || word.starts_with("https://") {
                 LINK_WORDS.to_owned()
+            } else if let Some(said) = spoken_date(word).or_else(|| spoken_path(word)) {
+                said
             } else {
                 word.replace("**", "")
                     .replace("__", "")
@@ -317,6 +334,50 @@ fn clean_line(line: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect();
     words.join(" ")
+}
+
+/** A date written as 2026-12-21, as people say it: "December 21st, 2026",
+keeping any punctuation after it. */
+fn spoken_date(word: &str) -> Option<String> {
+    let trimmed = word.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let after = &word[trimmed.len()..];
+    let mut parts = trimmed.split('-');
+    let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return None;
+    }
+    let year: u32 = year.parse().ok()?;
+    let month: usize = month.parse().ok()?;
+    let day: u32 = day.parse().ok()?;
+    let name = MONTHS.get(month.checked_sub(1)?)?;
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let suffix = match (day % 10, day % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    Some(format!("{name} {day}{suffix}, {year}{after}"))
+}
+
+/** A file or folder path, said as its last part: `C:\Users\me\report.pdf`
+becomes "report.pdf", keeping any punctuation after it. */
+fn spoken_path(word: &str) -> Option<String> {
+    let body = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+    let after = &word[body.len()..];
+    let separators = body.matches(['\\', '/']).count();
+    let looks_like_path = body.contains('\\') || separators >= 2;
+    if !looks_like_path {
+        return None;
+    }
+    let last = body
+        .split(['\\', '/'])
+        .rev()
+        .find(|part| !part.is_empty() && !part.ends_with(':'))?;
+    Some(format!("{last}{after}"))
 }
 
 /// Drops heading, quote, list and checkbox markers at the start of a line.
@@ -487,6 +548,30 @@ mod tests {
         assert_eq!(
             spoken_problem(&"x".repeat(200)),
             "Something went wrong. It's on screen."
+        );
+    }
+
+    #[test]
+    fn dates_and_paths_are_said_the_way_people_say_them() {
+        assert_eq!(
+            spoken_sentences("It's due 2026-12-21.", true),
+            ["It's due December 21st, 2026."]
+        );
+        assert_eq!(spoken_date("2026-03-02"), Some("March 2nd, 2026".into()));
+        assert_eq!(spoken_date("2026-13-02"), None);
+        assert_eq!(spoken_date("12-21"), None);
+        assert_eq!(
+            spoken_sentences("I saved it to C:\\Users\\me\\Downloads\\report.pdf.", true),
+            ["I saved it to report.pdf."]
+        );
+        assert_eq!(
+            spoken_path("~/Documents/notes/todo.txt,"),
+            Some("todo.txt,".into())
+        );
+        assert_eq!(
+            spoken_path("and/or"),
+            None,
+            "one slash is a word, not a path"
         );
     }
 
