@@ -26,7 +26,10 @@ fn paint(painter: &Painter, frame: &IconFrame) {
     polyline(
         painter,
         &[
-            frame.at(LENS_X + lean + reach + 0.6, LENS_Y + lean * 0.4 + reach + 0.6),
+            frame.at(
+                LENS_X + lean + reach + 0.6,
+                LENS_Y + lean * 0.4 + reach + 0.6,
+            ),
             frame.at(20.4 + lean * 0.5, 20.4),
         ],
         stroke,
