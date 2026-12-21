@@ -180,9 +180,15 @@ When a limit gets close or is reached, Dendri tells you once, on screen and alou
 resets.
 
 Follow-ups work the way you would say them. "Open my invoices folder" then "now sort it by
-date" sends your last few requests and Dendri's answers along with the new one, so "it" means
-the folder. After 15 quiet minutes the next request starts fresh. Both are in Settings, General
-under **Remember the conversation**, and this context is kept in memory only, never on disk.
+date" sends the conversation along with the new request, so "it" means the folder. There is one
+conversation per installation, and it lasts across restarts until you press **Start fresh** in
+Settings, General and confirm. The newest exchanges go with each request whole; older ones are
+folded into a short digest, one clipped line each with how long ago it was, so requests stay fast
+and inside every program's limit however long you talk. The new request always comes last and
+wins over anything older. The conversation is saved in `conversation.json` in Dendri's data
+folder, stays on this computer and goes only to the program answering the request. Turn it off
+with **Remember the conversation**. Facts Dendri should keep for good are memory notes, which
+Start fresh leaves alone.
 
 All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
 that is still running, already owns one, Settings says which and offers a free shortcut you can

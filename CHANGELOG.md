@@ -4,6 +4,7 @@
 
 ## 0.1.0
 
+- One conversation that lasts: Dendri no longer forgets after 15 quiet minutes or a restart. The conversation is saved on this computer, the newest six exchanges go with each request whole, and older ones are folded into a short digest that says how long ago each was, so requests stay fast however long it runs. **Start fresh** in Settings, General (also found by Settings search) deletes it after a confirmation; memory notes stay.
 - The Settings search box matches the sidebar: a raised pill as tall as the page rows, a magnifier icon that catches the light on hover, its text centred, and a clear button while there is text. Clicking anywhere on it puts the cursor in it.
 - Settings has a search box above its pages: type a few words and every matching setting shows with its page, and choosing one opens that page, scrolls to the setting and lights it up for a moment. Each page's headings and settings are read straight from the page, so a new setting is searchable the moment it exists. Quit Dendri moved from the bottom of General into the sidebar, under About.
 - The prompt's text sits in the middle of the box. It sat about 4 points low because the text box kept the theme's control height inside the smaller pill.

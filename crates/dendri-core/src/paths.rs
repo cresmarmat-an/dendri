@@ -66,6 +66,11 @@ impl AppPaths {
         self.data_dir.join("memory.json")
     }
 
+    /// The running conversation with Dendri. Stays on this computer until the user starts fresh.
+    pub fn conversation_file(&self) -> PathBuf {
+        self.data_dir.join("conversation.json")
+    }
+
     /// Scratch folder for files handed to provider CLIs, such as MCP configs.
     pub fn runtime_dir(&self) -> PathBuf {
         self.data_dir.join("runtime")

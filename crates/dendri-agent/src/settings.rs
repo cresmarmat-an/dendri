@@ -18,10 +18,9 @@ pub struct AgentSettings {
     pub cli_paths: BTreeMap<String, String>,
     /// Your own API endpoints. Keys live in the system's credential store, not here.
     pub byok: Vec<ByokProfile>,
-    /// Earlier exchanges sent along with a follow-up, so "it" and "that" make sense. 0 sends none.
-    pub follow_up_turns: usize,
-    /// Minutes of quiet after which the next request starts a new conversation.
-    pub follow_up_minutes: u64,
+    /** Sends the running conversation with each request, so "it" and "that"
+    make sense. It lasts until the user starts fresh in Settings. */
+    pub remember_conversation: bool,
     /// How long the model thinks before each step.
     pub thinking: Thinking,
 }
@@ -34,8 +33,7 @@ impl Default for AgentSettings {
             custom_instructions: String::new(),
             cli_paths: BTreeMap::new(),
             byok: Vec::new(),
-            follow_up_turns: 4,
-            follow_up_minutes: 15,
+            remember_conversation: true,
             thinking: Thinking::default(),
         }
     }

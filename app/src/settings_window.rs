@@ -45,6 +45,7 @@ pub struct SettingsView<'a> {
     pub hotkey_problems: &'a [crate::hotkeys::HotkeyProblem],
     pub bridge_error: Option<&'a str>,
     pub memory: &'a dendri_agent::Memory,
+    pub history: &'a dendri_agent::History,
     pub commands: &'a mut Vec<Command>,
     pub screen: Vec2,
 }
@@ -384,6 +385,7 @@ impl SettingsWindow {
                         hotkey_problems: view.hotkey_problems,
                         bridge_error: view.bridge_error,
                         memory: view.memory,
+                        history: view.history,
                         commands: view.commands,
                         notice: &mut self.notice,
                     };
@@ -505,6 +507,7 @@ fn read_pages(ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) -> Vec<Entry
             hotkey_problems: view.hotkey_problems,
             bridge_error: view.bridge_error,
             memory: view.memory,
+            history: view.history,
             commands: &mut ignored_commands,
             notice: &mut ignored_notice,
         };
@@ -545,6 +548,7 @@ mod tests {
         let mut settings = SettingsStore::load(&settings_file).expect("settings start empty");
         let catalog = ModelCatalog::default();
         let memory = dendri_agent::Memory::in_memory();
+        let history = dendri_agent::History::in_memory();
         let mut commands = Vec::new();
         let look = Look::new(dendri_core::Theme::built_in(), true);
         let ctx = egui::Context::default();
@@ -559,6 +563,7 @@ mod tests {
                 hotkey_problems: &[],
                 bridge_error: None,
                 memory: &memory,
+                history: &history,
                 commands: &mut commands,
                 screen: SIZE,
             };

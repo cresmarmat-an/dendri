@@ -47,6 +47,8 @@ pub struct PageContext<'a> {
     pub hotkey_problems: &'a [crate::hotkeys::HotkeyProblem],
     /// What Dendri has learned about the user.
     pub memory: &'a dendri_agent::Memory,
+    /// The running conversation, which Start fresh clears.
+    pub history: &'a dendri_agent::History,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.
     pub bridge_error: Option<&'a str>,
     pub commands: &'a mut Vec<Command>,

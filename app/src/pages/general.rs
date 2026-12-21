@@ -120,41 +120,64 @@ fn hands_free(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSettings)
     }
 }
 
-/// Earlier exchanges sent with a follow-up when the setting is on.
-const FOLLOW_UP_TURNS: usize = 4;
-/// Longest quiet spell, in minutes, that a conversation may span.
-const FOLLOW_UP_MINUTES: std::ops::RangeInclusive<u64> = 1..=120;
+/// Scratch key for the Start fresh confirmation.
+const CONFIRM_FRESH: &str = "general-confirm-start-fresh";
 
-/** Whether follow-ups carry the conversation so far, and for how long after
-the last reply. */
-fn follow_ups(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) {
+/** Whether requests carry the running conversation, how much of it Dendri
+holds, and Start fresh, which forgets it after one confirmation. */
+fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) {
     let look = page.look;
-    let mut on = agent.follow_up_turns > 0;
+    let mut on = agent.remember_conversation;
     widgets::setting_row(
         ui,
         look,
         "Remember the conversation",
-        "Follow-ups like \"now save it\" include your last few requests and Dendri's answers.",
+        "One conversation that lasts across restarts, so follow-ups like \"now save it\" make sense. Recent exchanges go with each request whole and older ones in brief. It stays on this computer.",
         |ui| widgets::toggle(ui, look, &mut on),
     );
-    if on != (agent.follow_up_turns > 0) {
-        let turns = if on { FOLLOW_UP_TURNS } else { 0 };
-        page.update::<AgentSettings>(|settings| settings.follow_up_turns = turns);
+    if on != agent.remember_conversation {
+        page.update::<AgentSettings>(|settings| settings.remember_conversation = on);
     }
-    if !on {
-        return;
-    }
-    let mut minutes = agent.follow_up_minutes;
+    let exchanges = page.history.exchanges();
+    let held = match exchanges {
+        0 => "Nothing yet.".to_owned(),
+        1 => "Dendri holds 1 exchange.".to_owned(),
+        many => format!("Dendri holds {many} exchanges."),
+    };
+    let confirming: bool = scratch(ui, CONFIRM_FRESH);
     widgets::setting_row(
         ui,
         look,
-        "Start fresh after",
-        "Minutes of quiet before the next request starts a new conversation.",
-        |ui| ui.add(Slider::new(&mut minutes, FOLLOW_UP_MINUTES).suffix(" min")),
+        "Start fresh",
+        &format!("Forgets the whole conversation, here and on disk. Memory notes stay. {held}"),
+        |ui| {
+            let enabled = exchanges > 0 && !confirming;
+            ui.add_enabled_ui(enabled, |ui| {
+                if widgets::pill_button(ui, look, "Start fresh", Some("refresh"), Tone::Raised)
+                    .clicked()
+                {
+                    set_scratch(ui, CONFIRM_FRESH, true);
+                }
+            });
+        },
     );
-    if minutes != agent.follow_up_minutes {
-        page.update::<AgentSettings>(|settings| settings.follow_up_minutes = minutes);
+    if !confirming {
+        return;
     }
+    widgets::caption(
+        ui,
+        look,
+        "This deletes the whole conversation. It cannot be undone.",
+    );
+    ui.horizontal(|ui| {
+        if widgets::pill_button(ui, look, "Start fresh", Some("trash"), Tone::Danger).clicked() {
+            set_scratch(ui, CONFIRM_FRESH, false);
+            page.history.clear();
+        }
+        if widgets::pill_button(ui, look, "Keep it", Some("close"), Tone::Ghost).clicked() {
+            set_scratch(ui, CONFIRM_FRESH, false);
+        }
+    });
 }
 
 pub fn register() -> Page {
@@ -367,7 +390,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             let text = agent.custom_instructions.clone();
             page.update::<AgentSettings>(|settings| settings.custom_instructions = text);
         }
-        follow_ups(ui, page, &agent);
+        conversation(ui, page, &agent);
     });
 
     start_at_sign_in(ui, page);

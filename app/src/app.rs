@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
 use dendri_agent::{
-    AgentSettings, ControlSettings, ProviderStatus, RecentTurns, RunEvent, Usage, UsageReading,
+    AgentSettings, ControlSettings, History, ProviderStatus, RunEvent, Usage, UsageReading,
     UsageSource, UsageState,
 };
 use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
@@ -68,8 +68,8 @@ pub struct DendriApp {
     /// Reads replies aloud.
     narrator: Narrator,
     speech: SpeechSettings,
-    /// The last few exchanges, sent with a follow-up so it makes sense.
-    recent: RecentTurns,
+    /// The running conversation, saved on disk and sent with each request so follow-ups make sense.
+    history: History,
     /// The request of the run that is going, as the user put it.
     asked: String,
     dock: Dock,
@@ -154,6 +154,7 @@ impl DendriApp {
             "services started"
         );
         let dock = Dock::new(&ui_settings);
+        let history = History::open(&paths.conversation_file());
         let mut app = Self {
             paths,
             settings,
@@ -169,7 +170,7 @@ impl DendriApp {
             voice,
             narrator: Narrator::new(),
             speech,
-            recent: RecentTurns::default(),
+            history,
             asked: String::new(),
             dock,
             prompt: PromptBar::default(),
@@ -429,8 +430,9 @@ impl DendriApp {
             }
             _ => return,
         };
-        self.recent
-            .remember(&asked, &reply, self.agent.follow_up_turns, Instant::now());
+        if self.agent.remember_conversation {
+            self.history.remember(&asked, &reply, SystemTime::now());
+        }
     }
 
     /** Starts listening with the bar open, so the words show as they are heard.
@@ -497,11 +499,14 @@ impl DendriApp {
             self.conversation.error = Some("Choose a model in Settings > Models first.".into());
             return;
         }
-        let fresh_for = Duration::from_secs(self.agent.follow_up_minutes.saturating_mul(60));
         let spec = RunSpec {
             provider: self.agent.provider.clone(),
             model: self.agent.model.clone(),
-            prompt: self.recent.with_context(&prompt, fresh_for, Instant::now()),
+            prompt: if self.agent.remember_conversation {
+                self.history.with_context(&prompt, SystemTime::now())
+            } else {
+                prompt.clone()
+            },
             mode: self.control.mode,
             quick: dendri_agent::quick::parse(&prompt),
         };
@@ -905,6 +910,7 @@ impl eframe::App for DendriApp {
                 hotkey_problems: &self.hotkeys.problems,
                 bridge_error: self.services.bridge_error.as_deref(),
                 memory: &self.services.memory,
+                history: &self.history,
                 commands: &mut self.commands,
                 screen: self.dock.screen(),
             };

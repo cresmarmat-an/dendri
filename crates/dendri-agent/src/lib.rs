@@ -13,6 +13,7 @@ pub mod bridge;
 mod cli;
 mod error;
 pub mod executor;
+pub mod history;
 pub mod keys;
 pub mod mark;
 mod mcp_config;
@@ -20,7 +21,6 @@ pub mod memory;
 mod prompt;
 pub mod provider;
 pub mod quick;
-pub mod recent;
 pub mod settings;
 pub mod tool;
 pub mod usage;
@@ -37,13 +37,13 @@ mod tool_catalog {
 
 pub use error::AgentError;
 pub use executor::{Approval, ApprovalRequest, Executor};
+pub use history::History;
 pub use mark::{Mark, MarkStage};
 pub use memory::Memory;
 pub use provider::{
     build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,
     RunEvent, RunRequest, SignIn,
 };
-pub use recent::RecentTurns;
 pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings, Thinking};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
 pub use usage::{Usage, UsageReading, UsageSource, UsageState};
