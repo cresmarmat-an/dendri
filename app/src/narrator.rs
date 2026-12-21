@@ -27,9 +27,9 @@ const SPOKEN_LINE_CHARS: usize = 80;
 /// What a bare web address is read as.
 const LINK_WORDS: &str = "a link";
 
-/** Whether Dendri reads out what it says or only shows it. Settings saved
-when a third choice, reading out only answers to spoken requests, existed
-speak every answer now. */
+/** Whether Dendri reads out what it says, shows it, or both. Settings saved
+when a choice that read out only answers to spoken requests existed speak
+every answer now. */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeakReplies {
@@ -39,6 +39,10 @@ pub enum SpeakReplies {
     Always,
     /// Text only.
     Never,
+    /** Voice only: answers are spoken and their bubble stays hidden, unless
+    part of the answer is not read out, such as code, a table, a link or
+    whatever runs past the spoken length. */
+    VoiceOnly,
 }
 
 /// Slowest and fastest speaking rate offered in Settings; 1.0 is normal.
@@ -80,7 +84,13 @@ impl SettingsSection for SpeechSettings {
 impl SpeechSettings {
     /// Whether Dendri reads out what it says.
     pub fn speaks(&self) -> bool {
-        self.speak_replies == SpeakReplies::Always
+        self.speak_replies != SpeakReplies::Never
+    }
+
+    /** Whether an answer can stay off screen: Dendri speaks only, and every
+    part of `reply` is read out. */
+    pub fn hides(&self, reply: &str) -> bool {
+        self.speak_replies == SpeakReplies::VoiceOnly && reads_out_whole(reply, self.limit())
     }
 
     fn delivery(&self) -> Delivery {
@@ -215,6 +225,21 @@ pub fn spoken_problem(problem: &str) -> String {
         Some(sentence) if sentence.chars().count() <= SPOKEN_LINE_CHARS => sentence,
         _ => "Something went wrong. It's on screen.".to_owned(),
     }
+}
+
+/** Whether every part of `reply` is read out: nothing that stays on screen
+only, such as code, a table or a link, and nothing past `limit` characters. */
+fn reads_out_whole(reply: &str, limit: usize) -> bool {
+    let screen_only = reply.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("```")
+            || line.starts_with("~~~")
+            || line.starts_with('|')
+            || line.contains("http://")
+            || line.contains("https://")
+            || line.contains("](")
+    });
+    !screen_only && reply.chars().count() <= limit
 }
 
 /** The sentences of `reply` worth saying out loud, in order. Only finished
@@ -463,6 +488,36 @@ mod tests {
             spoken_problem(&"x".repeat(200)),
             "Something went wrong. It's on screen."
         );
+    }
+
+    #[test]
+    fn voice_only_hides_an_answer_only_when_all_of_it_is_read_out() {
+        let mut settings = SpeechSettings::default();
+        assert!(
+            !settings.hides("Done. The window is open."),
+            "voice and text shows answers"
+        );
+        settings.speak_replies = SpeakReplies::VoiceOnly;
+        assert!(settings.speaks());
+        assert!(settings.hides("Done. The window is open."));
+        assert!(
+            !settings.hides("Run this:\n```\ncargo build\n```"),
+            "code stays on screen"
+        );
+        assert!(
+            !settings.hides("| a | b |\n|---|---|"),
+            "tables stay on screen"
+        );
+        assert!(
+            !settings.hides("See [the docs](https://example.com)."),
+            "links stay on screen"
+        );
+        assert!(
+            !settings.hides(&"word ".repeat(1000)),
+            "past the spoken length"
+        );
+        let stored: SpeechSettings = toml::from_str("speak_replies = \"voice_only\"").unwrap();
+        assert_eq!(stored.speak_replies, SpeakReplies::VoiceOnly);
     }
 
     #[test]

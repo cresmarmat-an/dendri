@@ -24,7 +24,7 @@ pub enum ToolKind {
     Observe,
     /// Moves the pointer, clicks or types; asks first unless control mode is autonomous.
     Act,
-    /// Runs a terminal command; asks first while the user wants that, in any control mode.
+    /// Runs a terminal command; asks first unless control mode is autonomous.
     Command,
     /// Changes only Dendri's own notes on this computer; never needs permission.
     Local,
@@ -41,8 +41,7 @@ impl ToolKind {
     /// Whether a call of this kind needs the user's yes under `control`.
     pub fn needs_yes(self, control: &ControlSettings) -> bool {
         match self {
-            Self::Act => control.mode == ControlMode::Ask,
-            Self::Command => control.mode == ControlMode::Ask || control.ask_before_commands,
+            Self::Act | Self::Command => control.mode == ControlMode::Ask,
             Self::Observe | Self::Local | Self::Show => false,
         }
     }

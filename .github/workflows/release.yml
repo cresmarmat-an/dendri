@@ -46,6 +46,10 @@ jobs:
           Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe, dist/voice -DestinationPath dist/dendri-windows-x64.zip
           Remove-Item -Recurse dist/dendri.exe, dist/dendri-bridge.exe, dist/voice
 
+      # Whisper small is too large for the zip; Dendri downloads it from the release on request.
+      - name: Add the larger recognizer
+        run: python tools/voice/fetch.py --larger-hearing dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows

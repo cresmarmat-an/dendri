@@ -66,6 +66,37 @@ pub struct Hearing {
     pub lead_in: f32,
     /// Seconds after which a stretch is cut and understood.
     pub longest_stretch: f32,
+    /// A larger recognizer the user may download, which hears more languages better.
+    pub larger: Option<LargerHearing>,
+}
+
+/** The larger recognizer's own encoder and decoder, downloaded on request; it
+shares the word table with the built-in one. */
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LargerHearing {
+    /// Name to show, such as "Whisper small".
+    pub name: String,
+    pub encoder: String,
+    pub encoder_sha256: String,
+    pub encoder_bytes: u64,
+    pub decoder: String,
+    pub decoder_sha256: String,
+    pub decoder_bytes: u64,
+}
+
+impl LargerHearing {
+    /// Each file with its SHA-256 and size in bytes.
+    pub fn files(&self) -> [(&str, &str, u64); 2] {
+        [
+            (&self.encoder, &self.encoder_sha256, self.encoder_bytes),
+            (&self.decoder, &self.decoder_sha256, self.decoder_bytes),
+        ]
+    }
+
+    /// Bytes to download in all.
+    pub fn bytes(&self) -> u64 {
+        self.encoder_bytes + self.decoder_bytes
+    }
 }
 
 /// Silence after punctuation, in seconds.

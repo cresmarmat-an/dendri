@@ -46,6 +46,7 @@ pub struct SettingsView<'a> {
     pub bridge_error: Option<&'a str>,
     pub memory: &'a dendri_agent::Memory,
     pub history: &'a dendri_agent::History,
+    pub hearing: &'a crate::hearing_download::HearingDownload,
     pub commands: &'a mut Vec<Command>,
     pub screen: Vec2,
 }
@@ -386,6 +387,7 @@ impl SettingsWindow {
                         bridge_error: view.bridge_error,
                         memory: view.memory,
                         history: view.history,
+                        hearing: view.hearing,
                         commands: view.commands,
                         notice: &mut self.notice,
                     };
@@ -508,6 +510,7 @@ fn read_pages(ui: &mut Ui, view: &mut SettingsView<'_>, rect: Rect) -> Vec<Entry
             bridge_error: view.bridge_error,
             memory: view.memory,
             history: view.history,
+            hearing: view.hearing,
             commands: &mut ignored_commands,
             notice: &mut ignored_notice,
         };
@@ -549,6 +552,7 @@ mod tests {
         let catalog = ModelCatalog::default();
         let memory = dendri_agent::Memory::in_memory();
         let history = dendri_agent::History::in_memory();
+        let hearing = crate::hearing_download::HearingDownload::new(std::env::temp_dir(), None);
         let mut commands = Vec::new();
         let look = Look::new(dendri_core::Theme::built_in(), true);
         let ctx = egui::Context::default();
@@ -564,6 +568,7 @@ mod tests {
                 bridge_error: None,
                 memory: &memory,
                 history: &history,
+                hearing: &hearing,
                 commands: &mut commands,
                 screen: SIZE,
             };

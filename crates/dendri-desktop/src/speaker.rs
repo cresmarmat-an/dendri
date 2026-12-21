@@ -7,10 +7,14 @@
     Windows otherwise, or when the user picks one of those. Other systems have
     no voice yet: `voices` is empty and `Speaker` stays silent.
 
-    A `Speaker` owns two threads. The maker turns queued lines into audio ahead
-    of time, so the next sentence is ready when the current one ends; the player
-    plays them in order. `stop` drops the queue and silences the current line at
-    once, so the user can cut Dendri off by talking or pressing Esc twice.
+    A `Speaker` owns two threads. The maker turns queued lines into sound ahead
+    of time, a whole sentence at a time so it keeps its natural rise and fall.
+    The player pushes made sentences into one continuous stream to the speakers
+    (`playback`), so they follow each other with no gap. When Dendri's voice is
+    made slower than it plays, as on a slow processor, the player waits until
+    enough is made to play the rest without stopping, using how fast recent
+    lines were made. `stop` drops the queue and silences Dendri at once, so the
+    user can cut it off by talking or pressing Esc twice.
 */
 
 use std::collections::VecDeque;
@@ -89,18 +93,30 @@ enum Signal {
     #[cfg_attr(not(windows), allow(dead_code))]
     Say(String, Delivery),
     Stop,
-    /// The current line finished playing.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Ended,
     /// Load the voice this delivery uses, ahead of its first line.
     #[cfg_attr(not(windows), allow(dead_code))]
     Prepare(Delivery),
-    /// The maker finished a line: WAV bytes, or None when it could not be made.
+    /// The maker finished a line, or could not make it.
     #[cfg_attr(not(windows), allow(dead_code))]
     Made {
         line: u64,
-        audio: Option<Vec<u8>>,
+        sound: Option<Sound>,
     },
+}
+
+/// One made line: mono samples, -1 to 1, and how long making them took.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct Sound {
+    samples: Vec<f32>,
+    rate: u32,
+    making: std::time::Duration,
+}
+
+impl Sound {
+    fn secs(&self) -> f32 {
+        self.samples.len() as f32 / self.rate.max(1) as f32
+    }
 }
 
 /// Speaks lines on its own threads until dropped.
@@ -146,27 +162,16 @@ impl Speaker {
         Self { signals, state }
     }
 
-    /** Queues a line after anything already queued. Dendri's own voice gets a
-    long line in pieces cut at commas and the like, so the first piece plays
-    while the rest is still being made. When nothing is playing, the first
-    piece is kept short, because the user hears nothing until it is made. */
+    /** Queues a line after anything already queued. A very long sentence is
+    cut after a comma or the like so it is not made in one slow piece; any
+    other sentence is made whole, which keeps it sounding natural. */
     pub fn say(&self, line: &str, delivery: &Delivery) {
         let line = line.trim();
         if line.is_empty() {
             return;
         }
         let delivery = delivery.clamped();
-        let parts = if wants_own(&delivery) {
-            let first = if self.is_speaking() {
-                PIECE_CHARS
-            } else {
-                FIRST_PIECE_CHARS
-            };
-            pieces(line, first)
-        } else {
-            vec![line.to_owned()]
-        };
-        for part in parts {
+        for part in pieces(line) {
             // The thread only goes away if speech could not start, which was logged.
             let _ = self.signals.send(Signal::Say(part, delivery.clone()));
         }
@@ -195,36 +200,29 @@ impl Speaker {
     }
 }
 
-/** Longest first piece when Dendri starts talking, in characters. On a slow
-processor the voice is made at about its own length, so this is roughly two
-seconds of waiting before the first sound. */
-const FIRST_PIECE_CHARS: usize = 32;
-/// Longest second piece: made while the first plays, so it may only be a little longer.
-const SECOND_PIECE_CHARS: usize = 80;
-/// Longest later piece; these are made while earlier ones play.
-const PIECE_CHARS: usize = 140;
+/** Longest piece made at once, in characters. Nearly every sentence fits, so
+it is made whole; a longer one is cut where a short pause already belongs. */
+const PIECE_CHARS: usize = 220;
 /// Shortest piece worth its own pause, so a line is never cut into scraps.
-const MIN_PIECE_CHARS: usize = 20;
+const MIN_PIECE_CHARS: usize = 40;
 /// Marks a spoken line may be cut after, where a short pause already belongs.
 const CLAUSE_MARKS: &str = ",;:\u{2014}";
 
 /// Whether a delivery asks for Dendri's own voice rather than a Windows one.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn wants_own(delivery: &Delivery) -> bool {
     delivery.voice.is_empty() || delivery.voice.starts_with(BUILT_IN_PREFIX)
 }
 
-/** Cuts a line into pieces Dendri's own voice can start on sooner: after a
-clause mark where it can, else at a space, never mid-word, and never leaving
-a piece shorter than `MIN_PIECE_CHARS`. The first piece is at most `first`
-characters, the next at most `SECOND_PIECE_CHARS` and the rest at most
-`PIECE_CHARS`. Short lines stay whole. */
-fn pieces(line: &str, first: usize) -> Vec<String> {
+/** Cuts a line into pieces of at most `PIECE_CHARS`: after a clause mark
+where it can, else at a space, never mid-word, and never leaving a piece
+shorter than `MIN_PIECE_CHARS`. Lines that fit stay whole. */
+fn pieces(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.trim().chars().collect();
     let mut found = Vec::new();
     let mut start = 0;
-    let mut limit = first;
-    while chars.len() - start > limit {
-        let Some(cut) = cut_point(&chars, start, limit) else {
+    while chars.len() - start > PIECE_CHARS {
+        let Some(cut) = cut_point(&chars, start, PIECE_CHARS) else {
             break;
         };
         found.push(
@@ -238,11 +236,6 @@ fn pieces(line: &str, first: usize) -> Vec<String> {
         while chars.get(start).is_some_and(|c| c.is_whitespace()) {
             start += 1;
         }
-        limit = if found.len() == 1 {
-            SECOND_PIECE_CHARS.max(first)
-        } else {
-            PIECE_CHARS
-        };
     }
     let rest: String = chars[start..].iter().collect();
     if !rest.trim().is_empty() {
@@ -270,13 +263,67 @@ fn cut_point(chars: &[char], start: usize, limit: usize) -> Option<usize> {
         })
 }
 
-/// One queued line and its audio once the maker has it.
+/** How fast the voice is made on this computer, learned from recent lines,
+and so how much has to be made before playing can start without a stop. */
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pace {
+    /// Seconds spent making one second of sound; above 1 the voice is made slower than it plays.
+    making_per_sec: f32,
+    /// Seconds of sound per character of text.
+    secs_per_char: f32,
+}
+
+/// What a computer is assumed to manage before its first line is timed.
+#[cfg_attr(not(windows), allow(dead_code))]
+const FIRST_PACE: Pace = Pace {
+    making_per_sec: 1.2,
+    secs_per_char: 0.07,
+};
+/// How much each new line moves the learned pace.
+const PACE_WEIGHT: f32 = 0.3;
+/// Sound kept ahead beyond the estimate, for lines that take longer than usual.
+const SAFETY_SECS: f32 = 0.3;
+/// The longest Dendri waits to start: a long reply may pause once rather than keep the user waiting.
+const LONGEST_WAIT_SECS: f32 = 8.0;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Pace {
+    /// Learns from one made line of `chars` characters.
+    fn learn(&mut self, sound: &Sound, chars: usize) {
+        let secs = sound.secs();
+        if secs <= 0.0 || chars == 0 {
+            return;
+        }
+        let making = sound.making.as_secs_f32() / secs;
+        let per_char = secs / chars as f32;
+        self.making_per_sec += PACE_WEIGHT * (making - self.making_per_sec);
+        self.secs_per_char += PACE_WEIGHT * (per_char - self.secs_per_char);
+    }
+
+    /** Whether `ready_secs` of made sound can start playing while `waiting_chars`
+    characters are still to be made, without running out before they are. */
+    fn can_start(&self, ready_secs: f32, waiting_chars: usize) -> bool {
+        if ready_secs <= 0.0 {
+            return false;
+        }
+        if waiting_chars == 0 || ready_secs >= LONGEST_WAIT_SECS {
+            return true;
+        }
+        let waiting_secs = waiting_chars as f32 * self.secs_per_char;
+        let short_by = (self.making_per_sec - 1.0).max(0.0) * waiting_secs;
+        ready_secs >= short_by + SAFETY_SECS.min(short_by)
+    }
+}
+
+/// One queued line and its sound once the maker has it.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Queued {
     id: u64,
     volume: f64,
+    chars: usize,
     /// None while being made; Some(None) when making it failed.
-    audio: Option<Option<Vec<u8>>>,
+    sound: Option<Option<Sound>>,
 }
 
 /// Lines waiting to be played, in order. Only Windows speaks so far.
@@ -290,38 +337,68 @@ struct Queue {
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Queue {
     /// Adds a line and returns its id, which the maker's answer will carry.
-    fn push(&mut self, volume: f64) -> u64 {
+    fn push(&mut self, volume: f64, chars: usize) -> u64 {
         self.next_id += 1;
         self.lines.push_back(Queued {
             id: self.next_id,
             volume,
-            audio: None,
+            chars,
+            sound: None,
         });
         self.next_id
     }
 
-    /// Stores the maker's audio; answers for dropped lines are ignored.
-    fn fill(&mut self, id: u64, audio: Option<Vec<u8>>) {
+    /// Stores the maker's sound; answers for dropped lines are ignored.
+    fn fill(&mut self, id: u64, sound: Option<Sound>) {
         if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
-            line.audio = Some(audio);
+            line.sound = Some(sound);
         }
+    }
+
+    /// How many characters the line with `id` has, while it is queued.
+    fn chars(&self, id: u64) -> Option<usize> {
+        self.lines
+            .iter()
+            .find(|line| line.id == id)
+            .map(|line| line.chars)
     }
 
     /** The next line ready to play with its volume, skipping lines that failed.
     None while the front line is still being made. */
-    fn next_ready(&mut self) -> Option<(Vec<u8>, f64)> {
+    fn next_ready(&mut self) -> Option<(Sound, f64)> {
         loop {
-            match self.lines.front()?.audio {
+            match self.lines.front()?.sound {
                 None => return None,
                 Some(None) => {
                     self.lines.pop_front();
                 }
                 Some(Some(_)) => {
                     let line = self.lines.pop_front()?;
-                    return line.audio.flatten().map(|audio| (audio, line.volume));
+                    return line.sound.flatten().map(|sound| (sound, line.volume));
                 }
             }
         }
+    }
+
+    /// The front line's sample rate once it is made.
+    fn next_rate(&self) -> Option<u32> {
+        self.lines
+            .iter()
+            .find_map(|line| match &line.sound {
+                None => Some(None),
+                Some(None) => None,
+                Some(Some(sound)) => Some(Some(sound.rate)),
+            })
+            .flatten()
+    }
+
+    /// Characters still being made.
+    fn waiting_chars(&self) -> usize {
+        self.lines
+            .iter()
+            .filter(|line| line.sound.is_none())
+            .map(|line| line.chars)
+            .sum()
     }
 
     fn clear(&mut self) {
@@ -331,6 +408,51 @@ impl Queue {
     fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
+}
+
+/// Mono samples of a WAV file, -1 to 1, and their rate. Reads 16-bit and float sound.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn decode_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut at = 12;
+    let mut format: Option<(u16, u16, u32, u16)> = None;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = bytes.get(at + 8..(at + 8).saturating_add(size).min(bytes.len()))?;
+        if id == b"fmt " && body.len() >= 16 {
+            let word = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
+            let rate = u32::from_le_bytes(body[4..8].try_into().ok()?);
+            format = Some((word(0), word(2), rate, word(14)));
+        } else if id == b"data" {
+            let (tag, channels, rate, bits) = format?;
+            let channels = usize::from(channels.max(1));
+            let values: Vec<f32> = match bits {
+                16 => body
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32_768.0)
+                    .collect(),
+                32 if tag != 1 => body
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&four| f32::from_le_bytes(four))
+                    .collect(),
+                _ => return None,
+            };
+            let mono = values
+                .chunks_exact(channels)
+                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                .collect();
+            return Some((mono, rate));
+        }
+        at += 8 + size + size % 2;
+    }
+    None
 }
 
 /** Dendri's own voices when their files are installed beside the app, then the
@@ -358,25 +480,24 @@ mod imp {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{mpsc, Arc};
     use std::thread;
+    use std::time::{Duration, Instant};
 
     use dendri_voice::{Engine, VoiceConfig};
-    use windows::core::{Interface, HSTRING};
-    use windows::Foundation::TypedEventHandler;
-    use windows::Media::Core::MediaSource;
-    use windows::Media::Playback::{
-        IMediaPlaybackSource, MediaPlaybackState, MediaPlayer, MediaPlayerAudioCategory,
-        MediaPlayerFailedEventArgs,
-    };
+    use windows::core::HSTRING;
     use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation};
-    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+    use windows::Storage::Streams::DataReader;
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-    use super::{wants_own, Delivery, Queue, Signal, SpeakingState, VoiceInfo};
+    use super::{
+        decode_wav, wants_own, Delivery, Pace, Queue, Signal, Sound, SpeakingState, VoiceInfo,
+        FIRST_PACE,
+    };
+    use crate::playback::Playback;
 
     /// The language of Dendri's own voices.
     const BUILT_IN_LANGUAGE: &str = "en-US";
-    /// How the made audio is labeled for playback.
-    const AUDIO_TYPE: &str = "audio/wav";
+    /// How often the player looks at the stream while nothing is said to it.
+    const CHECK_EVERY: Duration = Duration::from_millis(20);
 
     /** A line for the maker, tagged with the stop count it was asked under. An
     order with no line only loads the voice. */
@@ -451,74 +572,45 @@ mod imp {
         let stops = Arc::new(AtomicU64::new(0));
         let (orders, taken) = mpsc::channel::<Order>();
         let maker_stops = Arc::clone(&stops);
-        let made = back.clone();
         let maker = thread::Builder::new()
             .name("dendri-voice-maker".into())
-            .spawn(move || make_lines(&taken, &made, &maker_stops));
+            .spawn(move || make_lines(&taken, &back, &maker_stops));
         if let Err(error) = maker {
             tracing::warn!(%error, "could not start the voice maker");
             return Ok(());
         }
-
-        let player = MediaPlayer::new()?;
-        if let Err(error) = player.SetAudioCategory(MediaPlayerAudioCategory::Speech) {
-            tracing::debug!(%error, "could not mark playback as speech");
-        }
-        let finished = back.clone();
-        let ended_token = player.MediaEnded(&TypedEventHandler::<
-            MediaPlayer,
-            windows::core::IInspectable,
-        >::new(move |_, _| {
-            let _ = finished.send(Signal::Ended);
-            Ok(())
-        }))?;
-        let failed_token = player.MediaFailed(&TypedEventHandler::<
-            MediaPlayer,
-            MediaPlayerFailedEventArgs,
-        >::new(move |_, _| {
-            tracing::warn!("a spoken line could not be played");
-            let _ = back.send(Signal::Ended);
-            Ok(())
-        }))?;
-
-        let result = serve(&player, signals, &orders, &stops, state);
-
-        let _ = player.RemoveMediaEnded(ended_token);
-        let _ = player.RemoveMediaFailed(failed_token);
-        let _ = player.Close();
-        result
+        serve(signals, &orders, &stops, state);
+        Ok(())
     }
 
-    /// Plays made lines in order until every sender is gone.
+    /** Hands made lines to the sound stream in order until every sender is gone,
+    holding the stream until enough is made to play without stopping. */
     fn serve(
-        player: &MediaPlayer,
         signals: &mpsc::Receiver<Signal>,
         orders: &mpsc::Sender<Order>,
         stops: &AtomicU64,
         state: &SpeakingState,
-    ) -> windows::core::Result<()> {
+    ) {
         let mut queue = Queue::default();
+        let mut pace = FIRST_PACE;
+        let mut stream: Option<Playback> = None;
         let mut playing = false;
         loop {
-            if !playing {
-                if let Some((audio, volume)) = queue.next_ready() {
-                    match play(player, &audio, volume) {
-                        Ok(()) => playing = true,
-                        Err(error) => tracing::warn!(%error, "could not play a spoken line"),
-                    }
-                    continue;
-                }
-            }
+            pump(&mut queue, &mut stream, &pace, &mut playing);
+            let sounding = stream.as_ref().is_some_and(Playback::is_sounding);
+            let queued = stream.as_ref().is_some_and(|out| out.queued_secs() > 0.0);
             state
                 .busy
-                .store(playing || !queue.is_empty(), Ordering::Relaxed);
-            state.audible.store(playing, Ordering::Relaxed);
-            let Ok(signal) = signals.recv() else {
-                return Ok(());
+                .store(sounding || queued || !queue.is_empty(), Ordering::Relaxed);
+            state.audible.store(sounding, Ordering::Relaxed);
+            let signal = match signals.recv_timeout(CHECK_EVERY) {
+                Ok(signal) => signal,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
             };
             match signal {
                 Signal::Say(text, delivery) => {
-                    let line = queue.push(delivery.volume);
+                    let line = queue.push(delivery.volume, text.chars().count());
                     state.busy.store(true, Ordering::Relaxed);
                     let order = Order {
                         line: Some(line),
@@ -538,44 +630,68 @@ mod imp {
                     };
                     let _ = orders.send(order);
                 }
-                Signal::Made { line, audio } => queue.fill(line, audio),
+                Signal::Made { line, sound } => {
+                    if let (Some(chars), Some(sound)) = (queue.chars(line), &sound) {
+                        pace.learn(sound, chars);
+                    }
+                    queue.fill(line, sound);
+                }
                 Signal::Stop => {
                     stops.fetch_add(1, Ordering::Relaxed);
                     queue.clear();
-                    if playing {
-                        let _ = player.Pause();
-                        playing = false;
+                    playing = false;
+                    if let Some(out) = &stream {
+                        out.hold(true);
+                        out.clear();
                     }
                 }
-                // A line that ended just before a newer one started is not the newer one ending.
-                Signal::Ended => playing = still_playing(player),
             }
         }
     }
 
-    fn still_playing(player: &MediaPlayer) -> bool {
-        player
-            .PlaybackSession()
-            .and_then(|session| session.PlaybackState())
-            .is_ok_and(|state| state == MediaPlaybackState::Playing)
+    /** Moves made lines into the stream and decides whether it plays. Once
+    playing it carries on until it runs dry; then it waits again for enough. */
+    fn pump(queue: &mut Queue, stream: &mut Option<Playback>, pace: &Pace, playing: &mut bool) {
+        if let Some(rate) = queue.next_rate() {
+            let idle = stream
+                .as_ref()
+                .is_none_or(|out| out.queued_secs() <= 0.0 && !out.is_sounding());
+            let other_rate = stream.as_ref().is_none_or(|out| out.rate() != rate);
+            // A voice with another rate gets its own stream once the last one has finished.
+            if other_rate && idle {
+                let opened = Playback::start(rate);
+                opened.hold(true);
+                *stream = Some(opened);
+                *playing = false;
+            }
+        }
+        let Some(out) = stream.as_ref() else {
+            return;
+        };
+        while queue.next_rate() == Some(out.rate()) {
+            let Some((sound, volume)) = queue.next_ready() else {
+                break;
+            };
+            let loudness = volume as f32;
+            let scaled: Vec<f32> = sound
+                .samples
+                .iter()
+                .map(|sample| sample * loudness)
+                .collect();
+            out.push(&scaled);
+        }
+        let ready = out.queued_secs();
+        if *playing && ready <= 0.0 {
+            *playing = false;
+        }
+        if !*playing && pace.can_start(ready, queue.waiting_chars()) {
+            *playing = true;
+            tracing::debug!(ready_secs = ready, "Dendri starts speaking");
+        }
+        out.hold(!*playing);
     }
 
-    fn play(player: &MediaPlayer, audio: &[u8], volume: f64) -> windows::core::Result<()> {
-        let stream = InMemoryRandomAccessStream::new()?;
-        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
-        writer.WriteBytes(audio)?;
-        writer.StoreAsync()?.get()?;
-        writer.FlushAsync()?.get()?;
-        writer.DetachStream()?;
-        stream.Seek(0)?;
-        let source: IMediaPlaybackSource =
-            MediaSource::CreateFromStream(&stream, &HSTRING::from(AUDIO_TYPE))?.cast()?;
-        player.SetVolume(volume)?;
-        player.SetSource(&source)?;
-        player.Play()
-    }
-
-    /** Makes each ordered line into WAV audio, skipping lines asked for before the
+    /** Makes each ordered line into sound, skipping lines asked for before the
     latest stop. Dendri's own voice loads on its first line and stays loaded; if
     it cannot load, Windows' voice speaks instead. */
     fn make_lines(orders: &mpsc::Receiver<Order>, made: &mpsc::Sender<Signal>, stops: &AtomicU64) {
@@ -589,9 +705,8 @@ mod imp {
             if order.stops != stops.load(Ordering::Relaxed) {
                 continue;
             }
-            let audio = maker.make(&order.text, &order.delivery);
-            let answer = Signal::Made { line, audio };
-            if made.send(answer).is_err() {
+            let sound = maker.make(&order.text, &order.delivery);
+            if made.send(Signal::Made { line, sound }).is_err() {
                 return;
             }
         }
@@ -614,34 +729,50 @@ mod imp {
             }
         }
 
-        fn make(&mut self, text: &str, delivery: &Delivery) -> Option<Vec<u8>> {
-            let own = wants_own(delivery);
-            if own {
-                let started = std::time::Instant::now();
+        fn make(&mut self, text: &str, delivery: &Delivery) -> Option<Sound> {
+            let started = Instant::now();
+            if wants_own(delivery) {
                 if let Some(engine) = self.engine() {
                     match engine.speak(text, &delivery.voice, delivery.rate as f32) {
                         Ok(speech) => {
-                            let elapsed = started.elapsed();
-                            let audio_ms = speech.samples.len() as u64 * 1000
-                                / u64::from(speech.sample_rate.max(1));
+                            let sound = Sound {
+                                samples: speech.samples,
+                                rate: speech.sample_rate,
+                                making: started.elapsed(),
+                            };
                             // Above 1.0 the voice is made slower than it plays.
-                            let realtime = elapsed.as_millis() as f64 / audio_ms.max(1) as f64;
+                            let realtime = sound.making.as_secs_f32() / sound.secs().max(0.001);
                             tracing::info!(
                                 characters = text.chars().count(),
-                                elapsed_ms = elapsed.as_millis(),
-                                audio_ms,
+                                elapsed_ms = sound.making.as_millis(),
+                                audio_ms = (sound.secs() * 1000.0) as u64,
                                 realtime = format!("{realtime:.2}"),
                                 "made a spoken line"
                             );
-                            return Some(dendri_voice::wav(&speech.samples, speech.sample_rate));
+                            return Some(sound);
                         }
                         Err(error) => tracing::warn!(%error, "Dendri's voice could not say a line"),
                     }
                 }
             }
-            let system = if own { "" } else { delivery.voice.as_str() };
-            match self.system_line(text, system, delivery.rate) {
-                Ok(audio) => Some(audio),
+            let system = if wants_own(delivery) {
+                ""
+            } else {
+                delivery.voice.as_str()
+            };
+            let made = self
+                .system_line(text, system, delivery.rate)
+                .map_err(|error| error.to_string())
+                .and_then(|wav| {
+                    decode_wav(&wav)
+                        .ok_or_else(|| "Windows' voice made sound Dendri cannot read".to_owned())
+                });
+            match made {
+                Ok((samples, rate)) => Some(Sound {
+                    samples,
+                    rate,
+                    making: started.elapsed(),
+                }),
                 Err(error) => {
                     tracing::warn!(%error, "could not speak a line");
                     None
@@ -758,86 +889,160 @@ mod tests {
         assert_eq!(slow.clamped().volume, 0.0);
     }
 
+    fn sound(samples: usize, rate: u32, making_ms: u64) -> Sound {
+        Sound {
+            samples: vec![0.1; samples],
+            rate,
+            making: std::time::Duration::from_millis(making_ms),
+        }
+    }
+
     #[test]
     fn lines_play_in_order_once_made_and_failed_ones_are_skipped() {
         let mut queue = Queue::default();
-        let first = queue.push(1.0);
-        let second = queue.push(0.5);
-        let third = queue.push(0.8);
-        queue.fill(second, Some(vec![2]));
+        let first = queue.push(1.0, 10);
+        let second = queue.push(0.5, 20);
+        let third = queue.push(0.8, 30);
+        assert_eq!(queue.waiting_chars(), 60);
+        assert_eq!(queue.chars(second), Some(20));
+        queue.fill(second, Some(sound(2, 24_000, 1)));
         assert_eq!(
             queue.next_ready(),
             None,
             "the first line is still being made"
         );
+        assert_eq!(queue.next_rate(), None);
         queue.fill(first, None);
-        assert_eq!(
-            queue.next_ready(),
-            Some((vec![2], 0.5)),
-            "a failed line is skipped"
-        );
+        assert_eq!(queue.next_rate(), Some(24_000), "a failed line is skipped");
+        assert_eq!(queue.next_ready(), Some((sound(2, 24_000, 1), 0.5)));
         assert_eq!(queue.next_ready(), None);
-        queue.fill(third, Some(vec![3]));
-        queue.fill(99, Some(vec![9]));
-        assert_eq!(queue.next_ready(), Some((vec![3], 0.8)));
+        queue.fill(third, Some(sound(3, 22_050, 1)));
+        queue.fill(99, Some(sound(9, 1, 1)));
+        assert_eq!(queue.chars(99), None, "dropped lines are ignored");
+        assert_eq!(queue.next_ready(), Some((sound(3, 22_050, 1), 0.8)));
         assert!(queue.is_empty());
     }
 
     #[test]
-    fn long_lines_are_cut_after_clause_marks_and_short_ones_stay_whole() {
-        assert_eq!(pieces("  Done.  ", FIRST_PIECE_CHARS), ["Done."]);
+    fn sentences_stay_whole_and_only_very_long_ones_are_cut() {
+        assert_eq!(pieces("  Done.  "), ["Done."]);
         let line = "I opened the settings page for you, found the display section, \
                     and turned the night light on so the screen is warmer tonight.";
-        assert_eq!(pieces(line, PIECE_CHARS), [line]);
-        let cut = pieces(line, 60);
-        assert_eq!(cut[0], "I opened the settings page for you,");
+        assert_eq!(pieces(line), [line], "commas no longer cut a sentence");
+        let long = format!("{line} {line} {line}").replace(". ", ", ");
+        let cut = pieces(&long);
         assert!(cut.len() >= 2);
-        assert_eq!(cut.join(" "), line);
+        assert_eq!(cut.join(" "), long);
         for piece in &cut {
-            assert!(piece.chars().count() >= MIN_PIECE_CHARS, "{piece:?}");
+            let length = piece.chars().count();
+            assert!(
+                (MIN_PIECE_CHARS..=PIECE_CHARS).contains(&length),
+                "{piece:?}"
+            );
         }
-    }
-
-    #[test]
-    fn the_first_words_come_in_a_short_piece_when_dendri_starts_talking() {
-        let line = "Sure, I can do that for you right now and then tell you what I found.";
-        let cut = pieces(line, FIRST_PIECE_CHARS);
-        assert!(cut[0].chars().count() <= FIRST_PIECE_CHARS, "{cut:?}");
-        assert_eq!(cut.join(" "), line);
-    }
-
-    #[test]
-    fn a_line_without_marks_is_cut_at_spaces_and_never_mid_word() {
-        let words = "word ".repeat(60);
-        let cut = pieces(&words, FIRST_PIECE_CHARS);
-        assert!(cut[0].chars().count() <= FIRST_PIECE_CHARS);
-        assert!(cut[1].chars().count() <= SECOND_PIECE_CHARS);
-        assert!(cut
-            .iter()
-            .all(|piece| piece.split(' ').all(|w| w == "word")));
-        assert_eq!(cut.join(" "), words.trim());
-        let one_word = "a".repeat(200);
-        assert_eq!(
-            pieces(&one_word, FIRST_PIECE_CHARS),
-            std::slice::from_ref(&one_word)
+        assert!(
+            cut[0].ends_with(','),
+            "long sentences are cut after a clause mark"
         );
     }
 
     #[test]
-    fn numbers_with_commas_are_not_cut() {
-        let line = format!("{} 1,000,000 dollars were moved.", "Exactly ".repeat(7));
-        assert!(pieces(&line, FIRST_PIECE_CHARS)
+    fn a_line_without_marks_is_cut_at_spaces_and_never_mid_word() {
+        let words = "word ".repeat(120);
+        let cut = pieces(&words);
+        assert!(cut.iter().all(|piece| piece.chars().count() <= PIECE_CHARS));
+        assert!(cut
             .iter()
-            .all(|piece| !piece.starts_with("000")));
+            .all(|piece| piece.split(' ').all(|w| w == "word")));
+        assert_eq!(cut.join(" "), words.trim());
+        let one_word = "a".repeat(400);
+        assert_eq!(pieces(&one_word), std::slice::from_ref(&one_word));
+    }
+
+    #[test]
+    fn a_fast_computer_starts_at_once_and_a_slow_one_waits_just_enough() {
+        let fast = Pace {
+            making_per_sec: 0.5,
+            secs_per_char: 0.07,
+        };
+        assert!(fast.can_start(1.0, 1000));
+        assert!(!fast.can_start(0.0, 0), "nothing made, nothing to play");
+        let slow = Pace {
+            making_per_sec: 1.5,
+            secs_per_char: 0.1,
+        };
+        // 100 characters still to make are 10 seconds of sound, made in 15: 5 seconds short.
+        assert!(!slow.can_start(4.0, 100));
+        assert!(slow.can_start(5.3, 100));
+        assert!(
+            slow.can_start(0.5, 0),
+            "the last line plays as soon as it is made"
+        );
+        assert!(
+            slow.can_start(LONGEST_WAIT_SECS, 100_000),
+            "the wait has a limit"
+        );
+    }
+
+    #[test]
+    fn the_pace_learns_from_made_lines() {
+        let mut pace = FIRST_PACE;
+        let line = sound(24_000 * 2, 24_000, 4000);
+        for _ in 0..30 {
+            pace.learn(&line, 25);
+        }
+        assert!((pace.making_per_sec - 2.0).abs() < 0.01);
+        assert!((pace.secs_per_char - 0.08).abs() < 0.001);
+        let before = pace;
+        pace.learn(&sound(0, 24_000, 10), 5);
+        assert_eq!(pace, before, "an empty line teaches nothing");
+    }
+
+    #[test]
+    fn wav_files_are_read_as_mono_samples() {
+        let mut wav = dendri_voice::wav(&[0.5, -0.5, 0.0], 24_000);
+        let (samples, rate) = decode_wav(&wav).expect("Dendri's own WAV reads");
+        assert_eq!(rate, 24_000);
+        assert_eq!(samples.len(), 3);
+        assert!((samples[0] - 0.5).abs() < 0.01 && (samples[1] + 0.5).abs() < 0.01);
+        wav[0] = b'X';
+        assert_eq!(decode_wav(&wav), None);
+        assert_eq!(decode_wav(b"RIFF"), None);
+        let mut stereo = Vec::new();
+        stereo.extend_from_slice(b"RIFF\0\0\0\0WAVEfmt ");
+        stereo.extend_from_slice(&16_u32.to_le_bytes());
+        for value in [1_u16, 2] {
+            stereo.extend_from_slice(&value.to_le_bytes());
+        }
+        stereo.extend_from_slice(&16_000_u32.to_le_bytes());
+        stereo.extend_from_slice(&64_000_u32.to_le_bytes());
+        for value in [4_u16, 16] {
+            stereo.extend_from_slice(&value.to_le_bytes());
+        }
+        stereo.extend_from_slice(b"data");
+        stereo.extend_from_slice(&4_u32.to_le_bytes());
+        for value in [16_384_i16, 0] {
+            stereo.extend_from_slice(&value.to_le_bytes());
+        }
+        let (mono, rate) = decode_wav(&stereo).expect("16-bit stereo reads");
+        assert_eq!(rate, 16_000);
+        assert_eq!(mono, [0.25]);
+    }
+
+    #[test]
+    fn numbers_with_commas_are_not_cut() {
+        let line = format!("{} 1,000,000 dollars were moved.", "Exactly ".repeat(30));
+        assert!(pieces(&line).iter().all(|piece| !piece.starts_with("000")));
     }
 
     #[test]
     fn a_stop_drops_every_waiting_line() {
         let mut queue = Queue::default();
-        let line = queue.push(1.0);
-        queue.push(1.0);
+        let line = queue.push(1.0, 5);
+        queue.push(1.0, 5);
         queue.clear();
-        queue.fill(line, Some(vec![1]));
+        queue.fill(line, Some(sound(1, 24_000, 1)));
+        assert_eq!(queue.chars(line), None);
         assert!(queue.is_empty());
         assert_eq!(queue.next_ready(), None);
     }

@@ -2,6 +2,7 @@
 use dendri_desktop::speaker::{voices, VoiceInfo};
 use egui::{ComboBox, Slider, Ui};
 
+use crate::hearing_download::HearingState;
 use crate::narrator::{SpeakReplies, SpeechSettings, LIMIT_RANGE, RATE_RANGE};
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::widgets::{self, Tone};
@@ -45,7 +46,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Dendri replies with",
-            "Text only keeps Dendri quiet and shows everything in its bubbles.",
+            "Voice only speaks answers without a bubble, which still shows for code, tables, links and long answers. Text only keeps Dendri quiet.",
             |ui| {
                 widgets::segmented(
                     ui,
@@ -53,6 +54,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                     &mut when,
                     &[
                         (SpeakReplies::Always, "Voice and text"),
+                        (SpeakReplies::VoiceOnly, "Voice only"),
                         (SpeakReplies::Never, "Text only"),
                     ],
                 )
@@ -70,6 +72,56 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         if widgets::pill_button(ui, look, "Hear a sample", Some("mic"), Tone::Dark).clicked() {
             page.command(Command::SpeakSample);
         }
+    });
+    ui.add_space(look.theme.spacing.loose);
+    hearing(ui, page);
+}
+
+/// The larger recognizer: download it, watch it arrive, or remove it.
+fn hearing(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    let Some((name, bytes)) = page.hearing.model() else {
+        return;
+    };
+    let megabytes = bytes / 1_000_000;
+    let state = page.hearing.state();
+    let help = match &state {
+        HearingState::Ready => format!(
+            "{name} is in use. It hears every language much better than the built-in recognizer, and takes a little longer to make out what you said."
+        ),
+        HearingState::Failed(problem) => format!("The download stopped: {problem}"),
+        _ => format!(
+            "Dendri understands every language with its built-in recognizer, best in English. {name} hears the others much better. It's a {megabytes} MB download."
+        ),
+    };
+    widgets::card(ui, look, |ui| {
+        widgets::heading(ui, look, "Hearing");
+        ui.add_space(look.theme.spacing.normal);
+        widgets::setting_row(ui, look, "Better hearing in every language", &help, |ui| {
+            match state {
+                HearingState::Unavailable => {}
+                HearingState::Missing | HearingState::Failed(_) => {
+                    if widgets::pill_button(ui, look, "Download", None, Tone::Dark).clicked() {
+                        page.command(Command::DownloadHearing);
+                    }
+                }
+                HearingState::Downloading { done, total } => {
+                    let percent = done.saturating_mul(100) / total.max(1);
+                    if widgets::pill_button(ui, look, "Cancel", None, Tone::Raised).clicked() {
+                        page.command(Command::CancelHearing);
+                    }
+                    ui.label(format!("{percent}%"));
+                    // The progress only moves while the page is drawn again.
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                HearingState::Ready => {
+                    if widgets::pill_button(ui, look, "Remove", None, Tone::Raised).clicked() {
+                        page.command(Command::RemoveHearing);
+                    }
+                }
+            }
+        });
     });
 }
 

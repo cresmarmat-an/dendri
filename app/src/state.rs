@@ -270,6 +270,8 @@ pub struct Conversation {
     pub overhearing: bool,
     /// What Dendri pointed at this run, oldest first, for the pointer layer.
     pub marks: Vec<ShownMark>,
+    /// What the user typed and sent while this run worked, oldest first.
+    pub added: Vec<String>,
 }
 
 impl Conversation {
@@ -287,6 +289,7 @@ impl Conversation {
         self.usage_notice = None;
         self.glimpse = None;
         self.marks.clear();
+        self.added.clear();
         self.run += 1;
         self.cancel = Some(cancel);
     }

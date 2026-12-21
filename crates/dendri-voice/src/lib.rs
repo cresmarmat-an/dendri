@@ -2,7 +2,8 @@
     Dendri's own voice and hearing, which run offline with nothing to install.
     English text becomes phonemes through the pronunciation dictionaries the
     Kokoro model was trained with, and the Kokoro model (Apache-2.0) turns them
-    into speech. Whisper base (MIT) turns speech back into text. Both run through
+    into speech. Whisper base (MIT) turns speech back into text, or Whisper small
+    when the user downloads it. Both run through
     ONNX Runtime (MIT).
 
     Every file they need, and every voice Dendri offers, is listed once in
@@ -19,7 +20,7 @@ mod pack;
 mod runtime;
 
 pub use audio::wav;
-pub use config::{Hearing, VoiceConfig, VoiceEntry};
+pub use config::{Hearing, LargerHearing, VoiceConfig, VoiceEntry};
 pub use engine::{voice_dir, Engine, Speech};
 
 #[derive(Debug, thiserror::Error)]

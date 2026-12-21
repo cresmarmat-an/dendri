@@ -18,6 +18,7 @@ use egui::{
 
 use crate::feed::{FeedMemory, FeedView};
 use crate::look::Look;
+use crate::narrator::SpeechSettings;
 use crate::paint;
 use crate::state::{Conversation, VoiceState};
 use crate::ui_settings::DockSide;
@@ -67,6 +68,8 @@ pub struct PromptView<'a> {
     pub show_glimpse: bool,
     /// A setup problem that stops runs from working, shown until it is fixed.
     pub setup_problem: Option<&'a str>,
+    /// How answers are given, so spoken-only ones stay out of the feed.
+    pub speech: &'a SpeechSettings,
     /// Dendri's window and side, to sit beside it.
     pub anchor: Rect,
     pub side: DockSide,
@@ -244,6 +247,7 @@ impl PromptBar {
             show_glimpse: view.show_glimpse,
             needs_model: view.agent.provider.is_empty() || view.agent.model.is_empty(),
             setup_problem: view.setup_problem,
+            speech: view.speech,
         };
         let feed = &mut self.feed;
         let output = ui
@@ -375,14 +379,18 @@ fn row(
         if voice.on_hover_text(voice_hint).clicked() {
             actions.push(PromptAction::ToggleVoice);
         }
-        let (send_icon, send_tone, hint) = if running {
+        // While Dendri works, typed words turn Stop into Send, which hands them to the run.
+        let stops = running && view.conversation.draft.trim().is_empty();
+        let (send_icon, send_tone, hint) = if stops {
             ("stop", Tone::Dark, "Stop")
+        } else if running {
+            ("send", Tone::Accent, "Add to what Dendri is doing")
         } else {
             ("send", Tone::Accent, "Send")
         };
-        let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, running);
+        let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, stops);
         if send.on_hover_text(hint).clicked() {
-            actions.push(if running {
+            actions.push(if stops {
                 PromptAction::Stop
             } else {
                 PromptAction::Send
@@ -405,7 +413,7 @@ fn row(
         }
         let submitted = field.has_focus()
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
-        if submitted && !running {
+        if submitted {
             actions.push(PromptAction::Send);
         }
     });

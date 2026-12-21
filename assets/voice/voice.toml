@@ -56,8 +56,9 @@ decoder = "whisper-base-decoder.onnx"
 tokens = "whisper-base-tokens.txt"
 decoder_sha256 = "a9836e7b0036524b9bac94673b5940912a41eacfcb641a81535dcc7077f87def"
 half_precision = "textDecoder.token_embedding.weight"
-# Languages Dendri listens for, as Whisper's codes; it picks whichever it hears.
-languages = ["en", "tl"]
+# Languages Dendri listens for, as Whisper's codes, or "all" for every language Whisper
+# knows; it picks whichever it hears.
+languages = ["all"]
 # The longest answer, in tokens, for one stretch of speech.
 max_tokens = 224
 # Above this chance that a stretch holds no speech, it is dropped instead of guessed at.
@@ -75,6 +76,23 @@ lead_in = 0.3
 # A stretch is cut and understood after this long, in seconds, even mid-sentence.
 longest_stretch = 25.0
 
+# Whisper small (MIT), from the same sherpa-onnx export, which hears every language much
+# better than base. It is too large to ship in the zip, so each release carries its two
+# files as they are in the archive, and Dendri downloads them when the user asks in
+# Settings, Voice, checking each against its SHA-256. It reads base's word table.
+[hearing.larger]
+name = "Whisper small"
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2"
+sha256 = "486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6"
+encoder_member = "sherpa-onnx-whisper-small/small-encoder.int8.onnx"
+decoder_member = "sherpa-onnx-whisper-small/small-decoder.int8.onnx"
+encoder = "whisper-small-encoder.onnx"
+encoder_sha256 = "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9"
+encoder_bytes = 112442483
+decoder = "whisper-small-decoder.onnx"
+decoder_sha256 = "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee"
+decoder_bytes = 262226114
+
 # Silence added after punctuation, in seconds.
 [pauses]
 sentence = 0.25
@@ -90,4 +108,15 @@ speed = 1.05
 blend = [
     { voice = "am_eric", weight = 0.55 },
     { voice = "af_heart", weight = 0.45 },
+]
+
+# A calm adult voice built from Kokoro's own male voices, offered beside Dendri.
+[[voices]]
+id = "dendri:warm"
+name = "Warm"
+file = "warm.voice"
+speed = 1.0
+blend = [
+    { voice = "am_michael", weight = 0.6 },
+    { voice = "am_fenrir", weight = 0.4 },
 ]

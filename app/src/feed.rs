@@ -13,6 +13,7 @@ use egui::{
 
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
+use crate::narrator::SpeechSettings;
 use crate::prompt_bar::PromptAction;
 use crate::state::{Conversation, FeedItem, Step, StepState, VoiceState};
 use crate::widgets::{self, BubbleTint, Tone};
@@ -39,6 +40,8 @@ pub struct FeedView<'a> {
     pub needs_model: bool,
     /// A setup problem that stops runs from working, such as a missing helper program.
     pub setup_problem: Option<&'a str>,
+    /// Decides which answers are only spoken, so their bubble stays hidden.
+    pub speech: &'a SpeechSettings,
 }
 
 /// What the feed keeps between frames: the uploaded picture of the screen.
@@ -65,6 +68,10 @@ impl FeedMemory {
         feed.items(ui);
         // Dendri itself shows that it is thinking, so the feed draws no dots for it.
         if conversation.is_running() {
+            // Words typed while Dendri works, so the user sees they reached it.
+            if let Some(added) = conversation.added.last() {
+                feed.note(ui, "added", &format!("Added: {}", added.trim()));
+            }
             if view.show_glimpse {
                 self.live_view(ui, &mut feed);
             }
@@ -164,7 +171,7 @@ impl Feed<'_, '_> {
             .is_running()
             .then(|| conversation.steps().next_back())
             .flatten();
-        let latest = latest_words(conversation);
+        let latest = latest_words(conversation).filter(|(_, text)| !self.view.speech.hides(text));
         if current.is_none() && latest.is_none() {
             return;
         }

@@ -14,7 +14,9 @@
 Dendri lives at the edge of your screen as a little violet vinyl toy with a glowing antenna. Click Dendri, or press
 `Ctrl+Alt+Space`, and a prompt bar opens beside it. Type, paste or say what you want, as long as
 you like: the box grows with your text, Enter sends and Shift+Enter starts a new line, and the
-only limit is your model's own. Copy, cut and paste work in every box in Dendri. The model
+only limit is your model's own. Copy, cut and paste work in every box in Dendri. While Dendri
+works, type more and the Stop button turns into Send: your words go to the task under way with
+its next step, and if it finishes first they become the next request. The model
 you picked looks at the screen, then clicks, types and scrolls until the task is done. After
 every action it looks again, so it can tell whether the click landed and correct course, and
 the bubbles beside the bar stay short: one line for what it is doing now, its answer, the
@@ -66,10 +68,10 @@ not on your `PATH`, set its location in Settings, Models.
 
 ## Control
 
-Dendri controls your computer without asking by default. Terminal commands are the exception:
-each one waits for your yes, with its full text in front of you. Settings, Control has both
-switches, **Act without asking** and **Ask before terminal commands**, plus a time limit after
-which a command and everything it started are stopped. While Dendri drives, a banner says so,
+Dendri controls your computer without asking by default, terminal commands included. Turn off
+**Act without asking** in Settings, Control and every click, keystroke and command waits for your
+yes, with its full text in front of you. Settings, Control also has a time limit after which a
+command and everything it started are stopped. While Dendri drives, a banner says so,
 and pressing `Esc` twice or `Ctrl+Alt+Escape` stops it at once. `Esc` twice works from any app
 while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presses never count.
 Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
@@ -109,9 +111,11 @@ pass straight through all of it and it never takes focus. Screenshots leave Dend
 ## Voice
 
 Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri understands you with its
-own offline recognizer, Whisper base (MIT), which ships in the `voice` folder and handles English
-and Filipino, accents included. Each time you pause, what you said so far is understood and
-handed over. Settings, General can switch to the speech recognition built into Windows, which
+own offline recognizer, Whisper base (MIT), which ships in the `voice` folder and listens for
+every language Whisper knows, English best. **Better hearing in every language** in Settings,
+Voice downloads Whisper small (about 375 MB) from the release, checked against its SHA-256, which
+hears Filipino and other languages much better but takes longer to make out each pause. Each
+time you pause, what you said so far is understood and handed over. Settings, General can switch to the speech recognition built into Windows, which
 Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
 first. While Dendri listens it comes out of the screen edge, leans toward the screen with a hand
@@ -141,21 +145,29 @@ You can also talk without a shortcut. Turn on **Talk without a shortcut** in Set
 then say "Hey Dendri" (or a wake phrase of your own) followed by what you need; a short pause
 ends it, the same as letting go of the key. This is off by default because it keeps the
 microphone open: while it is on, a mic badge sits on Dendri, even when Dendri is tucked into the
-screen edge, and the badge pulses harder while Dendri is taking down your words. What you say
-after the wake phrase goes to Windows' online speech recognition, just like push-to-talk.
+screen edge, and the badge pulses harder while Dendri is taking down your words. Dendri's own
+recognizer listens for the phrase: the first moments of each thing you say are written down
+and compared with it, allowing small slips such as "Dendry", and every check goes to the log
+with what was heard, so a phrase that never wakes Dendri shows why. Windows' recognizer listens
+instead when the `voice` folder is missing or you picked it in Settings, General.
 
 Dendri talks back. Replies are read aloud as they come in, in Dendri's own young voice, while
 Dendri's mouth and antenna move with the sound. The voice runs offline on your PC with no
 account or key: it is the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app,
-reading English through the pronunciation dictionaries it was trained with. A long sentence is
-made in pieces cut at its commas, and the first piece of a reply is kept to a few words, so Dendri
-starts talking after those are ready instead of the whole sentence, and the log gives each piece's making time against its length. The voices that ship
+reading English through the pronunciation dictionaries it was trained with. Each sentence is made
+whole, so it keeps its natural rise and fall, and every sentence plays into one continuous stream
+to the speakers, so there is no gap between them. On a processor that makes the voice slower than
+it plays, Dendri waits before it starts until enough is made to say the rest without stopping,
+learning from each sentence how fast this PC is, and the log gives each sentence's making time
+against its length. The voices that ship
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
 screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
 while the microphone is open, so Dendri never hears itself. Dendri also says the question it asks
-before an action and what went wrong. Settings, Voice picks voice and text or text only, the
-voice, its speed and volume, and has a sample button.
+before an action and what went wrong. Settings, Voice picks voice and text, voice only or text
+only, the voice, its speed and volume, and has a sample button. Voice only speaks answers
+without a bubble; the bubble still shows when part of an answer is not read out, such as code, a
+table, a link or what runs past the spoken length.
 
 Plain requests to open an app, such as "open Spotify" or "buksan mo ang Notepad", Dendri does
 itself the moment it hears them, without asking the model: it finds the app on the Start menu and

@@ -118,8 +118,6 @@ pub struct ControlSettings {
     /** Most controls of the window in use listed with each screenshot, for
     the model to act on exactly by number. 0 lists none. */
     pub controls_listed: usize,
-    /// Terminal commands wait for a yes even when Dendri acts without asking.
-    pub ask_before_commands: bool,
     /// A terminal command is stopped after this many seconds.
     pub command_timeout_secs: u32,
     /// Most characters of a command's output handed back to the model.
@@ -173,7 +171,6 @@ impl Default for ControlSettings {
             settle_ms: 400,
             live_view_edge: 360,
             controls_listed: 150,
-            ask_before_commands: true,
             command_timeout_secs: 120,
             command_output_chars: 12_000,
             include_own_ui_in_screenshots: false,
@@ -199,11 +196,6 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
 }
 
-impl ControlSettings {
-    /// The stored name of `ask_before_commands`; settings saved without it predate the switch.
-    pub const COMMAND_SWITCH: &'static str = "ask_before_commands";
-}
-
 impl SettingsSection for ControlSettings {
     const KEY: &'static str = "control";
 }
@@ -213,22 +205,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_act_freely_but_ask_before_commands() {
+    fn defaults_act_freely() {
         let control = ControlSettings::default();
         assert_eq!(control.mode, ControlMode::Autonomous);
-        assert!(control.ask_before_commands);
         assert!(!control.include_own_ui_in_screenshots);
         assert!(control.borrow_real_pointer);
         assert!(!control.real_input_apps.is_empty());
     }
 
     #[test]
-    fn the_command_switch_is_stored_under_its_name() {
-        let stored = toml::Value::try_from(ControlSettings::default()).unwrap();
-        assert_eq!(
-            stored.get(ControlSettings::COMMAND_SWITCH),
-            Some(&toml::Value::Boolean(true))
-        );
+    fn settings_saved_with_the_old_command_switch_still_load() {
+        let parsed: ControlSettings =
+            toml::from_str("mode = \"autonomous\"\nask_before_commands = true").unwrap();
+        assert_eq!(parsed.mode, ControlMode::Autonomous);
     }
 
     #[test]

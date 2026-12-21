@@ -9,6 +9,8 @@ use tokio::sync::oneshot;
 
 /// Everything background work reports to the UI thread.
 pub enum UiEvent {
+    /// The larger recognizer finished downloading, failed or was cancelled.
+    HearingChanged,
     Status {
         generation: u64,
         provider: String,

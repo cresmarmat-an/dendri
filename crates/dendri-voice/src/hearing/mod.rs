@@ -1,8 +1,9 @@
 /*!
-    Dendri's own hearing: Whisper base, run offline through ONNX Runtime, turns a
-    stretch of speech into text. It listens for the languages `voice.toml` names
-    (English and Filipino) and picks whichever it hears, so an accent or a mix of
-    the two still comes out as words.
+    Dendri's own hearing: Whisper, run offline through ONNX Runtime, turns a
+    stretch of speech into text. It listens for the languages `voice.toml` names,
+    every language Whisper knows unless it says otherwise, and picks whichever it
+    hears. Whisper base ships with Dendri; Whisper small, which hears languages
+    other than English much better, is downloaded when the user asks.
 
     `Recognizer` takes 16 kHz mono audio; finding where speech starts and stops,
     and recording it, happen in the app.
@@ -10,7 +11,7 @@
 
 mod mel;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use ort::session::Session;
@@ -21,6 +22,8 @@ use crate::{runtime, voice_dir, VoiceError};
 
 pub use mel::SAMPLE_RATE;
 
+/// Listed in `languages` to listen for every language the model knows.
+pub const ALL_LANGUAGES: &str = "all";
 /// Model input and output names.
 const MEL_INPUT: &str = "mel";
 const TOKENS_INPUT: &str = "tokens";
@@ -79,12 +82,42 @@ pub fn hearing_dir(config: &VoiceConfig) -> Option<PathBuf> {
 }
 
 impl Recognizer {
+    /// Loads Whisper base from the voice folder.
     pub fn load() -> Result<Self, VoiceError> {
         let config = VoiceConfig::built_in()?;
         let dir = hearing_dir(&config).ok_or(VoiceError::NotInstalled)?;
+        let hearing = &config.hearing;
+        let (encoder, decoder) = (dir.join(&hearing.encoder), dir.join(&hearing.decoder));
+        Self::load_from(&config, &dir, &encoder, &decoder, "Whisper base")
+    }
+
+    /** Loads the larger recognizer from `larger_dir`, where it was downloaded,
+    with the runtime and word table from the voice folder. */
+    pub fn load_larger(larger_dir: &Path) -> Result<Self, VoiceError> {
+        let config = VoiceConfig::built_in()?;
+        let dir = hearing_dir(&config).ok_or(VoiceError::NotInstalled)?;
+        let larger =
+            config.hearing.larger.clone().ok_or_else(|| {
+                VoiceError::Config("voice.toml names no larger recognizer".into())
+            })?;
+        let encoder = larger_dir.join(&larger.encoder);
+        let decoder = larger_dir.join(&larger.decoder);
+        if !encoder.is_file() || !decoder.is_file() {
+            return Err(VoiceError::NotInstalled);
+        }
+        Self::load_from(&config, &dir, &encoder, &decoder, &larger.name)
+    }
+
+    fn load_from(
+        config: &VoiceConfig,
+        dir: &Path,
+        encoder: &Path,
+        decoder: &Path,
+        name: &str,
+    ) -> Result<Self, VoiceError> {
         let hearing = config.hearing.clone();
-        let encoder = runtime::open(&config, &dir, &hearing.encoder)?;
-        let decoder = runtime::open(&config, &dir, &hearing.decoder)?;
+        let encoder = runtime::open(config, dir, encoder)?;
+        let decoder = runtime::open(config, dir, decoder)?;
         let layout = Layout::read(&encoder, &hearing.languages)?;
         let text = std::fs::read_to_string(dir.join(&hearing.tokens)).map_err(|source| {
             VoiceError::File {
@@ -93,7 +126,11 @@ impl Recognizer {
             }
         })?;
         let words = read_words(&text)?;
-        tracing::info!(languages = ?hearing.languages, "Dendri's hearing is ready");
+        tracing::info!(
+            model = name,
+            languages = layout.languages.len(),
+            "Dendri's hearing is ready"
+        );
         Ok(Self {
             config: hearing,
             encoder,
@@ -111,6 +148,17 @@ impl Recognizer {
     /** Understands up to 30 seconds of 16 kHz mono audio. A stretch the model
     judges to hold no speech comes back with empty text. */
     pub fn understand(&mut self, audio: &[f32]) -> Result<Understood, VoiceError> {
+        self.understand_in(audio, None)
+    }
+
+    /** Like `understand`, but writes down what it hears in `language`, a
+    Whisper code such as "en", when the model knows it, instead of the
+    language it finds likeliest. */
+    pub fn understand_in(
+        &mut self,
+        audio: &[f32],
+        language: Option<&str>,
+    ) -> Result<Understood, VoiceError> {
         let features = self.mel.features(audio);
         let mel = Tensor::from_array(([1_usize, mel::BANDS, mel::FRAMES], features))?;
         let mut outputs = self.encoder.run(ort::inputs![MEL_INPUT => mel])?;
@@ -122,7 +170,7 @@ impl Recognizer {
         // The first step finds the language and whether anything was said at all.
         let mut step = Step::new(&self.layout, cross_k, cross_v)?;
         let first = step.run(&mut self.decoder, &[self.layout.start])?;
-        let language = self.pick_language(&first);
+        let language = self.pick_language(&first, language);
         if chance(&first, self.layout.no_speech) > self.config.no_speech {
             return Ok(Understood {
                 text: String::new(),
@@ -155,8 +203,16 @@ impl Recognizer {
         })
     }
 
-    /// The listened-for language the model finds likeliest.
-    fn pick_language(&self, logits: &[f32]) -> (String, i64) {
+    /// `wanted` when it is listened for, else the listened-for language the model finds likeliest.
+    fn pick_language(&self, logits: &[f32], wanted: Option<&str>) -> (String, i64) {
+        if let Some(found) = wanted.and_then(|code| {
+            self.layout
+                .languages
+                .iter()
+                .find(|(known, _)| known == code)
+        }) {
+            return found.clone();
+        }
         self.layout
             .languages
             .iter()
@@ -254,10 +310,14 @@ impl Layout {
             .zip(tokens.split(','))
             .filter_map(|(code, token)| Some((code.trim().to_owned(), token.trim().parse().ok()?)))
             .collect();
-        let languages: Vec<(String, i64)> = listened
-            .iter()
-            .filter_map(|code| all.iter().find(|(known, _)| known == code).cloned())
-            .collect();
+        let languages: Vec<(String, i64)> = if listened.iter().any(|code| code == ALL_LANGUAGES) {
+            all
+        } else {
+            listened
+                .iter()
+                .filter_map(|code| all.iter().find(|(known, _)| known == code).cloned())
+                .collect()
+        };
         if languages.is_empty() {
             return Err(VoiceError::Config(format!(
                 "the recognizer knows none of the languages {listened:?}"

@@ -11,6 +11,7 @@ tools/voice/requirements.txt; everything else uses only the Python standard libr
     python tools/voice/fetch.py                 # into assets/voice, for this system
     python tools/voice/fetch.py --os windows --into dist/voice
     python tools/voice/fetch.py --packs         # rebuild the voice packs
+    python tools/voice/fetch.py --larger-hearing dist   # Whisper small, for a release
 """
 
 import argparse
@@ -87,6 +88,24 @@ def hearing_files(config: dict, cache: Path, into: Path) -> None:
     (into / hearing["decoder"]).write_bytes(decoder)
 
 
+def larger_hearing_files(config: dict, cache: Path, into: Path) -> None:
+    """Whisper small's encoder and decoder as they are in the archive, for Dendri to download."""
+    larger = config["hearing"]["larger"]
+    archive = download(larger["url"], larger["sha256"], cache)
+    into.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tarred:
+        for part in ("encoder", "decoder"):
+            extracted = tarred.extractfile(larger[f"{part}_member"])
+            if extracted is None:
+                sys.exit(f"{larger[f'{part}_member']} is not a file in {larger['url']}")
+            data = extracted.read()
+            found = hashlib.sha256(data).hexdigest()
+            if found != larger[f"{part}_sha256"] or len(data) != larger[f"{part}_bytes"]:
+                sys.exit(f"Whisper small's {part} has SHA-256 {found}, expected {larger[f'{part}_sha256']}")
+            (into / larger[part]).write_bytes(data)
+    print(f"Whisper small is in {into}")
+
+
 def half_precision(model: bytes, weight: str) -> bytes:
     """Stores one weight of an ONNX model at half precision, cast back to full on load."""
     import numpy
@@ -142,11 +161,15 @@ def main() -> None:
     parser.add_argument("--into", type=Path, default=ASSETS, help="the voice folder to fill")
     parser.add_argument("--cache", type=Path, default=ASSETS / "downloads")
     parser.add_argument("--packs", action="store_true", help="rebuild the voice packs in assets/voice")
+    parser.add_argument("--larger-hearing", type=Path, help="put Whisper small's files in this folder")
     args = parser.parse_args()
 
     config = tomllib.loads((ASSETS / "voice.toml").read_text(encoding="utf-8"))
     if args.packs:
         build_packs(config, args.cache)
+        return
+    if args.larger_hearing:
+        larger_hearing_files(config, args.cache, args.larger_hearing.resolve())
         return
 
     into = args.into.resolve()

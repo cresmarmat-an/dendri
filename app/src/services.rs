@@ -20,6 +20,7 @@ use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::{Notifier, UiApproval, UiEvent};
+use crate::hearing_download::HearingDownload;
 
 /// Worker threads for provider calls and the bridge. Most of the time they sleep on I/O.
 const WORKER_THREADS: usize = 2;
@@ -202,6 +203,20 @@ impl Services {
     /// Tells tool calls whether the user is still speaking, so actions wait for the rest.
     pub fn set_talking(&self, talking: bool) {
         self.executor.set_talking(talking);
+    }
+
+    /// Downloads the larger recognizer in the background, unless it is under way or done.
+    pub fn download_hearing(&self, download: &HearingDownload) {
+        let Some(cancel) = download.begin() else {
+            return;
+        };
+        let download = download.clone();
+        let http = self.context.http.clone();
+        let notifier = self.notifier.clone();
+        self.runtime.spawn(async move {
+            download.run(http, cancel).await;
+            notifier.send(UiEvent::HearingChanged);
+        });
     }
 
     /// Passes words said during a run to the model with its next tool result.

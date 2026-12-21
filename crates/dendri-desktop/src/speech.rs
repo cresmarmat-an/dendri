@@ -1,19 +1,22 @@
 /*!
-    Dictation and the wake phrase. Dictation uses Dendri's own offline recognizer
+    Dictation and the wake phrase. Both use Dendri's own offline recognizer
     (Whisper, from `dendri_voice`) when its files are installed beside the app, and
     the speech recognizer that ships with Windows otherwise, or when the user picks
-    it. The wake phrase always uses Windows' recognizer, which matches a fixed list.
-    Other systems report that voice is not available yet.
+    it. Other systems report that voice is not available yet.
 
     A `Listener` runs on its own thread from `start` until `finish`, or until the
     user has been quiet for its silence limit, reporting words as they are
     recognized and everything said once it stops.
 
     A `WakeWatch` listens for a short wake phrase only, so the user can start
-    talking to Dendri without a shortcut. It matches the phrase against a fixed
-    list instead of dictating, and reports nothing else it hears.
+    talking to Dendri without a shortcut. With Dendri's own recognizer it writes
+    down the start of each stretch of speech and compares it with the phrase,
+    allowing for small slips such as "Dendry"; Windows' recognizer matches the
+    phrase against a fixed list. Every check is logged, so a phrase that is
+    never heard shows why.
 */
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -36,10 +39,29 @@ pub enum Recognizer {
     Windows,
 }
 
-/// Dendri's recognizer, loaded once and kept, since loading takes a moment.
-static WHISPER: Mutex<Option<Whisper>> = Mutex::new(None);
+/** Dendri's recognizer, loaded once and kept, since loading takes a moment,
+with the choice it was loaded for. */
+static WHISPER: Mutex<Option<Loaded>> = Mutex::new(None);
+/// The folder of the larger recognizer the user downloaded, while it should be used.
+static LARGER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The recognizer that is loaded and the larger recognizer's folder it came from, if any.
+struct Loaded {
+    whisper: Whisper,
+    larger: Option<PathBuf>,
+}
 /// How long the listener waits for sound before checking whether to stop.
 const SOUND_WAIT: Duration = Duration::from_millis(50);
+/// Seconds at the start of each stretch of speech checked for the wake phrase.
+const WAKE_CLIP_SECS: f32 = 2.5;
+/// The language the wake phrase is written down in, so it comes out in letters the phrase uses.
+const WAKE_LANGUAGE: &str = "en";
+/// One slip is allowed for every this many letters of the wake phrase.
+const WAKE_SLIP_EVERY: usize = 4;
+/// The phrase may start this many words into what was heard, after an "um" or "okay".
+const WAKE_START_WORDS: usize = 3;
+/// Most characters of a wake check written to the log.
+const WAKE_LOG_CHARS: usize = 60;
 
 /// What the listener heard, sent from its own thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,14 +241,34 @@ pub fn prepare_hearing() {
     }
 }
 
-/// Fills `slot` with the recognizer if it is empty; false when it cannot load.
-fn load_whisper(slot: &mut Option<Whisper>) -> bool {
-    if slot.is_some() {
+/** Has Dendri's own recognizer use the larger model in `dir`, or Whisper base
+with `None`. The change applies the next time it listens. */
+pub fn use_larger_hearing(dir: Option<PathBuf>) {
+    match LARGER.lock() {
+        Ok(mut larger) => *larger = dir,
+        Err(error) => tracing::warn!(%error, "could not change Dendri's hearing"),
+    }
+}
+
+/** Fills `slot` with the recognizer if it is empty or was loaded for another
+choice; false when it cannot load. A larger model that fails to load falls
+back to Whisper base. */
+fn load_whisper(slot: &mut Option<Loaded>) -> bool {
+    let larger = LARGER.lock().ok().and_then(|larger| larger.clone());
+    if slot.as_ref().is_some_and(|loaded| loaded.larger == larger) {
         return true;
     }
-    match Whisper::load() {
+    *slot = None;
+    let loaded = match &larger {
+        Some(dir) => Whisper::load_larger(dir).or_else(|error| {
+            tracing::warn!(%error, "the larger recognizer did not load; using Whisper base");
+            Whisper::load()
+        }),
+        None => Whisper::load(),
+    };
+    match loaded {
         Ok(whisper) => {
-            *slot = Some(whisper);
+            *slot = Some(Loaded { whisper, larger });
             true
         }
         Err(error) => {
@@ -272,7 +314,7 @@ fn listen_own(
     if !load_whisper(&mut slot) {
         return Own::Unavailable;
     }
-    let Some(whisper) = slot.as_mut() else {
+    let Some(Loaded { whisper, .. }) = slot.as_mut() else {
         return Own::Unavailable;
     };
     tracing::info!("listening with Dendri's own recognizer");
@@ -380,16 +422,28 @@ pub struct WakeWatch {
 }
 
 impl WakeWatch {
-    /** Starts listening for any of `phrases`. Each match calls `sink` with `Ok`;
-    a problem calls it with `Err` and ends the watch. */
-    pub fn start(phrases: Vec<String>, sink: WakeSink) -> Self {
+    /** Starts listening for any of `phrases` with `recognizer`. Each match calls
+    `sink` with `Ok`; a problem calls it with `Err` and ends the watch. */
+    pub fn start(phrases: Vec<String>, sink: WakeSink, recognizer: Recognizer) -> Self {
         let (stop, signals) = mpsc::channel();
         let thread_sink = Arc::clone(&sink);
         let ended = stop.clone();
         let spawned = thread::Builder::new()
             .name("dendri-wake".into())
             .spawn(move || {
-                if let Err(problem) = imp::wake(&phrases, &thread_sink, &signals, ended) {
+                let own = match recognizer {
+                    Recognizer::Dendri => wake_own(&phrases, &thread_sink, &signals),
+                    Recognizer::Windows => Own::Unavailable,
+                };
+                let result = match own {
+                    Own::Heard(result) => result.map(drop),
+                    Own::Unavailable => {
+                        tracing::info!(phrases = ?phrases, "waiting for the wake phrase with Windows speech recognition");
+                        imp::wake(&phrases, &thread_sink, &signals, ended)
+                    }
+                };
+                if let Err(problem) = result {
+                    tracing::warn!(problem = %problem.message(), "the wake phrase watch stopped");
                     thread_sink(Err(problem));
                 }
             });
@@ -407,6 +461,136 @@ impl Drop for WakeWatch {
             let _ = stop.send(WakeSignal::Stop);
         }
     }
+}
+
+/** Waits for the wake phrase with Dendri's own recognizer until the watch is
+dropped: the start of each stretch of speech is written down in English and
+compared with `phrases`. */
+fn wake_own(phrases: &[String], sink: &WakeSink, signals: &mpsc::Receiver<WakeSignal>) -> Own {
+    let Ok(config) = VoiceConfig::built_in() else {
+        return Own::Unavailable;
+    };
+    if hearing::hearing_dir(&config).is_none() {
+        return Own::Unavailable;
+    }
+    let loaded = WHISPER.lock().is_ok_and(|mut slot| load_whisper(&mut slot));
+    if !loaded {
+        return Own::Unavailable;
+    }
+    let (sound, recorded) = mpsc::channel::<Vec<f32>>();
+    let recording = match Recording::start(Box::new(move |samples| {
+        // The watch may have stopped already, which is fine.
+        let _ = sound.send(samples.to_vec());
+    })) {
+        Ok(recording) => recording,
+        Err(error) => {
+            tracing::warn!(%error, "the wake phrase watch could not record from the microphone");
+            return Own::Heard(Err(match error {
+                RecordingError::NoMicrophone | RecordingError::Blocked => {
+                    VoiceProblem::MicrophoneBlocked
+                }
+                RecordingError::Other(detail) => VoiceProblem::Other(detail),
+            }));
+        }
+    };
+    tracing::info!(phrases = ?phrases, "waiting for the wake phrase with Dendri's own recognizer");
+    let mut stretches = Stretches::new(stretch_rules(&config.hearing));
+    loop {
+        match signals.try_recv() {
+            Ok(WakeSignal::Stop) | Err(mpsc::TryRecvError::Disconnected) => break,
+            Ok(WakeSignal::Ended(_)) | Err(mpsc::TryRecvError::Empty) => {}
+        }
+        match recorded.recv_timeout(SOUND_WAIT) {
+            Ok(samples) => {
+                for stretch in stretches.push(&samples) {
+                    if check_wake(&stretch, phrases) {
+                        sink(Ok(()));
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    drop(recording);
+    tracing::info!("stopped waiting for the wake phrase");
+    Own::Heard(Ok(String::new()))
+}
+
+/// Writes down the start of one stretch of speech and says whether it begins with a wake phrase.
+fn check_wake(stretch: &[f32], phrases: &[String]) -> bool {
+    let clip = (WAKE_CLIP_SECS * hearing::SAMPLE_RATE as f32) as usize;
+    let start = &stretch[..stretch.len().min(clip)];
+    let Ok(mut slot) = WHISPER.lock() else {
+        return false;
+    };
+    let Some(Loaded { whisper, .. }) = slot.as_mut() else {
+        return false;
+    };
+    let started = Instant::now();
+    let heard = match whisper.understand_in(start, Some(WAKE_LANGUAGE)) {
+        Ok(understood) => understood.text,
+        Err(error) => {
+            tracing::warn!(%error, "could not check a stretch of speech for the wake phrase");
+            return false;
+        }
+    };
+    let matched = phrases
+        .iter()
+        .any(|phrase| says_wake_phrase(&heard, phrase));
+    tracing::info!(
+        heard = %heard.chars().take(WAKE_LOG_CHARS).collect::<String>(),
+        matched,
+        seconds = start.len() as f32 / hearing::SAMPLE_RATE as f32,
+        elapsed_ms = started.elapsed().as_millis(),
+        "checked for the wake phrase"
+    );
+    matched
+}
+
+/** Whether `heard` says `phrase` near its start, allowing small slips in
+spelling and spacing, such as "Hey, Dendry!" for "Hey Dendri". */
+pub fn says_wake_phrase(heard: &str, phrase: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let wanted: String = words(phrase).concat();
+    let count = words(phrase).len();
+    if wanted.is_empty() {
+        return false;
+    }
+    let heard = words(heard);
+    let allowed = (wanted.chars().count() / WAKE_SLIP_EVERY).max(1);
+    let starts = heard.len().min(WAKE_START_WORDS);
+    (0..starts).any(|start| {
+        (count.saturating_sub(1).max(1)..=count + 1).any(|length| {
+            let end = (start + length).min(heard.len());
+            let joined: String = heard[start..end].concat();
+            edits(&joined, &wanted) <= allowed
+        })
+    })
+}
+
+/// How many single-letter changes turn `a` into `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, &left) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &right) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(left != right));
+            diagonal = above;
+        }
+    }
+    row[b.len()]
 }
 
 /// Joins recognized phrases with single spaces.
@@ -791,6 +975,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_wake_phrase_is_heard_through_small_slips() {
+        for heard in [
+            "Hey Dendri.",
+            "Hey, Dendry!",
+            "hey dendree",
+            "Hey Den Dri, open Chrome.",
+            "Okay, hey Dendri",
+            "Hay Dendri",
+        ] {
+            assert!(says_wake_phrase(heard, "Hey Dendri"), "{heard:?}");
+        }
+        for heard in [
+            "Hey Denver.",
+            "Hey, Andrea!",
+            "The weather is nice today, hey Dendri",
+            "",
+        ] {
+            assert!(!says_wake_phrase(heard, "Hey Dendri"), "{heard:?}");
+        }
+        assert!(!says_wake_phrase("anything", "  "));
+        assert!(says_wake_phrase("Dendri!", "Dendri"));
+    }
+
+    #[test]
+    fn edits_count_single_letter_changes() {
+        assert_eq!(edits("dendri", "dendri"), 0);
+        assert_eq!(edits("dendry", "dendri"), 1);
+        assert_eq!(edits("", "abc"), 3);
+        assert_eq!(edits("kitten", "sitting"), 3);
+    }
+
+    #[test]
     fn phrases_join_with_single_spaces() {
         let phrases = vec!["open notepad ".to_owned(), String::new()];
         assert_eq!(
@@ -834,7 +1050,7 @@ mod tests {
         let sink: WakeSink = Arc::new(move |result| {
             let _ = sender.send(result);
         });
-        let watch = WakeWatch::start(vec!["Hey Dendri".into()], sink);
+        let watch = WakeWatch::start(vec!["Hey Dendri".into()], sink, Recognizer::Windows);
         let result = receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("the watch reports");

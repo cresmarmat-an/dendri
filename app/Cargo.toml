@@ -18,6 +18,9 @@ dendri-agent.workspace = true
 dendri-core.workspace = true
 dendri-desktop.workspace = true
 dendri-mascot.workspace = true
+# Which larger recognizer to download, and checking it arrived whole.
+dendri-voice.workspace = true
+sha2.workspace = true
 eframe.workspace = true
 egui.workspace = true
 global-hotkey.workspace = true

@@ -38,7 +38,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Act without asking",
-            "Dendri clicks, types, drags and opens apps on its own. Off means it asks before each of those.",
+            "Dendri clicks, types, drags, opens apps and runs terminal commands on its own. Off means it asks before each of those.",
             |ui| widgets::toggle(ui, look, &mut acts_freely),
         );
         control.mode = if acts_freely {
@@ -46,13 +46,6 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         } else {
             ControlMode::Ask
         };
-        widgets::setting_row(
-            ui,
-            look,
-            "Ask before terminal commands",
-            "Dendri shows the exact command and waits for your yes before running it, even while acting without asking.",
-            |ui| widgets::toggle(ui, look, &mut control.ask_before_commands),
-        );
         widgets::setting_row(
             ui,
             look,

@@ -34,6 +34,11 @@ pub enum Command {
     ReloadLook,
     /// Read a short line aloud in the chosen voice.
     SpeakSample,
+    /// Download the larger recognizer, or stop that download.
+    DownloadHearing,
+    CancelHearing,
+    /// Delete the larger recognizer, so Dendri hears with the built-in one again.
+    RemoveHearing,
     Quit,
 }
 
@@ -49,6 +54,8 @@ pub struct PageContext<'a> {
     pub memory: &'a dendri_agent::Memory,
     /// The running conversation, which Start fresh clears.
     pub history: &'a dendri_agent::History,
+    /// The larger recognizer and its download.
+    pub hearing: &'a crate::hearing_download::HearingDownload,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.
     pub bridge_error: Option<&'a str>,
     pub commands: &'a mut Vec<Command>,

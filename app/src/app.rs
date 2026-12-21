@@ -11,13 +11,14 @@ use dendri_agent::{
     AgentSettings, ControlSettings, History, ProviderStatus, RunEvent, Usage, UsageReading,
     UsageSource, UsageState,
 };
-use dendri_core::{AppPaths, SettingsSection, SettingsStore, Theme};
+use dendri_core::{AppPaths, SettingsStore, Theme};
 use dendri_desktop::speech::{Heard, Recognizer};
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
 use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::events::{Notifier, UiEvent};
+use crate::hearing_download::HearingDownload;
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
 use crate::narrator::{self, Narrator, SpeechSettings};
@@ -35,6 +36,8 @@ use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, V
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// The folder in Dendri's data folder that the larger recognizer is downloaded to.
+const HEARING_DIR: &str = "hearing";
 /// How often new windows are re-checked for capture exclusion.
 const SHIELD_INTERVAL: Duration = Duration::from_secs(1);
 /** How long Dendri has to be quiet before the microphone opens again, so the
@@ -70,6 +73,8 @@ pub struct DendriApp {
     speech: SpeechSettings,
     /// The running conversation, saved on disk and sent with each request so follow-ups make sense.
     history: History,
+    /// The larger recognizer the user may download in Settings, Voice.
+    hearing: HearingDownload,
     /// A summary of older conversation is being asked for in the background.
     summarizing: bool,
     /// The request of the run that is going, as the user put it.
@@ -100,6 +105,8 @@ pub struct DendriApp {
     reply_due: bool,
     /// A request said while the last run was stopped for it, sent once it ends.
     instead: Option<String>,
+    /// The user typed words into the run under way, so any it never got are sent after it.
+    typed_during_run: bool,
     /// Since when Dendri has been quiet, to open the microphone only after it is.
     quiet_since: Option<Instant>,
     /// Dendri's own recognizer is installed, which keeping the conversation going needs.
@@ -125,14 +132,14 @@ impl DendriApp {
     pub fn new(ctx: &egui::Context, startup: Startup) -> anyhow::Result<Self> {
         let Startup {
             paths,
-            mut settings,
+            settings,
             theme,
             started,
             start_guard,
         } = startup;
         let ui_settings: UiSettings = settings.get();
         let agent: AgentSettings = settings.get();
-        let control = adopt_control_defaults(&mut settings);
+        let control: ControlSettings = settings.get();
         let speech: SpeechSettings = settings.get();
         dendri_desktop::show_own_windows_in_captures(control.include_own_ui_in_screenshots);
         let look = Look::new(theme, ui_settings.reduce_motion);
@@ -157,6 +164,13 @@ impl DendriApp {
         );
         let dock = Dock::new(&ui_settings);
         let history = History::open(&paths.conversation_file());
+        let hearing = HearingDownload::new(
+            paths.data_dir().join(HEARING_DIR),
+            dendri_voice::VoiceConfig::built_in()
+                .ok()
+                .and_then(|config| config.hearing.larger),
+        );
+        dendri_desktop::speech::use_larger_hearing(hearing.ready_dir());
         let mut app = Self {
             paths,
             settings,
@@ -173,6 +187,7 @@ impl DendriApp {
             narrator: Narrator::new(),
             speech,
             history,
+            hearing,
             summarizing: false,
             asked: String::new(),
             dock,
@@ -192,6 +207,7 @@ impl DendriApp {
             spoken: false,
             reply_due: false,
             instead: None,
+            typed_during_run: false,
             quiet_since: None,
             offline_hearing: dendri_desktop::speech::dendri_can_hear(),
             started: Some(started),
@@ -242,6 +258,9 @@ impl DendriApp {
             UiEvent::Run(RunEvent::Usage(usage)) => self.usage_in_reply(usage),
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
             UiEvent::RunFinished(result) => self.finished(result),
+            UiEvent::HearingChanged => {
+                dendri_desktop::speech::use_larger_hearing(self.hearing.ready_dir());
+            }
             UiEvent::Summarized { job, result } => {
                 self.summarizing = false;
                 if let Ok(answer) = result {
@@ -414,15 +433,17 @@ impl DendriApp {
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
         self.reply_due = self.spoken && !stopped;
         self.remember_turn();
+        let typed = std::mem::take(&mut self.typed_during_run);
         let Some(words) = self.services.unheard() else {
             return;
         };
-        if self.voice.is_listening() {
+        if self.voice.is_listening() && !typed {
             self.voice.keep(&words);
             return;
         }
+        // Typed words always go on; a stop leaves them in the box instead.
         self.conversation.draft = follow_up(&words);
-        if self.ui_settings.voice_sends && !stopped {
+        if (typed || self.ui_settings.voice_sends) && !stopped {
             self.send();
         }
     }
@@ -499,6 +520,14 @@ impl DendriApp {
                 Command::ApplyHotkeys => self.hotkeys.apply(&shortcuts(&self.ui_settings)),
                 Command::ReloadLook => self.reload_look(ctx),
                 Command::SpeakSample => self.narrator.sample(&self.speech),
+                Command::DownloadHearing => self.services.download_hearing(&self.hearing),
+                Command::CancelHearing => self.hearing.cancel(),
+                Command::RemoveHearing => {
+                    if let Err(error) = self.hearing.remove() {
+                        tracing::warn!(%error, "could not delete the larger recognizer");
+                    }
+                    dendri_desktop::speech::use_larger_hearing(None);
+                }
                 Command::Quit => {
                     self.save_now();
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -519,10 +548,15 @@ impl DendriApp {
         self.look.apply(ctx);
     }
 
-    /// Starts a run with the draft, whether it was typed or said.
+    /** Starts a run with the draft, whether it was typed or said. While a run
+    works, the draft goes to it instead, as words the user added. */
     fn send(&mut self) {
         let prompt = self.conversation.draft.trim().to_owned();
-        if prompt.is_empty() || self.conversation.is_running() {
+        if prompt.is_empty() {
+            return;
+        }
+        if self.conversation.is_running() {
+            self.add_to_run(prompt);
             return;
         }
         if self.agent.provider.is_empty() || self.agent.model.is_empty() {
@@ -550,6 +584,19 @@ impl DendriApp {
             }
             Err(error) => self.conversation.error = Some(error),
         }
+    }
+
+    /** Hands typed words to the run under way with the model's next step. If
+    the run ends before another step, they become the next request. */
+    fn add_to_run(&mut self, words: String) {
+        tracing::info!(
+            characters = words.chars().count(),
+            "typed words added to the run under way"
+        );
+        self.services.hear_more(&words);
+        self.conversation.added.push(words);
+        self.conversation.draft.clear();
+        self.typed_during_run = true;
     }
 
     fn choose(&mut self, choice: Choice) {
@@ -909,6 +956,7 @@ impl eframe::App for DendriApp {
             voice_hotkey: &self.ui_settings.voice_hotkey,
             show_glimpse: self.ui_settings.show_glimpse,
             setup_problem: self.services.bridge_error.as_deref(),
+            speech: &self.speech,
             anchor: self.dock.window_rect(&self.ui_settings),
             side: self.ui_settings.dock_side,
             screen: self.dock.screen(),
@@ -941,6 +989,7 @@ impl eframe::App for DendriApp {
                 bridge_error: self.services.bridge_error.as_deref(),
                 memory: &self.services.memory,
                 history: &self.history,
+                hearing: &self.hearing,
                 commands: &mut self.commands,
                 screen: self.dock.screen(),
             };
@@ -977,26 +1026,6 @@ impl Drop for DendriApp {
         self.conversation.stop();
         self.save_now();
     }
-}
-
-/** Settings saved before the terminal-command switch existed hold "ask" only
-because the old mode switch could not be turned on. Those move to the new
-defaults once: act without asking, and ask before terminal commands. */
-fn adopt_control_defaults(settings: &mut SettingsStore) -> ControlSettings {
-    if settings.section_has(ControlSettings::KEY, ControlSettings::COMMAND_SWITCH) {
-        return settings.get();
-    }
-    let control = ControlSettings::default();
-    let stored = settings.get::<ControlSettings>();
-    let adopted = ControlSettings {
-        mode: control.mode,
-        ask_before_commands: control.ask_before_commands,
-        ..stored
-    };
-    if let Err(error) = settings.set(&adopted) {
-        tracing::warn!(%error, "could not move to the new control defaults");
-    }
-    adopted
 }
 
 fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); 3] {

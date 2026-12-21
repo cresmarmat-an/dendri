@@ -16,8 +16,11 @@ mod frameless;
 mod input;
 pub mod launch;
 pub mod mic;
+// Only Windows plays sound so far.
 #[cfg(windows)]
 mod own;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod playback;
 mod pointer;
 mod process;
 mod reach;

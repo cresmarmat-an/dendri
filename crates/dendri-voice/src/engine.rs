@@ -84,7 +84,7 @@ impl Engine {
     }
 
     fn load_from(config: VoiceConfig, dir: PathBuf) -> Result<Self, VoiceError> {
-        let session = runtime::open(&config, &dir, &config.model.file)?;
+        let session = runtime::open(&config, &dir, &dir.join(&config.model.file))?;
         let read = |file: &str| {
             std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
                 file: file.to_owned(),

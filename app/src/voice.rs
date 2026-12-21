@@ -299,7 +299,7 @@ impl Voice {
             let sink: WakeSink =
                 Arc::new(move |result| notifier.send(UiEvent::Woke { watch: id, result }));
             self.wake = Some(Wake {
-                _watch: WakeWatch::start(vec![phrase.to_owned()], sink),
+                _watch: WakeWatch::start(vec![phrase.to_owned()], sink, self.recognizer),
                 id,
                 phrase: phrase.to_owned(),
             });

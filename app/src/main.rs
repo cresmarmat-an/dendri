@@ -11,6 +11,7 @@ mod dock;
 mod edge_mask;
 mod events;
 mod feed;
+mod hearing_download;
 mod hotkeys;
 mod icon;
 mod look;

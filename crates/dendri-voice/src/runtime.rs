@@ -12,8 +12,9 @@ use crate::VoiceError;
 /// ONNX Runtime can be loaded once per process.
 static RUNTIME: OnceLock<Result<Environment, String>> = OnceLock::new();
 
-/// Opens a model from the voice folder with the shared runtime.
-pub fn open(config: &VoiceConfig, dir: &Path, model: &str) -> Result<Session, VoiceError> {
+/** Opens the model at `model` with the shared runtime, which is loaded from
+the voice folder `dir` the first time. */
+pub fn open(config: &VoiceConfig, dir: &Path, model: &Path) -> Result<Session, VoiceError> {
     let environment = RUNTIME
         .get_or_init(|| {
             let library = dir.join(&config.runtime().library);
@@ -27,7 +28,7 @@ pub fn open(config: &VoiceConfig, dir: &Path, model: &str) -> Result<Session, Vo
     Ok(Session::builder(environment)?
         .with_intra_threads(threads())
         .map_err(|error| VoiceError::Model(error.to_string()))?
-        .commit_from_file(dir.join(model))?)
+        .commit_from_file(model)?)
 }
 
 /// All but one of the processor's threads: answers come fast, and the app keeps one to draw with.
