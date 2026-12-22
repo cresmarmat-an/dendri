@@ -302,12 +302,26 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Start while I'm talking",
-            "Dendri starts planning when you pause after a finished thought and hears the rest as you go. It only clicks or types once you stop talking.",
+            "Dendri starts when you pause after a finished thought and hears the rest as you go.",
             |ui| widgets::toggle(ui, look, &mut early),
         );
         if early != ui_settings.act_while_talking {
             ui_settings.act_while_talking = early;
             page.update::<UiSettings>(|settings| settings.act_while_talking = early);
+        }
+        if ui_settings.act_while_talking {
+            let mut eager = ui_settings.act_before_quiet;
+            widgets::setting_row(
+                ui,
+                look,
+                "Click and type while I'm talking",
+                "Dendri acts as soon as it knows what to do. Turn this off to have it wait until you stop talking before it clicks or types.",
+                |ui| widgets::toggle(ui, look, &mut eager),
+            );
+            if eager != ui_settings.act_before_quiet {
+                ui_settings.act_before_quiet = eager;
+                page.update::<UiSettings>(|settings| settings.act_before_quiet = eager);
+            }
         }
         keep_listening(ui, page, &ui_settings);
         hands_free(ui, page, &ui_settings);

@@ -94,6 +94,9 @@ pub struct UiSettings {
     pub voice_recognizer: Recognizer,
     /// Starts working at the first pause after a finished thought and hands it the rest as it comes.
     pub act_while_talking: bool,
+    /** With `act_while_talking`, clicks and types as soon as it knows what to
+    do, without waiting for the user to finish speaking. */
+    pub act_before_quiet: bool,
     /** After a spoken request, keeps the conversation going without the key:
     Dendri listens for a stop, a new request or an answer while it works, and
     for the next words after it speaks. Only with Dendri's own recognizer,
@@ -182,6 +185,7 @@ impl Default for UiSettings {
             voice_sends: true,
             voice_recognizer: Recognizer::Dendri,
             act_while_talking: true,
+            act_before_quiet: true,
             hands_free: false,
             wake_phrase: "Hey Dendri".into(),
             hands_free_pause_secs: 2.0,

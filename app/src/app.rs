@@ -931,8 +931,9 @@ impl eframe::App for DendriApp {
         // Listening only for a stop holds actions back only while the user talks.
         let talking = self.voice.is_listening()
             && (!self.conversation.overhearing || self.conversation.talking);
-        self.services
-            .set_talking(self.ui_settings.act_while_talking && talking);
+        let holds_actions =
+            self.ui_settings.act_while_talking && !self.ui_settings.act_before_quiet;
+        self.services.set_talking(holds_actions && talking);
         // Only Windows draws the pointer layer, so only there do actions wait for it.
         self.services
             .set_pointer_shown(cfg!(windows) && self.ui_settings.show_pointer);
