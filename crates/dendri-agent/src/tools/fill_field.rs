@@ -58,6 +58,7 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
     let at = point_arg("fill_field", context, args)?;
     let listed = context.control_arg(args)?;
     let text = string("fill_field", args, "text")?;
+    context.refuse_password(Some(at))?;
     let real_pointer = wants_real_pointer(args);
     context.hand_at = Some(at);
     let direct = !real_pointer

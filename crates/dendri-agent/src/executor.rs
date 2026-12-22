@@ -35,6 +35,8 @@ struct Job {
     args: Value,
     call: u64,
     control: ControlSettings,
+    /// The run this call belongs to; a stop cancels it, which ends a running command.
+    run: CancellationToken,
     reply: oneshot::Sender<Result<ToolOutput, AgentError>>,
 }
 
@@ -357,6 +359,7 @@ impl Executor {
             args,
             call,
             control,
+            run: run.clone(),
             reply,
         };
         self.sender
@@ -400,6 +403,7 @@ fn tool_thread(
         notices: Vec::new(),
         glimpse: None,
         memory,
+        run: stopped_token(),
     };
     while let Some(message) = receiver.blocking_recv() {
         match message {
@@ -430,6 +434,7 @@ fn tool_thread(
                     context.reach = Reach::new(job.control.automation_timeout_ms);
                 }
                 context.control = job.control.clone();
+                context.run = job.run.clone();
                 let result = run_job(&tools, &mut context, &job, &events);
                 for notice in context.notices.drain(..) {
                     let _ = events.send(RunEvent::Note(notice));

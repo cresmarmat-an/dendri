@@ -16,8 +16,6 @@ use dendri_core::SettingsSection;
 use dendri_desktop::speaker::{Delivery, Speaker};
 use serde::{Deserialize, Serialize};
 
-/// Said once when a reply is longer than the user wants to hear.
-const CUT_SHORT: &str = "The rest is on screen.";
 /// Said by the sample button in Settings.
 const SAMPLE: &str = "Hello. This is how I'll sound when I answer you.";
 /// Said before an action when its own words would not read well aloud.
@@ -55,15 +53,12 @@ pub enum SpeakReplies {
     /// Text only.
     Never,
     /** Voice only: answers are spoken and their bubble stays hidden, unless
-    part of the answer is not read out, such as code, a table, a link or
-    whatever runs past the spoken length. */
+    part of the answer is not read out, such as code, a table or a link. */
     VoiceOnly,
 }
 
 /// Slowest and fastest speaking rate offered in Settings; 1.0 is normal.
 pub const RATE_RANGE: std::ops::RangeInclusive<f32> = 0.6..=2.0;
-/// Shortest and longest reply, in characters, read out before the rest is left on screen.
-pub const LIMIT_RANGE: std::ops::RangeInclusive<usize> = 120..=4000;
 
 /// How Dendri sounds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,8 +71,6 @@ pub struct SpeechSettings {
     pub rate: f32,
     /// 0.0 is silent, 1.0 is full volume.
     pub volume: f32,
-    /// Characters of a reply read out before the rest is left on screen.
-    pub spoken_limit_chars: usize,
 }
 
 impl Default for SpeechSettings {
@@ -87,7 +80,6 @@ impl Default for SpeechSettings {
             voice: String::new(),
             rate: 1.0,
             volume: 1.0,
-            spoken_limit_chars: 2000,
         }
     }
 }
@@ -105,7 +97,7 @@ impl SpeechSettings {
     /** Whether an answer can stay off screen: Dendri speaks only, and every
     part of `reply` is read out. */
     pub fn hides(&self, reply: &str) -> bool {
-        self.speak_replies == SpeakReplies::VoiceOnly && reads_out_whole(reply, self.limit())
+        self.speak_replies == SpeakReplies::VoiceOnly && reads_out_whole(reply)
     }
 
     fn delivery(&self) -> Delivery {
@@ -114,11 +106,6 @@ impl SpeechSettings {
             rate: f64::from(self.rate.clamp(*RATE_RANGE.start(), *RATE_RANGE.end())),
             volume: f64::from(self.volume.clamp(0.0, 1.0)),
         }
-    }
-
-    fn limit(&self) -> usize {
-        self.spoken_limit_chars
-            .clamp(*LIMIT_RANGE.start(), *LIMIT_RANGE.end())
     }
 }
 
@@ -129,8 +116,6 @@ pub struct Narrator {
     active: bool,
     /// Sentences of this reply already handed to the speaker.
     sentences: usize,
-    /// Characters of this reply already handed to the speaker.
-    chars: usize,
 }
 
 impl Narrator {
@@ -139,7 +124,6 @@ impl Narrator {
             speaker: Speaker::start(),
             active: false,
             sentences: 0,
-            chars: 0,
         }
     }
 
@@ -153,7 +137,6 @@ impl Narrator {
         }
         self.active = speaks;
         self.sentences = 0;
-        self.chars = 0;
     }
 
     /** Hands the speaker any sentences of `reply` it has not had yet. With
@@ -164,16 +147,8 @@ impl Narrator {
         }
         let sentences = spoken_sentences(reply, complete);
         let delivery = settings.delivery();
-        let limit = settings.limit();
         for sentence in sentences.iter().skip(self.sentences) {
             self.sentences += 1;
-            let length = sentence.chars().count();
-            if self.chars > 0 && self.chars + length > limit {
-                self.speaker.say(CUT_SHORT, &delivery);
-                self.active = false;
-                return;
-            }
-            self.chars += length;
             self.speaker.say(sentence, &delivery);
         }
         if complete {
@@ -243,8 +218,8 @@ pub fn spoken_problem(problem: &str) -> String {
 }
 
 /** Whether every part of `reply` is read out: nothing that stays on screen
-only, such as code, a table or a link, and nothing past `limit` characters. */
-fn reads_out_whole(reply: &str, limit: usize) -> bool {
+only, such as code, a table or a link. */
+fn reads_out_whole(reply: &str) -> bool {
     let screen_only = reply.lines().any(|line| {
         let line = line.trim();
         line.starts_with("```")
@@ -254,7 +229,7 @@ fn reads_out_whole(reply: &str, limit: usize) -> bool {
             || line.contains("https://")
             || line.contains("](")
     });
-    !screen_only && reply.chars().count() <= limit
+    !screen_only
 }
 
 /** The sentences of `reply` worth saying out loud, in order. Only finished
@@ -597,10 +572,6 @@ mod tests {
             !settings.hides("See [the docs](https://example.com)."),
             "links stay on screen"
         );
-        assert!(
-            !settings.hides(&"word ".repeat(1000)),
-            "past the spoken length"
-        );
         let stored: SpeechSettings = toml::from_str("speak_replies = \"voice_only\"").unwrap();
         assert_eq!(stored.speak_replies, SpeakReplies::VoiceOnly);
     }
@@ -624,31 +595,21 @@ mod tests {
         let wild = SpeechSettings {
             rate: 9.0,
             volume: -2.0,
-            spoken_limit_chars: 0,
             ..SpeechSettings::default()
         };
         assert_eq!(wild.delivery().rate, f64::from(*RATE_RANGE.end()));
         assert_eq!(wild.delivery().volume, 0.0);
-        assert_eq!(wild.limit(), *LIMIT_RANGE.start());
     }
 
     #[test]
-    fn a_long_reply_is_cut_short_once() {
-        let settings = SpeechSettings {
-            spoken_limit_chars: *LIMIT_RANGE.start(),
-            ..SpeechSettings::default()
-        };
+    fn a_long_reply_is_read_out_whole() {
+        let settings = SpeechSettings::default();
         let mut narrator = Narrator::new();
-        narrator.begin(true, &SpeechSettings::default());
-        let reply = "This sentence is about sixty characters long, give or take. ".repeat(6);
-        narrator.follow(&reply, false, &settings);
-        assert!(
-            !narrator.active,
-            "the reply went past the limit but kept going"
-        );
-        assert!(narrator.chars <= *LIMIT_RANGE.start());
-        assert!(narrator.sentences < 6);
-        narrator.begin(false, &SpeechSettings::default());
+        narrator.begin(true, &settings);
+        let reply = "This sentence is about sixty characters long, give or take. ".repeat(80);
+        narrator.follow(&reply, true, &settings);
+        assert_eq!(narrator.sentences, 80, "no length limit cuts it short");
+        narrator.begin(false, &settings);
         narrator.follow("Not read.", true, &settings);
         assert_eq!(narrator.sentences, 0);
     }

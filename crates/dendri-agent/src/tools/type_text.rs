@@ -31,6 +31,7 @@ pub fn register() -> ToolSpec {
 
 fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError> {
     let text = string("type_text", args, "text")?;
+    context.refuse_password(None)?;
     context.desktop.type_text(text)?;
     Ok(ToolOutput::text(format!(
         "Typed {} characters.",

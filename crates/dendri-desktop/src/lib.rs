@@ -16,6 +16,7 @@ mod frameless;
 mod input;
 pub mod launch;
 pub mod mic;
+pub mod mouse_watch;
 // Only Windows plays sound so far.
 #[cfg(windows)]
 mod own;
@@ -30,6 +31,7 @@ pub mod speaker;
 pub mod speech;
 pub mod startup;
 pub mod stretches;
+pub mod system;
 
 pub use alert::show_error;
 pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};

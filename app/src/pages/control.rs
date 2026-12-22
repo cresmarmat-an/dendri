@@ -5,7 +5,7 @@ use egui::{Slider, Ui};
 
 use crate::look::color;
 use crate::page::{Command, Page, PageContext};
-use crate::ui_settings::UiSettings;
+use crate::ui_settings::{UiSettings, POINTER_SPEED_RANGE};
 use crate::widgets;
 
 pub fn register() -> Page {
@@ -46,13 +46,6 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         } else {
             ControlMode::Ask
         };
-        widgets::setting_row(
-            ui,
-            look,
-            "Command time limit",
-            "A command that runs longer is stopped, together with everything it started.",
-            |ui| ui.add(Slider::new(&mut control.command_timeout_secs, 10..=900).suffix(" s")),
-        );
         widgets::setting_row(
             ui,
             look,
@@ -139,21 +132,30 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 "Moves smoothly so menus that open on hover still work.",
                 |ui| widgets::toggle(ui, look, &mut control.glide_pointer),
             );
-            widgets::setting_row(
-                ui,
-                look,
-                "Take-over distance",
-                "While Dendri borrows your pointer, moving it this far takes it back and stops the task.",
-                |ui| ui.add(Slider::new(&mut control.take_back_distance, 4..=120).suffix(" px")),
-            );
         }
         widgets::setting_row(
             ui,
             look,
-            "Steps per task",
-            "Dendri stops after this many actions.",
-            |ui| ui.add(Slider::new(&mut control.max_steps, 5..=300)),
+            "Privacy shield",
+            "Dendri doesn't look at private browser windows or password managers, and never types into a password box.",
+            |ui| widgets::toggle(ui, look, &mut control.privacy_shield),
         );
+        widgets::setting_row(
+            ui,
+            look,
+            "Stop when you move your mouse",
+            "Reach for your mouse while Dendri works and it stops at once, so you can take over.",
+            |ui| widgets::toggle(ui, look, &mut control.stop_on_mouse),
+        );
+        if control.stop_on_mouse || control.borrow_real_pointer {
+            widgets::setting_row(
+                ui,
+                look,
+                "Take-over distance",
+                "How far you move your mouse before Dendri stops and leaves it to you.",
+                |ui| ui.add(Slider::new(&mut control.take_back_distance, 4..=120).suffix(" px")),
+            );
+        }
         widgets::setting_row(
             ui,
             look,
@@ -182,11 +184,29 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                     )
                 },
             );
+            widgets::setting_row(
+                ui,
+                look,
+                "Pointer speed",
+                "How fast Dendri's pointer moves to where it acts. Slow it down to follow along, or speed it up.",
+                |ui| {
+                    ui.add(
+                        Slider::new(&mut ui_settings.pointer_speed, POINTER_SPEED_RANGE)
+                            .suffix("x")
+                            .step_by(0.05),
+                    )
+                },
+            );
         }
     });
 
     if ui_settings != ui_before {
+        let paced_differently = ui_settings.pointer_speed != ui_before.pointer_speed;
         page.update::<UiSettings>(|stored| *stored = ui_settings);
+        // Actions wait for the pointer at its new pace.
+        if paced_differently {
+            page.command(Command::ApplyControl);
+        }
     }
 
     if control != before {

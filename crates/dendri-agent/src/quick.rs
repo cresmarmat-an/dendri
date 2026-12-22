@@ -1,9 +1,11 @@
 /*!
     Requests Dendri carries out itself, at once, without asking a model. A
     model takes seconds for every step, which is worth it for a task but not
-    for "open Spotify". Only plain, whole requests count: one that names an
-    app the Start menu lists. Anything more, such as "open Spotify and play
-    my liked songs" or a website, goes to the model as before.
+    for "open Spotify" or "volume up". Only plain, whole requests count:
+    opening an app the Start menu lists, changing the volume or brightness,
+    minimizing, maximizing or snapping the window in use, and switching to an
+    open app. Anything more, such as "open Spotify and play my liked songs"
+    or a website, goes to the model as before.
 
     The action still goes through the executor, so it asks first when the
     control mode says so, waits while the user is still talking and shows in
@@ -21,7 +23,80 @@ use crate::AgentError;
 pub enum Quick {
     /// Open the app with this name, as the user said it.
     OpenApp(String),
+    /// One action of the `system` tool, with its percent or app when it takes one.
+    System {
+        action: &'static str,
+        percent: Option<u8>,
+        app: Option<String>,
+    },
 }
+
+/** Whole requests that change the computer, in English and Filipino, and the
+`system` action each one is. */
+const SYSTEM_PHRASES: &[(&str, &str)] = &[
+    ("volume up", "volume_up"),
+    ("turn the volume up", "volume_up"),
+    ("turn up the volume", "volume_up"),
+    ("turn it up", "volume_up"),
+    ("louder", "volume_up"),
+    ("lakasan", "volume_up"),
+    ("lakasan ang volume", "volume_up"),
+    ("lakasan mo ang volume", "volume_up"),
+    ("volume down", "volume_down"),
+    ("turn the volume down", "volume_down"),
+    ("turn down the volume", "volume_down"),
+    ("turn it down", "volume_down"),
+    ("quieter", "volume_down"),
+    ("softer", "volume_down"),
+    ("hinaan", "volume_down"),
+    ("hinaan ang volume", "volume_down"),
+    ("hinaan mo ang volume", "volume_down"),
+    ("mute", "mute"),
+    ("mute the sound", "mute"),
+    ("mute the volume", "mute"),
+    ("unmute", "unmute"),
+    ("unmute the sound", "unmute"),
+    ("brightness up", "brightness_up"),
+    ("turn the brightness up", "brightness_up"),
+    ("turn up the brightness", "brightness_up"),
+    ("brighter", "brightness_up"),
+    ("brightness down", "brightness_down"),
+    ("turn the brightness down", "brightness_down"),
+    ("turn down the brightness", "brightness_down"),
+    ("dimmer", "brightness_down"),
+    ("minimize", "minimize"),
+    ("minimize this", "minimize"),
+    ("minimize the window", "minimize"),
+    ("minimize this window", "minimize"),
+    ("maximize", "maximize"),
+    ("maximize this", "maximize"),
+    ("maximize the window", "maximize"),
+    ("maximize this window", "maximize"),
+    ("restore the window", "restore"),
+    ("snap left", "snap_left"),
+    ("snap it left", "snap_left"),
+    ("snap this left", "snap_left"),
+    ("snap the window left", "snap_left"),
+    ("snap to the left", "snap_left"),
+    ("snap right", "snap_right"),
+    ("snap it right", "snap_right"),
+    ("snap this right", "snap_right"),
+    ("snap the window right", "snap_right"),
+    ("snap to the right", "snap_right"),
+];
+/// Openings that set a level to a number, and the `system` action they are.
+const SET_LEVEL: &[(&str, &str)] = &[
+    ("set the volume to", "set_volume"),
+    ("set volume to", "set_volume"),
+    ("volume to", "set_volume"),
+    ("volume", "set_volume"),
+    ("set the brightness to", "set_brightness"),
+    ("set brightness to", "set_brightness"),
+    ("brightness to", "set_brightness"),
+    ("brightness", "set_brightness"),
+];
+/// Openings that switch to an open app.
+const SWITCH_WORDS: &[&str] = &["switch to", "go back to", "lipat sa", "lumipat sa"];
 
 /// Words that open an app, in English and Filipino, longest first so "open up" wins over "open".
 const OPEN_WORDS: &[&str] = &[
@@ -70,6 +145,9 @@ pub fn parse(request: &str) -> Option<Quick> {
         .trim_end_matches(['.', '!', '?', ','])
         .to_lowercase();
     strip_polite(&mut text);
+    if let Some(quick) = parse_system(&text) {
+        return Some(quick);
+    }
     let rest = OPEN_WORDS.iter().find_map(|word| {
         text.strip_prefix(word)
             .filter(|rest| rest.starts_with(' '))
@@ -89,6 +167,47 @@ pub fn parse(request: &str) -> Option<Quick> {
         && !name.contains(['/', '\\', ':', ',', '@'])
         && !name.contains(".com");
     plain.then(|| Quick::OpenApp(words.join(" ")))
+}
+
+/// A whole request to change the computer, already lowercased and stripped of polite words.
+fn parse_system(text: &str) -> Option<Quick> {
+    let system = |action: &'static str, percent: Option<u8>, app: Option<String>| Quick::System {
+        action,
+        percent,
+        app,
+    };
+    if let Some((_, action)) = SYSTEM_PHRASES.iter().find(|(phrase, _)| *phrase == text) {
+        return Some(system(action, None, None));
+    }
+    for (opening, action) in SET_LEVEL {
+        let Some(rest) = text
+            .strip_prefix(opening)
+            .filter(|rest| rest.starts_with(' '))
+        else {
+            continue;
+        };
+        let number = rest
+            .trim()
+            .trim_end_matches('%')
+            .trim()
+            .trim_end_matches(" percent");
+        if let Ok(level) = number.trim().parse::<u8>() {
+            return (level <= 100).then(|| system(action, Some(level), None));
+        }
+    }
+    let app = SWITCH_WORDS.iter().find_map(|word| {
+        text.strip_prefix(word)
+            .filter(|rest| rest.starts_with(' '))
+            .map(str::trim)
+    })?;
+    let app = app
+        .strip_prefix("the ")
+        .unwrap_or(app)
+        .trim_end_matches(" app")
+        .trim();
+    let words = app.split_whitespace().count();
+    (words > 0 && words <= MAX_NAME_WORDS && !app.contains(['/', '\\', ':', ',']))
+        .then(|| system("switch_to", None, Some(app.to_owned())))
 }
 
 /// Takes polite words off both ends, as often as they appear.
@@ -121,6 +240,11 @@ Start menu does not list, so the request goes to the model instead. */
 pub async fn carry_out(executor: &Executor, action: &Quick) -> Option<Result<String, AgentError>> {
     match action {
         Quick::OpenApp(name) => open_app(executor, name).await,
+        Quick::System {
+            action,
+            percent,
+            app,
+        } => Some(change_system(executor, action, *percent, app.as_deref()).await),
     }
 }
 
@@ -148,6 +272,26 @@ async fn open_app(executor: &Executor, name: &str) -> Option<Result<String, Agen
     )
 }
 
+/// Changes the computer through the `system` tool and says what changed.
+async fn change_system(
+    executor: &Executor,
+    action: &str,
+    percent: Option<u8>,
+    app: Option<&str>,
+) -> Result<String, AgentError> {
+    let mut args = json!({ "action": action, INTENT: "Changing it right away" });
+    if let Some(percent) = percent {
+        args["percent"] = json!(percent);
+    }
+    if let Some(app) = app {
+        args["app"] = json!(app);
+    }
+    executor
+        .call("system", args)
+        .await
+        .map(|output| output.text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +316,65 @@ mod tests {
         assert_eq!(parse("buksan mo ang spotify"), open("spotify"));
         assert_eq!(parse("pakibuksan ang notepad po"), open("notepad"));
         assert_eq!(parse("start word"), open("word"));
+    }
+
+    fn system(action: &'static str, percent: Option<u8>, app: Option<&str>) -> Option<Quick> {
+        Some(Quick::System {
+            action,
+            percent,
+            app: app.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn plain_requests_to_change_the_computer_are_quick() {
+        assert_eq!(parse("Volume up"), system("volume_up", None, None));
+        assert_eq!(
+            parse("please turn the volume down."),
+            system("volume_down", None, None)
+        );
+        assert_eq!(
+            parse("lakasan mo ang volume"),
+            system("volume_up", None, None)
+        );
+        assert_eq!(parse("Mute"), system("mute", None, None));
+        assert_eq!(
+            parse("set the volume to 40%"),
+            system("set_volume", Some(40), None)
+        );
+        assert_eq!(parse("volume 70"), system("set_volume", Some(70), None));
+        assert_eq!(
+            parse("brightness to 30 percent"),
+            system("set_brightness", Some(30), None)
+        );
+        assert_eq!(
+            parse("Dendri, minimize this window"),
+            system("minimize", None, None)
+        );
+        assert_eq!(parse("snap it left"), system("snap_left", None, None));
+        assert_eq!(
+            parse("switch to Chrome"),
+            system("switch_to", None, Some("chrome"))
+        );
+        assert_eq!(
+            parse("lipat sa spotify po"),
+            system("switch_to", None, Some("spotify"))
+        );
+    }
+
+    #[test]
+    fn changes_with_more_to_them_go_to_the_model() {
+        assert_eq!(parse("set the volume to 400"), None);
+        assert_eq!(parse("volume up and open spotify"), None);
+        assert_eq!(
+            parse("switch to the second tab in chrome, then reload"),
+            None
+        );
+        assert_eq!(
+            parse("make the volume a bit louder for this song only"),
+            None
+        );
+        assert_eq!(parse("mute my microphone in zoom"), None);
     }
 
     #[test]

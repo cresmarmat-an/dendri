@@ -30,12 +30,16 @@ use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::start_guard::StartGuard;
 use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
-use crate::ui_settings::UiSettings;
+use crate::ui_settings::{UiSettings, POINTER_SPEED_RANGE};
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
+use dendri_desktop::mouse_watch::MouseWatch;
 
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/** How long after a request starts before moving the mouse stops it, so the
+hand that just clicked Send can settle. */
+const MOUSE_ARM_AFTER: Duration = Duration::from_millis(1200);
 /// The folder in Dendri's data folder that the larger recognizer is downloaded to.
 const HEARING_DIR: &str = "hearing";
 /// How often new windows are re-checked for capture exclusion.
@@ -107,6 +111,8 @@ pub struct DendriApp {
     instead: Option<String>,
     /// The user typed words into the run under way, so any it never got are sent after it.
     typed_during_run: bool,
+    /// Stops the run under way when the user moves their own mouse.
+    mouse_watch: Option<MouseWatch>,
     /// Since when Dendri has been quiet, to open the microphone only after it is.
     quiet_since: Option<Instant>,
     /// Dendri's own recognizer is installed, which keeping the conversation going needs.
@@ -155,7 +161,7 @@ impl DendriApp {
         let services = Services::start(
             paths.clone(),
             agent.clone(),
-            control.clone(),
+            paced(&control, &ui_settings),
             notifier.clone(),
         )?;
         tracing::info!(
@@ -208,6 +214,7 @@ impl DendriApp {
             reply_due: false,
             instead: None,
             typed_during_run: false,
+            mouse_watch: None,
             quiet_since: None,
             offline_hearing: dendri_desktop::speech::dendri_can_hear(),
             started: Some(started),
@@ -257,7 +264,16 @@ impl DendriApp {
             UiEvent::Usage { provider, result } => self.usage_checked(provider, result),
             UiEvent::Run(RunEvent::Usage(usage)) => self.usage_in_reply(usage),
             UiEvent::Run(run_event) => self.conversation.apply(run_event),
-            UiEvent::RunFinished(result) => self.finished(result),
+            UiEvent::RunFinished(result) => {
+                self.mouse_watch = None;
+                self.finished(result);
+            }
+            UiEvent::MouseMoved { run } => {
+                if self.conversation.is_running() && self.conversation.run == run {
+                    tracing::info!("the user took over with their mouse");
+                    self.stop_run();
+                }
+            }
             UiEvent::HearingChanged => {
                 dendri_desktop::speech::use_larger_hearing(self.hearing.ready_dir());
             }
@@ -303,6 +319,7 @@ impl DendriApp {
     /** Stops the run, any listening and any speech, so nothing said mid-sentence
     starts it again and Dendri goes quiet at once. */
     fn stop_run(&mut self) {
+        self.mouse_watch = None;
         self.voice.cancel(&mut self.conversation);
         self.conversation.stop();
         self.narrator.stop();
@@ -515,7 +532,8 @@ impl DendriApp {
                     dendri_desktop::show_own_windows_in_captures(
                         self.control.include_own_ui_in_screenshots,
                     );
-                    self.services.set_control(self.control.clone());
+                    self.services
+                        .set_control(paced(&self.control, &self.ui_settings));
                 }
                 Command::ApplyHotkeys => self.hotkeys.apply(&shortcuts(&self.ui_settings)),
                 Command::ReloadLook => self.reload_look(ctx),
@@ -581,9 +599,26 @@ impl DendriApp {
                 self.asked = prompt;
                 self.conversation.begin(cancel);
                 self.conversation.draft.clear();
+                self.watch_mouse();
             }
             Err(error) => self.conversation.error = Some(error),
         }
+    }
+
+    /** Starts watching for the user's own mouse during the run that just began,
+    when they want reaching for it to stop Dendri. */
+    fn watch_mouse(&mut self) {
+        if !self.control.stop_on_mouse || self.control.take_back_distance == 0 {
+            self.mouse_watch = None;
+            return;
+        }
+        let notifier = self.notifier.clone();
+        let run = self.conversation.run;
+        self.mouse_watch = Some(MouseWatch::start(
+            self.control.take_back_distance,
+            MOUSE_ARM_AFTER,
+            Box::new(move || notifier.send(UiEvent::MouseMoved { run })),
+        ));
     }
 
     /** Hands typed words to the run under way with the model's next step. If
@@ -970,6 +1005,7 @@ impl eframe::App for DendriApp {
             conversation: &self.conversation,
             enabled: self.ui_settings.show_pointer,
             highlight_secs: self.ui_settings.highlight_secs,
+            pointer_speed: self.ui_settings.pointer_speed,
             home: Some(
                 self.dock
                     .home_pixels(&self.ui_settings, ctx.pixels_per_point()),
@@ -1025,6 +1061,19 @@ impl Drop for DendriApp {
         self.voice.finish(&mut self.conversation);
         self.conversation.stop();
         self.save_now();
+    }
+}
+
+/** The control settings with actions waiting long enough for Dendri's pointer
+at the pace the user chose, so a slowed pointer still arrives before it acts. */
+fn paced(control: &ControlSettings, ui: &UiSettings) -> ControlSettings {
+    let speed = ui
+        .pointer_speed
+        .clamp(*POINTER_SPEED_RANGE.start(), *POINTER_SPEED_RANGE.end());
+    let wait = (f64::from(control.pointer_wait_ms) / f64::from(speed)).round();
+    ControlSettings {
+        pointer_wait_ms: wait.clamp(0.0, f64::from(u32::MAX)) as u32,
+        ..control.clone()
     }
 }
 

@@ -25,6 +25,7 @@ use egui::{
 use crate::look::{self, Look};
 use crate::paint;
 use crate::state::{Conversation, ShownMark, StepState};
+use crate::ui_settings::POINTER_SPEED_RANGE;
 
 /// The window's title. Nothing shows it; the app finds the window by it.
 const TITLE: &str = "Dendri pointer layer";
@@ -355,6 +356,8 @@ pub struct LayerView<'a> {
     pub conversation: &'a Conversation,
     pub enabled: bool,
     pub highlight_secs: f32,
+    /// Multiplies how fast the small Dendri walks; 1.0 is the theme's pace.
+    pub pointer_speed: f32,
     /// Where Dendri sits at the screen edge, in physical pixels.
     pub home: Option<(i32, i32)>,
 }
@@ -473,10 +476,13 @@ impl PointerLayer {
         let walk = scene.pointer.as_ref().map(|pointer| {
             let to_pixels = |(x, y): (i32, i32)| Pos2::new(x as f32, y as f32);
             let pixels = ctx.pixels_per_point();
+            let quick = view
+                .pointer_speed
+                .clamp(*POINTER_SPEED_RANGE.start(), *POINTER_SPEED_RANGE.end());
             let pace = Pace {
-                speed: style.walk_speed * pixels,
-                slowest: SLOWEST_WALK * pixels,
-                max_seconds: style.walk_max_seconds,
+                speed: style.walk_speed * pixels * quick,
+                slowest: SLOWEST_WALK * pixels * quick,
+                max_seconds: style.walk_max_seconds / quick,
                 step: style.step_points * pixels,
             };
             // A small Dendri not out yet leaves from home, so Dendri is seen sending it.

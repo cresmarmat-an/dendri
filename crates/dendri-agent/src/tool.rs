@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dendri_desktop::controls::{Control, Controls};
+use dendri_desktop::mouse_watch::moved_beyond;
 use dendri_desktop::{
     Desktop, DesktopError, HiddenOwnWindows, Reach, Route, ScreenRect, Screenshot, Ways, WindowAt,
 };
@@ -85,6 +86,8 @@ pub struct ToolContext {
     pub glimpse: Option<Glimpse>,
     /// What Dendri has learned about the user, for the `remember` tool.
     pub memory: Memory,
+    /// The run the current call belongs to; long tools stop when it is cancelled.
+    pub run: tokio_util::sync::CancellationToken,
 }
 
 impl ToolContext {
@@ -104,6 +107,13 @@ impl ToolContext {
         coordinate mapping and the live view, and returns it for the model.
     */
     pub fn look(&mut self, display: Option<usize>) -> Result<ToolOutput, AgentError> {
+        if let Some(reason) = self.private_in_front() {
+            self.last_screenshot = None;
+            self.controls = Controls::default();
+            return Ok(ToolOutput::text(format!(
+                "The window in front is {reason}, so Dendri does not look at it. Ask the user to do this part themselves, or to switch to another window."
+            )));
+        }
         let started = Instant::now();
         let pointer = match self.hand_at {
             Some(hand) => hand,
@@ -258,6 +268,8 @@ impl ToolContext {
             .iter()
             .any(|&(x, y)| dendri_desktop::own_window_at(x, y));
         let _aside = covered.then(HiddenOwnWindows::hide);
+        // The user's mouse watch must not take Dendri's own moves for theirs.
+        let _borrowed = dendri_desktop::mouse_watch::Borrowed::start();
         let home = self.desktop.pointer()?;
         let reason = self.borrow_reason(window, &app);
         self.notices.push(format!(
@@ -273,6 +285,27 @@ impl ToolContext {
         acted.map_err(AgentError::from)
     }
 
+    /** Why the window the user works in is off limits, when the privacy shield
+    is on and it is a private browser window or a password manager. */
+    pub fn private_in_front(&self) -> Option<&'static str> {
+        if !self.control.privacy_shield {
+            return None;
+        }
+        let (program, title) = dendri_desktop::system::front_window()?;
+        dendri_desktop::system::private_window(&program, &title)
+    }
+
+    /** Refuses typing into a password box, at `at` or wherever the keyboard is,
+    while the privacy shield is on. */
+    pub fn refuse_password(&self, at: Option<(i32, i32)>) -> Result<(), AgentError> {
+        if self.control.privacy_shield && self.reach.is_password(at) {
+            return Err(AgentError::Private(
+                "that box is a password field, and Dendri never types passwords; the user enters it".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Why the real pointer is needed, in words for the user.
     fn borrow_reason(&self, window: Option<&WindowAt>, app: &str) -> String {
         if !self.reach.available() {
@@ -284,13 +317,6 @@ impl ToolContext {
             format!("{app} only takes real mouse input")
         }
     }
-}
-
-/// Whether the pointer went further than `limit` pixels from `from`.
-pub fn moved_beyond(from: (i32, i32), to: (i32, i32), limit: u32) -> bool {
-    let dx = f64::from(to.0 - from.0);
-    let dy = f64::from(to.1 - from.1);
-    (dx * dx + dy * dy).sqrt() > f64::from(limit)
 }
 
 /** The controls under a screenshot as numbered lines, with where each one's

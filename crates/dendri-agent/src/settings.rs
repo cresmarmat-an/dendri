@@ -105,10 +105,16 @@ pub struct ControlSettings {
     pub jpeg_quality: u8,
     /// Glide the pointer instead of jumping, so hover effects fire.
     pub glide_pointer: bool,
-    /// While Dendri borrows the real pointer, moving it this many pixels hands it back and stops the run. 0 turns this off.
+    /** How far the user moves their mouse, in pixels, before it counts as taking
+    over: while Dendri borrows the real pointer it hands it back and stops the
+    run. 0 turns this off. */
     pub take_back_distance: u32,
-    /// Most tool calls in one request before Dendri stops.
-    pub max_steps: u32,
+    /** Moving the mouse further than `take_back_distance` while Dendri works
+    stops it at once, so the user can take over just by reaching for it. */
+    pub stop_on_mouse: bool,
+    /** Dendri does not look at private browser windows or password managers,
+    and never types into a password box. */
+    pub privacy_shield: bool,
     /// After every click, keystroke or drag, take a fresh look and hand it back with the result.
     pub look_after_action: bool,
     /// How long the screen gets to settle before that look, in milliseconds.
@@ -118,8 +124,6 @@ pub struct ControlSettings {
     /** Most controls of the window in use listed with each screenshot, for
     the model to act on exactly by number. 0 lists none. */
     pub controls_listed: usize,
-    /// A terminal command is stopped after this many seconds.
-    pub command_timeout_secs: u32,
     /// Most characters of a command's output handed back to the model.
     pub command_output_chars: u32,
     /// Screenshots show Dendri's own windows too, instead of what is behind them.
@@ -166,12 +170,12 @@ impl Default for ControlSettings {
             jpeg_quality: 80,
             glide_pointer: true,
             take_back_distance: 24,
-            max_steps: 80,
+            stop_on_mouse: true,
+            privacy_shield: true,
             look_after_action: true,
             settle_ms: 400,
             live_view_edge: 360,
             controls_listed: 150,
-            command_timeout_secs: 120,
             command_output_chars: 12_000,
             include_own_ui_in_screenshots: false,
             borrow_real_pointer: true,
@@ -214,9 +218,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_saved_with_the_old_command_switch_still_load() {
+    fn settings_saved_with_removed_switches_and_limits_still_load() {
         let parsed: ControlSettings =
-            toml::from_str("mode = \"autonomous\"\nask_before_commands = true").unwrap();
+            toml::from_str("mode = \"autonomous\"\nask_before_commands = true\nmax_steps = 80\ncommand_timeout_secs = 120").unwrap();
         assert_eq!(parsed.mode, ControlMode::Autonomous);
     }
 
@@ -224,6 +228,6 @@ mod tests {
     fn partial_sections_fill_in_defaults() {
         let parsed: ControlSettings = toml::from_str("mode = \"ask\"").unwrap();
         assert_eq!(parsed.mode, ControlMode::Ask);
-        assert_eq!(parsed.max_steps, ControlSettings::default().max_steps);
+        assert_eq!(parsed.settle_ms, ControlSettings::default().settle_ms);
     }
 }

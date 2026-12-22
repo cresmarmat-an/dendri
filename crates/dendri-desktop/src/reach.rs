@@ -145,10 +145,15 @@ impl Reach {
     pub fn set_control_text(&self, control: &Control, text: &str) -> Option<Route> {
         self.imp.set_control_text(control, text)
     }
+
+    /// Whether the field at a point, or the one that has the keyboard, is a password box.
+    pub fn is_password(&self, at: Option<(i32, i32)>) -> bool {
+        self.imp.is_password(at)
+    }
 }
 
 #[cfg(windows)]
-mod imp {
+pub(crate) mod imp {
     use std::path::Path;
 
     use windows::core::{Interface, BSTR, PWSTR};
@@ -270,6 +275,21 @@ mod imp {
         pub fn set_text(&self, at: (i32, i32), text: &str) -> Option<Route> {
             let element = self.element_at(at)?;
             self.set_text_on(&element, at, text)
+        }
+
+        pub fn is_password(&self, at: Option<(i32, i32)>) -> bool {
+            let element = match at {
+                Some(at) => self.element_at(at),
+                None => self
+                    .automation
+                    .as_ref()
+                    // SAFETY: a COM call with no arguments.
+                    .and_then(|automation| unsafe { automation.GetFocusedElement() }.ok()),
+            };
+            // SAFETY: a COM call on an element this thread holds.
+            element.is_some_and(|element| {
+                unsafe { element.CurrentIsPassword() }.is_ok_and(|flag| flag.as_bool())
+            })
         }
 
         pub fn controls(&self) -> (String, Vec<Control>) {
@@ -733,7 +753,7 @@ mod imp {
         String::from_utf16_lossy(&buffer[..length])
     }
 
-    fn program_name(hwnd: HWND) -> Option<String> {
+    pub(crate) fn program_name(hwnd: HWND) -> Option<String> {
         let mut process = 0u32;
         // SAFETY: `process` is a valid out pointer.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
@@ -1105,6 +1125,10 @@ mod imp {
 
         pub fn window_at(&self, _at: (i32, i32)) -> Option<WindowAt> {
             None
+        }
+
+        pub fn is_password(&self, _at: Option<(i32, i32)>) -> bool {
+            false
         }
 
         pub fn click(

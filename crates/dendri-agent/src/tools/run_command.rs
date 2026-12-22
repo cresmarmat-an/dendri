@@ -1,4 +1,4 @@
-// Runs one terminal command and hands its output back. Asks first while the user wants that.
+// Runs one terminal command until it ends or the user stops Dendri, and hands its output back.
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use dendri_desktop::ProcessTree;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::tool::{string, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
@@ -68,21 +69,23 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
     if !directory.is_dir() {
         return Err(bad(&format!("{} is not a folder", directory.display())));
     }
-    let timeout = Duration::from_secs(u64::from(context.control.command_timeout_secs.max(1)));
     let limit = context.control.command_output_chars as usize;
-    let finished = execute(command, &directory, timeout)?;
+    let finished = execute(command, &directory, &context.run)?;
     Ok(ToolOutput::text(report(&finished, limit)))
 }
 
 struct Finished {
-    /// `None` when the command was stopped for running too long.
+    /// `None` when the user stopped Dendri while the command ran.
     code: Option<i32>,
     stdout: String,
     stderr: String,
-    timeout: Duration,
 }
 
-fn execute(command: &str, directory: &PathBuf, timeout: Duration) -> Result<Finished, AgentError> {
+fn execute(
+    command: &str,
+    directory: &PathBuf,
+    stop: &CancellationToken,
+) -> Result<Finished, AgentError> {
     let (program, shell_args) = SHELL;
     let mut process = Command::new(program);
     process
@@ -102,25 +105,23 @@ fn execute(command: &str, directory: &PathBuf, timeout: Duration) -> Result<Fini
     // Both pipes are drained on their own threads so a chatty command never blocks on a full pipe.
     let stdout = drain(tree.child().stdout.take());
     let stderr = drain(tree.child().stderr.take());
-    let code = wait(&mut tree, timeout)?;
+    let code = wait(&mut tree, stop)?;
     let until = Instant::now() + OUTPUT_GRACE;
     Ok(Finished {
         code,
         stdout: collect(stdout, until),
         stderr: collect(stderr, until),
-        timeout,
     })
 }
 
-/** Waits for the command, stopping it and everything it started at `timeout`.
-Returns its exit code, or `None` when it was stopped. */
-fn wait(tree: &mut ProcessTree, timeout: Duration) -> Result<Option<i32>, AgentError> {
-    let deadline = Instant::now() + timeout;
+/** Waits for the command however long it takes, stopping it and everything it
+started when `stop` is cancelled. Returns its exit code, or `None` when it was stopped. */
+fn wait(tree: &mut ProcessTree, stop: &CancellationToken) -> Result<Option<i32>, AgentError> {
     loop {
         if let Some(status) = tree.child().try_wait()? {
             return Ok(Some(status.code().unwrap_or(-1)));
         }
-        if Instant::now() >= deadline {
+        if stop.is_cancelled() {
             tree.stop()?;
             return Ok(None);
         }
@@ -171,10 +172,9 @@ fn collect(pieces: Option<Receiver<Vec<u8>>>, until: Instant) -> String {
 fn report(finished: &Finished, limit: usize) -> String {
     let mut text = match finished.code {
         Some(code) => format!("The command exited with code {code}."),
-        None => format!(
-            "The command was stopped after {} seconds.",
-            finished.timeout.as_secs()
-        ),
+        None => {
+            "The user stopped Dendri, so the command was stopped before it finished.".to_owned()
+        }
     };
     for (label, stream) in [("Output", &finished.stdout), ("Errors", &finished.stderr)] {
         let stream = stream.trim_end();
@@ -223,7 +223,6 @@ mod tests {
             code: Some(2),
             stdout: "listed\n".into(),
             stderr: String::new(),
-            timeout: Duration::from_secs(5),
         };
         assert_eq!(
             report(&finished, 100),
@@ -233,13 +232,13 @@ mod tests {
             code: None,
             ..finished
         };
-        assert!(report(&stopped, 100).starts_with("The command was stopped after 5 seconds."));
+        assert!(report(&stopped, 100).starts_with("The user stopped Dendri"));
     }
 
     #[test]
     fn a_command_runs_and_its_output_comes_back() {
         let directory = std::env::temp_dir();
-        let finished = execute("echo dendri", &directory, Duration::from_secs(30)).unwrap();
+        let finished = execute("echo dendri", &directory, &CancellationToken::new()).unwrap();
         assert_eq!(finished.code, Some(0));
         assert_eq!(finished.stdout.trim(), "dendri");
     }
@@ -252,21 +251,27 @@ mod tests {
         #[cfg(not(windows))]
         let lingering = "sleep 20 & echo started";
         let started = Instant::now();
-        let finished = execute(lingering, &directory, Duration::from_secs(30)).unwrap();
+        let finished = execute(lingering, &directory, &CancellationToken::new()).unwrap();
         assert_eq!(finished.code, Some(0));
         assert_eq!(finished.stdout.trim(), "started");
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
-    fn a_command_that_runs_too_long_is_stopped() {
+    fn a_command_runs_until_the_user_stops_dendri() {
         let directory = std::env::temp_dir();
         #[cfg(windows)]
         let slow = "Start-Sleep -Seconds 30";
         #[cfg(not(windows))]
         let slow = "sleep 30";
+        let stop = CancellationToken::new();
+        let stopper = stop.clone();
         let started = Instant::now();
-        let finished = execute(slow, &directory, Duration::from_millis(300)).unwrap();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            stopper.cancel();
+        });
+        let finished = execute(slow, &directory, &stop).unwrap();
         assert_eq!(finished.code, None);
         assert!(started.elapsed() < Duration::from_secs(20));
     }

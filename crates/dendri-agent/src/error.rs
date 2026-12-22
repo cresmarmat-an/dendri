@@ -4,6 +4,8 @@ use dendri_desktop::DesktopError;
 pub enum AgentError {
     #[error("{0}")]
     Desktop(#[from] DesktopError),
+    #[error("{0}")]
+    System(#[from] dendri_desktop::system::SystemError),
     #[error("{name} is not installed or not on PATH")]
     CliMissing { name: String },
     #[error("{program} failed: {detail}")]
@@ -36,6 +38,8 @@ pub enum AgentError {
         "not done: the user kept talking and added \"{0}\"; decide again with their whole request"
     )]
     HeardMore(String),
+    #[error("{0}")]
+    Private(String),
     #[error("stopped because you moved the mouse")]
     UserTookOver,
     #[error(
@@ -46,8 +50,6 @@ pub enum AgentError {
     Cancelled,
     #[error("{0} cannot answer a question without its tools")]
     CannotAnswer(String),
-    #[error("the step limit of {0} was reached")]
-    StepLimit(u32),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{0}")]

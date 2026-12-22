@@ -28,6 +28,10 @@ pub enum UiEvent {
     },
     Run(RunEvent),
     RunFinished(Result<String, String>),
+    /// The user moved their own mouse during the run with this number.
+    MouseMoved {
+        run: u64,
+    },
     /// The model's summary of older conversation, asked for in the background, or why it failed.
     Summarized {
         job: SummaryJob,

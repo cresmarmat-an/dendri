@@ -2,6 +2,9 @@ use dendri_core::SettingsSection;
 use dendri_desktop::speech::Recognizer;
 use serde::{Deserialize, Serialize};
 
+/// Slowest and fastest pace for Dendri's pointer, as a multiple of the normal pace.
+pub const POINTER_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
+
 /// Which screen edge the mascot sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,6 +103,9 @@ pub struct UiSettings {
     pub show_glimpse: bool,
     /// Seconds a box Dendri draws around something stays on screen.
     pub highlight_secs: f32,
+    /** How fast Dendri's own pointer walks to where it acts: 1.0 is normal,
+    lower is slower and easier to follow, higher is quicker. */
+    pub pointer_speed: f32,
     pub renderer: RendererChoice,
     pub reduce_motion: bool,
     /// Width of the prompt bar in points.
@@ -170,6 +176,7 @@ impl Default for UiSettings {
             show_pointer: true,
             show_glimpse: false,
             highlight_secs: 8.0,
+            pointer_speed: 1.0,
             renderer: RendererChoice::Wgpu,
             reduce_motion: false,
             prompt_width: 560.0,

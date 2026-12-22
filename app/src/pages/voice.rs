@@ -3,7 +3,7 @@ use dendri_desktop::speaker::{voices, VoiceInfo};
 use egui::{ComboBox, Slider, Ui};
 
 use crate::hearing_download::HearingState;
-use crate::narrator::{SpeakReplies, SpeechSettings, LIMIT_RANGE, RATE_RANGE};
+use crate::narrator::{SpeakReplies, SpeechSettings, RATE_RANGE};
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
 use crate::widgets::{self, Tone};
 
@@ -46,7 +46,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Dendri replies with",
-            "Voice only speaks answers without a bubble, which still shows for code, tables, links and long answers. Text only keeps Dendri quiet.",
+            "Voice only speaks answers without a bubble, which still shows for code, tables and links. Text only keeps Dendri quiet.",
             |ui| {
                 widgets::segmented(
                     ui,
@@ -194,23 +194,13 @@ fn delivery(ui: &mut Ui, page: &mut PageContext<'_>, speech: &SpeechSettings) {
                 .suffix("%"),
         )
     });
-    let mut limit = speech.spoken_limit_chars;
-    widgets::setting_row(
-        ui,
-        look,
-        "Longest reply read out",
-        "In characters. Past this Dendri says the rest is on screen.",
-        |ui| ui.add(Slider::new(&mut limit, LIMIT_RANGE).step_by(20.0)),
-    );
     let volume = volume / 100.0;
-    let changed = (rate - speech.rate).abs() > f32::EPSILON
-        || (volume - speech.volume).abs() > f32::EPSILON
-        || limit != speech.spoken_limit_chars;
+    let changed =
+        (rate - speech.rate).abs() > f32::EPSILON || (volume - speech.volume).abs() > f32::EPSILON;
     if changed {
         page.update::<SpeechSettings>(|settings| {
             settings.rate = rate;
             settings.volume = volume;
-            settings.spoken_limit_chars = limit;
         });
     }
 }

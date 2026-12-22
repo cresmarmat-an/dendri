@@ -145,11 +145,9 @@ impl Provider for Byok {
             })
             .collect();
         let system = system_prompt(&self.settings.custom_instructions, &request.memory);
-        let max_steps = self.executor.control().await.max_steps;
         self.executor.begin_run(request.cancel.clone());
         let forward = crate::provider::forward_tool_events(&self.executor, &request);
         let mut transcript = vec![Turn::User(request.prompt.clone())];
-        let mut steps = 0u32;
         let outcome = loop {
             let reply = tokio::select! {
                 reply = format.complete(&self.http, &endpoint, &request.model, &system, &tools, &transcript) => reply,
@@ -174,10 +172,6 @@ impl Provider for Byok {
             });
             let mut results = Vec::with_capacity(calls.len());
             for call in calls {
-                steps += 1;
-                if steps > max_steps {
-                    break;
-                }
                 let result = match self.executor.call(&call.name, call.arguments.clone()).await {
                     Ok(output) => ToolResult {
                         call_id: call.id,
@@ -197,9 +191,6 @@ impl Provider for Byok {
             }
             if request.cancel.is_cancelled() {
                 break Err(AgentError::Cancelled);
-            }
-            if steps > max_steps {
-                break Err(AgentError::StepLimit(max_steps));
             }
             transcript.push(Turn::Results(results));
         };
