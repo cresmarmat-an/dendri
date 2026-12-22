@@ -24,6 +24,8 @@ mod prompt_bar;
 mod services;
 mod settings_search;
 mod settings_window;
+#[cfg(test)]
+mod software_render;
 mod start_guard;
 mod state;
 mod ui_settings;

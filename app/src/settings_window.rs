@@ -678,6 +678,121 @@ mod tests {
         assert!(too_wide.is_empty(), "pages run past the edge: {too_wide:?}");
     }
 
+    /** Draws every Settings page at 100%, 125% and 150% scale with long
+    Windows paths, as pictures to look over by eye. Run it with
+    `DENDRI_SNAPSHOT_DIR` set to a folder and `--ignored`. */
+    #[test]
+    #[ignore = "writes pictures for a person to check"]
+    fn draw_every_page_for_a_look() {
+        let Some(out) = std::env::var_os("DENDRI_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
+        std::fs::create_dir_all(&out).expect("the picture folder can be made");
+        let folder = std::env::temp_dir().join(format!("dendri-look-{}", std::process::id()));
+        let paths = AppPaths::at(
+            std::path::Path::new(
+                "C:\\Users\\Cresmar Mat-an\\AppData\\Roaming\\Cresmar\\Dendri\\config",
+            ),
+            std::path::Path::new(
+                "C:\\Users\\Cresmar Mat-an\\AppData\\Local\\Cresmar\\Dendri\\data",
+            ),
+        );
+        let mut settings =
+            SettingsStore::load(&folder.join("settings.toml")).expect("settings start empty");
+        let mut catalog = ModelCatalog::default();
+        let providers = [
+            ("agy", "Gemini (Antigravity CLI)", "C:\\Users\\Cresmar Mat-an\\AppData\\Local\\agy\\bin\\agy.exe, connected to Dendri's tools", true),
+            ("claude-cli", "Claude (Claude Code CLI)", "C:\\Users\\Cresmar Mat-an\\.local\\bin\\claude.exe", true),
+            ("codex-cli", "OpenAI (Codex CLI)", "C:\\Users\\Cresmar Mat-an\\AppData\\Roaming\\npm\\codex.cmd", true),
+            ("local:ollama", "Ollama (on this computer)", "Not running at http://localhost:11434/v1. Start Ollama, then download a model, such as with `ollama pull qwen3`.", false),
+            ("local:lmstudio", "LM Studio (on this computer)", "Not running at http://localhost:1234/v1. Open LM Studio, load a model and turn on its local server.", false),
+        ];
+        catalog.reset(
+            1,
+            providers.iter().map(|(id, name, _, program)| {
+                (
+                    (*id).to_owned(),
+                    (*name).to_owned(),
+                    dendri_agent::ProviderHelp {
+                        is_program: *program,
+                        ..Default::default()
+                    },
+                )
+            }),
+        );
+        for (id, _, detail, program) in providers {
+            let status = if program {
+                dendri_agent::ProviderStatus::Ready {
+                    detail: detail.into(),
+                }
+            } else {
+                dendri_agent::ProviderStatus::Missing {
+                    detail: detail.into(),
+                }
+            };
+            catalog.set_status(1, id, status);
+        }
+        let memory = dendri_agent::Memory::in_memory();
+        let history = dendri_agent::History::in_memory();
+        let hearing = crate::hearing_download::HearingDownload::new(std::env::temp_dir(), None);
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        // Tall enough that every page shows whole, so nothing hides below the fold.
+        let window = Vec2::new(SIZE.x, 3400.0);
+        for scale in [1.0_f32, 1.25, 1.5] {
+            for (number, entry) in page::all().iter().enumerate() {
+                let ctx = egui::Context::default();
+                look.apply(&ctx);
+                ctx.set_pixels_per_point(scale);
+                let mut renderer = crate::software_render::SoftwareRenderer::default();
+                let mut window_state = SettingsWindow {
+                    open: true,
+                    current: number,
+                    ..SettingsWindow::default()
+                };
+                let mut picture = None;
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window)),
+                        ..Default::default()
+                    };
+                    let mut commands = Vec::new();
+                    let output = ctx.run_ui(input, |ui| {
+                        let mut view = SettingsView {
+                            look: &look,
+                            settings: &mut settings,
+                            catalog: &catalog,
+                            paths: &paths,
+                            hotkey_problems: &[],
+                            bridge_error: None,
+                            memory: &memory,
+                            history: &history,
+                            hearing: &hearing,
+                            commands: &mut commands,
+                            screen: window,
+                        };
+                        window_state.frame(ui, &mut view);
+                    });
+                    renderer.update(&output.textures_delta);
+                    let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+                    picture = Some(renderer.render(
+                        &primitives,
+                        output.pixels_per_point,
+                        (window.x * scale).round() as u32,
+                        (window.y * scale).round() as u32,
+                        [40, 40, 48, 255],
+                    ));
+                }
+                let name = format!("{}-{}.png", entry.id, (scale * 100.0).round());
+                picture
+                    .expect("three frames were drawn")
+                    .save(out.join(name))
+                    .expect("the picture is written");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn the_window_fits_a_scaled_laptop_screen() {
         // A 1366 by 768 screen at 150% scale is about 911 by 512 points.

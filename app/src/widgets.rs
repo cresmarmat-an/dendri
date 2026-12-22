@@ -615,6 +615,11 @@ pub fn toggle(ui: &mut Ui, look: &Look, on: &mut bool) -> Response {
 
 /** A row of choices in a sunken track, with a raised marker that slides to the
 selected one. Returns true when the choice changed. */
+/// Set while a control has a whole line to itself, so a set of choices may shrink its text to fit.
+fn may_shrink_id() -> egui::Id {
+    egui::Id::unique("dendri-choices-may-shrink")
+}
+
 /// Smallest text a set of choices shrinks to, as a share of the body text.
 const SMALLEST_CHOICE_TEXT: f32 = 0.72;
 
@@ -632,9 +637,12 @@ pub fn segmented<T: PartialEq + Copy>(
             .map(|(_, label)| galley(ui, label, size, look.ink()).size().x)
             .fold(0.0, f32::max)
     };
-    // Smaller text, down to a floor, keeps every choice inside a narrow window.
+    /* Smaller text, down to a floor, keeps every choice inside a narrow window.
+    Only once the choices have a line of their own: beside a setting's words
+    they keep full size, and the row moves them under the words instead. */
     let room = (ui.available_width() - 6.0) / options.len().max(1) as f32 - height;
-    let size = if widest(body) > room {
+    let may_shrink = ui.data(|data| data.get_temp::<bool>(may_shrink_id()).unwrap_or(false));
+    let size = if may_shrink && widest(body) > room {
         (body * room / widest(body).max(1.0)).max(body * SMALLEST_CHOICE_TEXT)
     } else {
         body
@@ -746,7 +754,15 @@ pub fn text_field(ui: &mut Ui, look: &Look, edit: egui::TextEdit<'_>) -> Respons
         (look.theme.spacing.tight + 2.0) as i8,
     );
     let inner = egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
-        ui.add(edit.frame(egui::Frame::NONE).text_color(look.ink()))
+        /* The field takes its text's own height and the frame's even padding
+        does the rest, so a single line sits in the middle of the box instead
+        of at the top of a control-height field. */
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.add(
+            edit.frame(egui::Frame::NONE)
+                .margin(Margin::ZERO)
+                .text_color(look.ink()),
+        )
     });
     let field = inner.inner;
     let rect = inner.response.rect;
@@ -855,7 +871,10 @@ pub fn setting_row<R>(
         let row = ui.vertical(|ui| {
             words(ui);
             ui.add_space(look.theme.spacing.tight);
-            ui.horizontal(control)
+            ui.data_mut(|data| data.insert_temp(may_shrink_id(), true));
+            let control = ui.horizontal(control);
+            ui.data_mut(|data| data.remove::<bool>(may_shrink_id()));
+            control
         });
         let used = row.inner.response.rect.width();
         (InnerResponse::new(row.inner.inner, row.response), used)
