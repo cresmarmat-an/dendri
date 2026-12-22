@@ -44,7 +44,9 @@ pub use provider::{
     build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,
     RunEvent, RunRequest, SignIn,
 };
-pub use settings::{AgentSettings, ByokProfile, ControlMode, ControlSettings, Thinking};
+pub use settings::{
+    AgentSettings, ByokProfile, ControlMode, ControlSettings, LocalServer, Thinking,
+};
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
 pub use usage::{Usage, UsageReading, UsageSource, UsageState};
 

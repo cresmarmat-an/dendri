@@ -18,6 +18,8 @@ pub struct AgentSettings {
     pub cli_paths: BTreeMap<String, String>,
     /// Your own API endpoints. Keys live in the system's credential store, not here.
     pub byok: Vec<ByokProfile>,
+    /// Model servers running on this computer, which need no key or account.
+    pub local_servers: Vec<LocalServer>,
     /** Sends the running conversation with each request, so "it" and "that"
     make sense. It lasts until the user starts fresh in Settings. */
     pub remember_conversation: bool,
@@ -33,6 +35,24 @@ impl Default for AgentSettings {
             custom_instructions: String::new(),
             cli_paths: BTreeMap::new(),
             byok: Vec::new(),
+            local_servers: vec![
+                LocalServer {
+                    id: "ollama".into(),
+                    name: "Ollama".into(),
+                    base_url: "http://localhost:11434/v1".into(),
+                    install_page: "https://ollama.com/download".into(),
+                    start_hint:
+                        "Start Ollama, then download a model, such as with `ollama pull qwen3`."
+                            .into(),
+                },
+                LocalServer {
+                    id: "lmstudio".into(),
+                    name: "LM Studio".into(),
+                    base_url: "http://localhost:1234/v1".into(),
+                    install_page: "https://lmstudio.ai/download".into(),
+                    start_hint: "Open LM Studio, load a model and turn on its local server.".into(),
+                },
+            ],
             remember_conversation: true,
             thinking: Thinking::default(),
         }
@@ -81,6 +101,21 @@ pub struct ByokProfile {
     pub format: String,
     /// Base URL of the API. Empty uses the format's default.
     pub base_url: String,
+}
+
+/** A model server on this computer that speaks the OpenAI-compatible API,
+such as Ollama or LM Studio. Its models come from the server's own list. */
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalServer {
+    /// Stable id, used in the provider id.
+    pub id: String,
+    pub name: String,
+    /// Where its OpenAI-compatible API answers, ending in `/v1`.
+    pub base_url: String,
+    /// The official download page, offered when it is not running.
+    pub install_page: String,
+    /// What to do when it is installed but not answering.
+    pub start_hint: String,
 }
 
 /// Whether Dendri asks before each action on the computer.

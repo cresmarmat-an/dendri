@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::{ApiFormatEntry, Completion, Endpoint, ToolDefinition, ToolResult, Turn};
+use crate::api::{
+    ApiFormat, ApiFormatEntry, Completion, Endpoint, ToolDefinition, ToolResult, Turn,
+};
 use crate::executor::Executor;
 use crate::keys;
 use crate::prompt::system_prompt;
@@ -135,66 +137,86 @@ impl Provider for Byok {
     async fn run(&self, request: RunRequest) -> Result<String, AgentError> {
         let endpoint = self.endpoint()?;
         let format = &self.format()?.format;
-        let tools: Vec<ToolDefinition> = self
-            .executor
-            .tools()
-            .map(|tool| ToolDefinition {
-                name: tool.name.to_owned(),
-                description: tool.description.to_owned(),
-                schema: tool.input_schema(),
-            })
-            .collect();
-        let system = system_prompt(&self.settings.custom_instructions, &request.memory);
-        self.executor.begin_run(request.cancel.clone());
-        let forward = crate::provider::forward_tool_events(&self.executor, &request);
-        let mut transcript = vec![Turn::User(request.prompt.clone())];
-        let outcome = loop {
-            let reply = tokio::select! {
-                reply = format.complete(&self.http, &endpoint, &request.model, &system, &tools, &transcript) => reply,
-                () = request.cancel.cancelled() => break Err(AgentError::Cancelled),
-            };
-            let Completion { text, calls, usage } = match reply {
-                Ok(reply) => reply,
-                Err(error) => break Err(error),
-            };
-            if let Some(usage) = usage {
-                let _ = request.events.send(RunEvent::Usage(usage));
-            }
-            if !text.trim().is_empty() {
-                let _ = request.events.send(RunEvent::Text(text.clone()));
-            }
-            if calls.is_empty() {
-                break Ok(text);
-            }
-            transcript.push(Turn::Assistant {
-                text,
-                calls: calls.clone(),
-            });
-            let mut results = Vec::with_capacity(calls.len());
-            for call in calls {
-                let result = match self.executor.call(&call.name, call.arguments.clone()).await {
-                    Ok(output) => ToolResult {
-                        call_id: call.id,
-                        text: output.text,
-                        is_error: false,
-                        image: output.image,
-                    },
-                    Err(AgentError::Cancelled) => break,
-                    Err(error) => ToolResult {
-                        call_id: call.id,
-                        text: error.to_string(),
-                        is_error: true,
-                        image: None,
-                    },
-                };
-                results.push(result);
-            }
-            if request.cancel.is_cancelled() {
-                break Err(AgentError::Cancelled);
-            }
-            transcript.push(Turn::Results(results));
-        };
-        forward.abort();
-        outcome
+        run_tool_loop(
+            format.as_ref(),
+            &self.http,
+            &endpoint,
+            &self.executor,
+            &self.settings,
+            request,
+        )
+        .await
     }
+}
+
+/** Runs one request through an HTTP API, calling Dendri's tools until the
+model answers without asking for more. Every API-backed provider shares it. */
+pub(crate) async fn run_tool_loop(
+    format: &dyn ApiFormat,
+    http: &reqwest::Client,
+    endpoint: &Endpoint,
+    executor: &Executor,
+    settings: &AgentSettings,
+    request: RunRequest,
+) -> Result<String, AgentError> {
+    let tools: Vec<ToolDefinition> = executor
+        .tools()
+        .map(|tool| ToolDefinition {
+            name: tool.name.to_owned(),
+            description: tool.description.to_owned(),
+            schema: tool.input_schema(),
+        })
+        .collect();
+    let system = system_prompt(&settings.custom_instructions, &request.memory);
+    executor.begin_run(request.cancel.clone());
+    let forward = crate::provider::forward_tool_events(executor, &request);
+    let mut transcript = vec![Turn::User(request.prompt.clone())];
+    let outcome = loop {
+        let reply = tokio::select! {
+            reply = format.complete(http, endpoint, &request.model, &system, &tools, &transcript) => reply,
+            () = request.cancel.cancelled() => break Err(AgentError::Cancelled),
+        };
+        let Completion { text, calls, usage } = match reply {
+            Ok(reply) => reply,
+            Err(error) => break Err(error),
+        };
+        if let Some(usage) = usage {
+            let _ = request.events.send(RunEvent::Usage(usage));
+        }
+        if !text.trim().is_empty() {
+            let _ = request.events.send(RunEvent::Text(text.clone()));
+        }
+        if calls.is_empty() {
+            break Ok(text);
+        }
+        transcript.push(Turn::Assistant {
+            text,
+            calls: calls.clone(),
+        });
+        let mut results = Vec::with_capacity(calls.len());
+        for call in calls {
+            let result = match executor.call(&call.name, call.arguments.clone()).await {
+                Ok(output) => ToolResult {
+                    call_id: call.id,
+                    text: output.text,
+                    is_error: false,
+                    image: output.image,
+                },
+                Err(AgentError::Cancelled) => break,
+                Err(error) => ToolResult {
+                    call_id: call.id,
+                    text: error.to_string(),
+                    is_error: true,
+                    image: None,
+                },
+            };
+            results.push(result);
+        }
+        if request.cancel.is_cancelled() {
+            break Err(AgentError::Cancelled);
+        }
+        transcript.push(Turn::Results(results));
+    };
+    forward.abort();
+    outcome
 }
