@@ -5,8 +5,10 @@
     stay unsigned. To install a local build for testing, sign it with your own
     test certificate first (signtool sign /fd SHA256 /f cert.pfx Dendri.msix).
 
-    Identity values come from Partner Center (Product identity page) through
-    these environment variables. Without them a local test identity is used:
+    The identity values are the ones on Partner Center's Product identity page,
+    kept in identity.json beside this script, so every build matches the Store.
+    To sign a local build with a test certificate of your own, these
+    environment variables replace them for that build only:
       DENDRI_MSIX_IDENTITY_NAME, DENDRI_MSIX_PUBLISHER, DENDRI_MSIX_PUBLISHER_DISPLAY_NAME
 #>
 param(
@@ -56,12 +58,24 @@ function Find-MakeAppx {
     return $tool.FullName
 }
 
+function Read-StoreIdentity {
+    $file = Join-Path $PackagingDir "identity.json"
+    $identity = Get-Content $file -Raw | ConvertFrom-Json
+    foreach ($key in @("IDENTITY_NAME", "PUBLISHER", "PUBLISHER_DISPLAY_NAME")) {
+        if ([string]::IsNullOrWhiteSpace($identity.$key)) {
+            throw "identity.json has no $key. Copy it from Partner Center, Product identity."
+        }
+    }
+    return $identity
+}
+
 $Version = Get-WorkspaceVersion
 $Arch = Get-PackageArch $Target
+$Store = Read-StoreIdentity
 $Values = @{
-    "IDENTITY_NAME"          = Get-EnvOrDefault "DENDRI_MSIX_IDENTITY_NAME" "Dendri.LocalTest"
-    "PUBLISHER"              = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER" "CN=DendriLocalTest"
-    "PUBLISHER_DISPLAY_NAME" = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER_DISPLAY_NAME" "Dendri local test"
+    "IDENTITY_NAME"          = Get-EnvOrDefault "DENDRI_MSIX_IDENTITY_NAME" $Store.IDENTITY_NAME
+    "PUBLISHER"              = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER" $Store.PUBLISHER
+    "PUBLISHER_DISPLAY_NAME" = Get-EnvOrDefault "DENDRI_MSIX_PUBLISHER_DISPLAY_NAME" $Store.PUBLISHER_DISPLAY_NAME
     "VERSION"                = $Version
     "ARCH"                   = $Arch
 }
@@ -92,6 +106,20 @@ foreach ($key in $Values.Keys) {
 if ($manifest -match '\$\([A-Z_]+\)') {
     throw "AppxManifest.xml still has an unfilled value: $($Matches[0])"
 }
+# The Store rejects a package whose identity differs from Partner Center's, so check the filled manifest.
+$filled = [xml]$manifest
+$checks = @{
+    "Identity Name"          = @($filled.Package.Identity.Name, $Values.IDENTITY_NAME)
+    "Identity Publisher"     = @($filled.Package.Identity.Publisher, $Values.PUBLISHER)
+    "PublisherDisplayName"   = @($filled.Package.Properties.PublisherDisplayName, $Values.PUBLISHER_DISPLAY_NAME)
+    "Version"                = @($filled.Package.Identity.Version, $Values.VERSION)
+}
+foreach ($name in $checks.Keys) {
+    if ($checks[$name][0] -ne $checks[$name][1]) {
+        throw "The package's $name is '$($checks[$name][0])', expected '$($checks[$name][1])'"
+    }
+}
+Write-Host "Package identity: $($Values.IDENTITY_NAME), $($Values.PUBLISHER), $($Values.PUBLISHER_DISPLAY_NAME), $Version"
 Set-Content -Path (Join-Path $Stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Root $OutDir) | Out-Null

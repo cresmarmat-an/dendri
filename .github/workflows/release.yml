@@ -28,13 +28,9 @@ jobs:
       - name: Build release
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
-      # The identity values come from Partner Center. Set them as repository variables.
+      # The Store identity comes from packaging/msix/identity.json.
       - name: Package MSIX
         shell: pwsh
-        env:
-          DENDRI_MSIX_IDENTITY_NAME: ${{ vars.DENDRI_MSIX_IDENTITY_NAME }}
-          DENDRI_MSIX_PUBLISHER: ${{ vars.DENDRI_MSIX_PUBLISHER }}
-          DENDRI_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.DENDRI_MSIX_PUBLISHER_DISPLAY_NAME }}
         run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
 
       - name: Collect files
