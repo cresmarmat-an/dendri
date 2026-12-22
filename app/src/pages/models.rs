@@ -80,7 +80,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             .catalog
             .entries
             .iter()
-            .filter(|entry| !entry.id.starts_with("byok:"))
+            .filter(|entry| entry.help.is_program)
             .collect();
         let mut paths: std::collections::BTreeMap<String, String> = scratch(ui, "models.paths");
         if paths.is_empty() {

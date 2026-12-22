@@ -594,6 +594,90 @@ mod tests {
         assert!(found.iter().any(|entry| entry.title == "Your instructions"));
     }
 
+    /** Every page fits the narrowest window, even with long provider lines
+    such as a CLI's full path, so nothing runs past the right edge. */
+    #[test]
+    fn every_page_fits_the_narrowest_window() {
+        let folder = std::env::temp_dir().join(format!("dendri-fit-{}", std::process::id()));
+        let paths = AppPaths::at(&folder.join("config"), &folder.join("data"));
+        let mut settings =
+            SettingsStore::load(&folder.join("settings.toml")).expect("settings start empty");
+        let mut catalog = ModelCatalog::default();
+        let long_path = "C:\\Users\\Somebody With A Long Name\\AppData\\Local\\agy\\bin\\agy.exe, connected to Dendri's tools";
+        catalog.reset(
+            1,
+            [
+                ("agy", "Gemini (Antigravity CLI)"),
+                ("local:ollama", "Ollama (on this computer)"),
+            ]
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name.to_owned(), Default::default())),
+        );
+        catalog.set_status(
+            1,
+            "agy",
+            dendri_agent::ProviderStatus::Ready {
+                detail: long_path.into(),
+            },
+        );
+        catalog.set_status(
+            1,
+            "local:ollama",
+            dendri_agent::ProviderStatus::Missing {
+                detail: "Not running at http://localhost:11434/v1. Start Ollama, then download a model, such as with `ollama pull qwen3`.".into(),
+            },
+        );
+        let memory = dendri_agent::Memory::in_memory();
+        let history = dendri_agent::History::in_memory();
+        let hearing = crate::hearing_download::HearingDownload::new(std::env::temp_dir(), None);
+        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let spacing = &look.theme.spacing;
+        let ctx = egui::Context::default();
+        look.apply(&ctx);
+        let mut too_wide = Vec::new();
+        for window in [MIN_SIZE.x, SIZE.x] {
+            let width = window - 2.0 * spacing.window_padding - NAV_WIDTH - spacing.loose;
+            // Rows decide whether to stack from the frame before, so the second frame is the one judged.
+            for frame in 0..2 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    for entry in page::all() {
+                        let rect = Rect::from_min_size(ui.max_rect().min, Vec2::new(width, 4000.0));
+                        let mut page_ui = ui.new_child(
+                            UiBuilder::new()
+                                .id_salt(("fit", entry.id))
+                                .max_rect(rect)
+                                .layout(Layout::top_down(Align::Min))
+                                .invisible(),
+                        );
+                        let mut commands = Vec::new();
+                        let mut notice = None;
+                        let mut context = PageContext {
+                            look: &look,
+                            settings: &mut settings,
+                            catalog: &catalog,
+                            paths: &paths,
+                            hotkey_problems: &[],
+                            bridge_error: None,
+                            memory: &memory,
+                            history: &history,
+                            hearing: &hearing,
+                            commands: &mut commands,
+                            notice: &mut notice,
+                        };
+                        (entry.show)(&mut page_ui, &mut context);
+                        let used = page_ui.min_rect().width();
+                        if frame == 1 && used > width + 0.5 {
+                            too_wide.push(format!("{} is {used:.0} wide in {width:.0}", entry.id));
+                        }
+                    }
+                });
+                output.textures_delta.clear();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(too_wide.is_empty(), "pages run past the edge: {too_wide:?}");
+    }
+
     #[test]
     fn the_window_fits_a_scaled_laptop_screen() {
         // A 1366 by 768 screen at 150% scale is about 911 by 512 points.

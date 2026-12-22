@@ -144,6 +144,7 @@ impl Provider for ClaudeCli {
 
     fn help(&self) -> ProviderHelp {
         ProviderHelp {
+            is_program: true,
             install_page: Some(INSTALL_PAGE.to_owned()),
             sign_in: self.program().ok().map(|program| SignIn {
                 program,

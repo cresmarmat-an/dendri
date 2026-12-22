@@ -23,7 +23,7 @@ pub fn register() -> Page {
     Page {
         id: "diagnostics",
         title: "Diagnostics",
-        icon: "check",
+        icon: "pulse",
         order: 85,
         show,
     }
@@ -160,16 +160,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             look,
             "If something goes wrong, the newest file here says what happened.",
         );
-        let logs = page.paths.log_dir().display().to_string();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&logs).monospace().color(look.ink_soft()));
-            if widgets::icon_button(ui, look, "copy", 28.0, Tone::Ghost, false)
-                .on_hover_text("Copy path")
-                .clicked()
-            {
-                ui.ctx().copy_text(logs.clone());
-            }
-        });
+        widgets::path_row(ui, look, &page.paths.log_dir().display().to_string());
     });
 }
 

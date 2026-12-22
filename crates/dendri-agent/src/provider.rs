@@ -45,6 +45,9 @@ pub struct ProviderHelp {
     pub sign_in: Option<SignIn>,
     /// Where its usage limits come from, if it reports them at all.
     pub usage: UsageSource,
+    /** It is a program Dendri finds on `PATH`, so Settings lets the user give
+    its full path instead. */
+    pub is_program: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

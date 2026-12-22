@@ -9,7 +9,7 @@ pub fn register() -> Page {
     Page {
         id: "workflows",
         title: "Workflows",
-        icon: "sparkle",
+        icon: "flow",
         order: 45,
         show,
     }

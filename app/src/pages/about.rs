@@ -3,7 +3,7 @@ use egui::{RichText, Ui};
 
 use crate::look::color;
 use crate::page::{Page, PageContext};
-use crate::widgets::{self, Tone};
+use crate::widgets;
 
 pub fn register() -> Page {
     Page {
@@ -47,22 +47,9 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ("Theme overrides", paths.theme_file()),
             ("Logs", paths.log_dir()),
         ] {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(label).strong().color(look.ink()));
-                ui.label(
-                    RichText::new(path.display().to_string())
-                        .monospace()
-                        .color(look.ink_soft()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::icon_button(ui, look, "copy", 28.0, Tone::Ghost, false)
-                        .on_hover_text("Copy path")
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(path.display().to_string());
-                    }
-                });
-            });
+            ui.add_space(look.theme.spacing.tight);
+            ui.label(RichText::new(label).strong().color(look.ink()));
+            widgets::path_row(ui, look, &path.display().to_string());
         }
     });
 

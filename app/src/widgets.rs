@@ -615,14 +615,30 @@ pub fn toggle(ui: &mut Ui, look: &Look, on: &mut bool) -> Response {
 
 /** A row of choices in a sunken track, with a raised marker that slides to the
 selected one. Returns true when the choice changed. */
+/// Smallest text a set of choices shrinks to, as a share of the body text.
+const SMALLEST_CHOICE_TEXT: f32 = 0.72;
+
 pub fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,
     look: &Look,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    let size = look.theme.type_scale.body;
-    let height = (size * 2.4).round();
+    let body = look.theme.type_scale.body;
+    let height = (body * 2.4).round();
+    let widest = |size: f32| {
+        options
+            .iter()
+            .map(|(_, label)| galley(ui, label, size, look.ink()).size().x)
+            .fold(0.0, f32::max)
+    };
+    // Smaller text, down to a floor, keeps every choice inside a narrow window.
+    let room = (ui.available_width() - 6.0) / options.len().max(1) as f32 - height;
+    let size = if widest(body) > room {
+        (body * room / widest(body).max(1.0)).max(body * SMALLEST_CHOICE_TEXT)
+    } else {
+        body
+    };
     let galleys: Vec<_> = options
         .iter()
         .map(|(_, label)| galley(ui, label, size, look.ink()))
@@ -806,7 +822,13 @@ fn found_glow(ui: &Ui, look: &Look, background: egui::layers::ShapeIdx, rect: Re
     );
 }
 
-/// A setting row: name and explanation on the left, the control on the right.
+/// Share of a setting row's width its control gets beside the name and explanation.
+const CONTROL_SHARE: f32 = 0.42;
+
+/** A setting row: name and explanation on the left, the control on the right.
+A control too wide for its side, such as a long set of choices, goes on its
+own line under the explanation instead of covering it; the row remembers how
+wide its control was to decide. */
 pub fn setting_row<R>(
     ui: &mut Ui,
     look: &Look,
@@ -816,22 +838,39 @@ pub fn setting_row<R>(
 ) -> R {
     ui.add_space(look.theme.spacing.tight);
     let background = ui.painter().add(Shape::Noop);
-    let row = ui.horizontal(|ui| {
-        let control_width = ui.available_width() * 0.42;
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width() - control_width);
-            ui.label(egui::RichText::new(title).color(look.ink()).strong());
-            if !detail.is_empty() {
-                ui.label(
-                    egui::RichText::new(detail)
-                        .size(look.theme.type_scale.small + 0.5)
-                        .color(look.ink_soft()),
-                );
-            }
+    let width_id = ui.scope_id().with(("setting-row-control", title));
+    let needed: f32 = ui.data(|data| data.get_temp(width_id)).unwrap_or(0.0);
+    let control_width = ui.available_width() * CONTROL_SHARE;
+    let words = |ui: &mut Ui| {
+        ui.label(egui::RichText::new(title).color(look.ink()).strong());
+        if !detail.is_empty() {
+            ui.label(
+                egui::RichText::new(detail)
+                    .size(look.theme.type_scale.small + 0.5)
+                    .color(look.ink_soft()),
+            );
+        }
+    };
+    let (row, used) = if needed > control_width {
+        let row = ui.vertical(|ui| {
+            words(ui);
+            ui.add_space(look.theme.spacing.tight);
+            ui.horizontal(control)
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
-            .inner
-    });
+        let used = row.inner.response.rect.width();
+        (InnerResponse::new(row.inner.inner, row.response), used)
+    } else {
+        let row = ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - control_width);
+                words(ui);
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+        });
+        let used = row.inner.response.rect.width();
+        (InnerResponse::new(row.inner.inner, row.response), used)
+    };
+    ui.data_mut(|data| data.insert_temp(width_id, used));
     let glow = settings_search::note(ui, title, detail, row.response.rect);
     found_glow(ui, look, background, row.response.rect, glow);
     row.inner
@@ -876,13 +915,37 @@ pub fn meter(ui: &mut Ui, look: &Look, share: Option<f32>, tint: Rgba) -> Respon
 
 /// A small glowing dot with a label, for statuses.
 pub fn status_dot(ui: &mut Ui, tint: Color32, text: impl Into<WidgetText>) -> Response {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+    ui.horizontal_top(|ui| {
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, line), Sense::hover());
         paint::glow(ui.painter(), rect.center(), 8.0, tint.gamma_multiply(0.5));
         ui.painter().circle_filled(rect.center(), 3.5, tint);
-        ui.label(text);
+        // Long lines, such as a program's full path, wrap instead of running off the card.
+        ui.add(egui::Label::new(text).wrap());
     })
     .response
+}
+
+/** A file or folder path with a copy button. A path too long for the row is
+cut short with an ellipsis, and the whole path shows on hover. */
+pub fn path_row(ui: &mut Ui, look: &Look, path: &str) {
+    egui::Sides::new().shrink_left().truncate().show(
+        ui,
+        |ui| {
+            ui.add(egui::Label::new(
+                egui::RichText::new(path).monospace().color(look.ink_soft()),
+            ))
+            .on_hover_text(path);
+        },
+        |ui| {
+            if icon_button(ui, look, "copy", 28.0, Tone::Ghost, false)
+                .on_hover_text("Copy path")
+                .clicked()
+            {
+                ui.ctx().copy_text(path.to_owned());
+            }
+        },
+    );
 }
 
 /// How a scrolling list sits in its parent.
