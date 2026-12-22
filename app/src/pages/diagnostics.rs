@@ -205,14 +205,17 @@ fn model_checks(catalog: &ModelCatalog) -> Vec<Check> {
         .collect()
 }
 
-/// `make`'s checks, asked again only once they are older than `FRESH_FOR`.
+/** `make`'s checks, asked again only once they are older than `FRESH_FOR`.
+The system is asked only while the page is on screen, not when Settings
+search reads the page in the background. */
 fn cached(ui: &Ui, key: &'static str, make: fn() -> Vec<Check>) -> Vec<Check> {
     let id = Id::unique(key);
     let kept = ui
         .ctx()
         .data(|data| data.get_temp::<(Instant, Vec<Check>)>(id));
     match kept {
-        Some((at, checks)) if at.elapsed() < FRESH_FOR => checks,
+        Some((at, checks)) if at.elapsed() < FRESH_FOR || !ui.is_visible() => checks,
+        None if !ui.is_visible() => Vec::new(),
         _ => {
             let checks = make();
             ui.ctx()
