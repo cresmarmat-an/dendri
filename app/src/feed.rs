@@ -318,8 +318,17 @@ impl Feed<'_, '_> {
                         self.view.voice_hotkey
                     )
                 };
+                let heard = live_words(&self.view.conversation.draft);
                 let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
                     icon_line(ui, look, "mic", look.accent(), 1.0, &text);
+                    // What Dendri makes out so far, so the user sees it hear them as they talk.
+                    if let Some(heard) = &heard {
+                        ui.add(
+                            egui::Label::new(RichText::new(heard).color(look.ink()))
+                                .wrap()
+                                .halign(Align::LEFT),
+                        );
+                    }
                 });
                 self.hits.push(bubble.response.rect);
             }
@@ -470,4 +479,36 @@ fn icon_line(
     let text_pos = Pos2::new(icon_rect.right() + gap, text_top);
     ui.painter().galley(text_pos, galley, look.ink());
     response
+}
+
+/// Most characters of live words shown while listening; the start gives way to the newest.
+const LIVE_WORDS_SHOWN: usize = 220;
+
+/// The words heard so far, their newest part when they run long.
+fn live_words(draft: &str) -> Option<String> {
+    let words = draft.trim();
+    if words.is_empty() {
+        return None;
+    }
+    let count = words.chars().count();
+    if count <= LIVE_WORDS_SHOWN {
+        return Some(words.to_owned());
+    }
+    let tail: String = words.chars().skip(count - LIVE_WORDS_SHOWN).collect();
+    Some(format!("\u{2026}{}", tail.trim_start()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_words_show_whole_until_they_run_long() {
+        assert_eq!(live_words("  "), None);
+        assert_eq!(live_words(" open notepad "), Some("open notepad".into()));
+        let long = "word ".repeat(100);
+        let shown = live_words(&long).expect("words");
+        assert!(shown.starts_with('\u{2026}'));
+        assert!(shown.chars().count() <= LIVE_WORDS_SHOWN + 1);
+    }
 }
