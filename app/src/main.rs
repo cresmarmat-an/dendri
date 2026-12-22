@@ -30,6 +30,7 @@ mod ui_settings;
 mod usage;
 mod voice;
 mod widgets;
+mod workflows;
 
 use std::fs::OpenOptions;
 use std::path::PathBuf;

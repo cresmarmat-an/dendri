@@ -53,6 +53,8 @@ pub enum PromptAction {
     /// Opens a Windows settings page that fixes voice.
     FixVoice(&'static str),
     DismissVoice,
+    /// Saves the offered workflow, or declines it for good.
+    KeepWorkflow(bool),
 }
 
 /// What the bar shows this frame.

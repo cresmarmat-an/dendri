@@ -39,6 +39,8 @@ pub enum Command {
     CancelHearing,
     /// Delete the larger recognizer, so Dendri hears with the built-in one again.
     RemoveHearing,
+    /// Sends a saved workflow's request, its blanks filled in.
+    RunWorkflow(String),
     Quit,
 }
 

@@ -143,6 +143,8 @@ pub enum StepState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
+    /// The tool's name, such as `click`.
+    pub tool: String,
     pub summary: String,
     /// The model's own words for why, when it gave them.
     pub intent: Option<String>,
@@ -272,6 +274,8 @@ pub struct Conversation {
     pub marks: Vec<ShownMark>,
     /// What the user typed and sent while this run worked, oldest first.
     pub added: Vec<String>,
+    /// A finished task Dendri offers to save as a workflow, until the user answers.
+    pub workflow_offer: Option<crate::workflows::Workflow>,
 }
 
 impl Conversation {
@@ -290,6 +294,7 @@ impl Conversation {
         self.glimpse = None;
         self.marks.clear();
         self.added.clear();
+        self.workflow_offer = None;
         self.run += 1;
         self.cancel = Some(cancel);
     }
@@ -338,7 +343,12 @@ impl Conversation {
             // The app keeps usage per provider; see `DendriApp::usage_in_reply`.
             RunEvent::Usage(_) => {}
             RunEvent::Warning(warning) => self.warnings.push(warning),
-            RunEvent::ToolStarted { summary, intent } => self.feed.push(FeedItem::Step(Step {
+            RunEvent::ToolStarted {
+                tool,
+                summary,
+                intent,
+            } => self.feed.push(FeedItem::Step(Step {
+                tool,
                 summary,
                 intent,
                 state: StepState::Running,
@@ -496,6 +506,7 @@ mod tests {
         let mut conversation = Conversation::default();
         conversation.begin(CancellationToken::new());
         conversation.apply(RunEvent::ToolStarted {
+            tool: "click".into(),
             summary: "Click".into(),
             intent: None,
         });
@@ -504,6 +515,7 @@ mod tests {
             detail: "Declined".into(),
         });
         conversation.apply(RunEvent::ToolStarted {
+            tool: "click".into(),
             summary: "Type".into(),
             intent: Some("Typing the name".into()),
         });
@@ -570,6 +582,7 @@ mod tests {
         conversation.apply(RunEvent::Text("Opening ".into()));
         conversation.apply(RunEvent::Text("Notepad".into()));
         conversation.apply(RunEvent::ToolStarted {
+            tool: "click".into(),
             summary: "Click".into(),
             intent: None,
         });

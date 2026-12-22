@@ -280,7 +280,11 @@ impl Executor {
     pub async fn call(&self, name: &str, args: Value) -> Result<ToolOutput, AgentError> {
         let summary = self.summarize(name, &args);
         let intent = tool::intent(&args);
-        let _ = self.events.send(RunEvent::ToolStarted { summary, intent });
+        let _ = self.events.send(RunEvent::ToolStarted {
+            tool: name.to_owned(),
+            summary,
+            intent,
+        });
         let mut result = self.call_quietly(name, args).await;
         if let Ok(output) = &mut result {
             self.flag_planted_orders(output).await;

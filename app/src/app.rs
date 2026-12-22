@@ -29,10 +29,11 @@ use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::start_guard::StartGuard;
-use crate::state::{Conversation, ModelCatalog, Outcome, VoiceState};
+use crate::state::{Conversation, ModelCatalog, Outcome, Step, StepState, VoiceState};
 use crate::ui_settings::{UiSettings, POINTER_SPEED_RANGE};
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
+use crate::workflows::WorkflowSettings;
 use dendri_desktop::mouse_watch::MouseWatch;
 
 /// Settings are written at most this often while they change.
@@ -83,6 +84,10 @@ pub struct DendriApp {
     summarizing: bool,
     /// The request of the run that is going, as the user put it.
     asked: String,
+    /// Tasks that finished well this session, compared to offer saving one as a workflow.
+    recent_tasks: crate::workflows::Recent,
+    /// The run going now is a saved workflow, so it is not offered again.
+    running_workflow: bool,
     dock: Dock,
     prompt: PromptBar,
     pointer: PointerLayer,
@@ -196,6 +201,8 @@ impl DendriApp {
             hearing,
             summarizing: false,
             asked: String::new(),
+            recent_tasks: crate::workflows::Recent::default(),
+            running_workflow: false,
             dock,
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
@@ -449,6 +456,7 @@ impl DendriApp {
         }
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
         self.reply_due = self.spoken && !stopped;
+        self.offer_workflow();
         self.remember_turn();
         let typed = std::mem::take(&mut self.typed_during_run);
         let Some(words) = self.services.unheard() else {
@@ -462,6 +470,49 @@ impl DendriApp {
         self.conversation.draft = follow_up(&words);
         if (typed || self.ui_settings.voice_sends) && !stopped {
             self.send();
+        }
+    }
+
+    /** Offers to save the task that just finished when the same tools did an
+    earlier task too. Failed, stopped and workflow runs are not counted. */
+    fn offer_workflow(&mut self) {
+        let workflow_run = std::mem::take(&mut self.running_workflow);
+        let finished = matches!(self.conversation.outcome, Some((Outcome::Finished, _)));
+        if workflow_run || !finished || self.conversation.error.is_some() {
+            return;
+        }
+        let settings: WorkflowSettings = self.settings.get();
+        if !settings.offer {
+            return;
+        }
+        let steps: Vec<&Step> = self
+            .conversation
+            .steps()
+            .filter(|step| step.state == StepState::Done)
+            .collect();
+        let task = crate::workflows::Finished {
+            request: self.asked.clone(),
+            tools: steps.iter().map(|step| step.tool.clone()).collect(),
+            steps: steps.iter().map(|step| step.label().to_owned()).collect(),
+        };
+        self.conversation.workflow_offer = self.recent_tasks.add(task, &settings);
+    }
+
+    /// Saves the offered workflow, or remembers that the user does not want it.
+    fn keep_workflow(&mut self, keep: bool) {
+        let Some(offer) = self.conversation.workflow_offer.take() else {
+            return;
+        };
+        self.update_settings(|workflows: &mut WorkflowSettings| {
+            if keep {
+                workflows.saved.push(offer);
+            } else {
+                workflows.declined.push(offer.shape());
+            }
+        });
+        if keep {
+            self.conversation.reply =
+                "Saved. You can run it with new details in Settings, Workflows.".into();
         }
     }
 
@@ -545,6 +596,20 @@ impl DendriApp {
                         tracing::warn!(%error, "could not delete the larger recognizer");
                     }
                     dendri_desktop::speech::use_larger_hearing(None);
+                }
+                Command::RunWorkflow(prompt) => {
+                    if self.conversation.is_running() {
+                        self.conversation.error =
+                            Some("Dendri is busy. Run the workflow when it finishes.".into());
+                    } else {
+                        self.conversation.draft = prompt;
+                        self.running_workflow = true;
+                        self.send();
+                        if !self.conversation.is_running() {
+                            self.running_workflow = false;
+                        }
+                        self.prompt.show_bar();
+                    }
                 }
                 Command::Quit => {
                     self.save_now();
@@ -911,6 +976,7 @@ impl DendriApp {
                     }
                 }
                 PromptAction::DismissVoice => self.conversation.voice = VoiceState::Off,
+                PromptAction::KeepWorkflow(keep) => self.keep_workflow(keep),
             }
         }
     }

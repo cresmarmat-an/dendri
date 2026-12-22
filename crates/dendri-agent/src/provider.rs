@@ -77,9 +77,10 @@ impl std::fmt::Debug for Glimpse {
 pub enum RunEvent {
     /// Text from the model, appended to the reply.
     Text(String),
-    /** A tool call started. `summary` says what it does; `intent` is the model's
-    own words for why, when it gave them. */
+    /** A tool call started. `tool` names it, `summary` says what it does and
+    `intent` is the model's own words for why, when it gave them. */
     ToolStarted {
+        tool: String,
         summary: String,
         intent: Option<String>,
     },

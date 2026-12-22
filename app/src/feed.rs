@@ -91,6 +91,24 @@ impl FeedMemory {
             None => {}
         }
         feed.voice(ui, actions);
+        if let Some(offer) = conversation
+            .workflow_offer
+            .as_ref()
+            .filter(|_| !conversation.is_running())
+        {
+            feed.note(
+                ui,
+                "workflow",
+                &format!(
+                    "That worked twice. Save \"{}\" as a workflow to run it again with new details?",
+                    offer.shape()
+                ),
+            );
+            let answer = feed.pills(ui, Some(("Save workflow", "plus")), ("No thanks", "close"));
+            if let Some(keep) = answer {
+                actions.push(PromptAction::KeepWorkflow(keep));
+            }
+        }
         if view.needs_model && !conversation.is_running() {
             feed.note(
                 ui,
