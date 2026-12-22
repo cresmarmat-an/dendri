@@ -40,6 +40,8 @@ pub enum AgentError {
     HeardMore(String),
     #[error("{0}")]
     Private(String),
+    #[error("the user blocked `{0}` in Settings, so Dendri does not do it. Tell the user, and do not work around it with other tools")]
+    Blocked(String),
     #[error("stopped because you moved the mouse")]
     UserTookOver,
     #[error(

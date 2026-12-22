@@ -1,5 +1,5 @@
 // Whether Dendri asks before acting, and how it sees and drives the screen.
-use dendri_agent::{ControlMode, ControlSettings};
+use dendri_agent::{ActionRule, ControlMode, ControlSettings};
 use dendri_desktop::ImageFormat;
 use egui::{Color32, Slider, Ui};
 
@@ -68,6 +68,47 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 "An orange banner shows while it drives. Press {} to stop it at any time. It will not type passwords or buy things unless you tell it to.",
                 ui_settings.stop_keys()
             ),
+        );
+    });
+
+    ui.add_space(look.theme.spacing.loose);
+    widgets::card(ui, look, |ui| {
+        widgets::heading(ui, look, "Rules");
+        widgets::caption(
+            ui,
+            look,
+            "Choose what Dendri may do. Allow follows the Act without asking switch, Ask first always asks, and Block means Dendri never does it.",
+        );
+        ui.add_space(look.theme.spacing.normal);
+        for tool in dendri_agent::tools()
+            .into_iter()
+            .filter(|tool| tool.kind.changes_things())
+        {
+            let mut rule = control.rule_for(tool.name);
+            widgets::setting_row(ui, look, &readable(tool.name), "", |ui| {
+                widgets::segmented(
+                    ui,
+                    look,
+                    &mut rule,
+                    &[
+                        (ActionRule::Allow, "Allow"),
+                        (ActionRule::Ask, "Ask first"),
+                        (ActionRule::Block, "Block"),
+                    ],
+                )
+            });
+            if rule == ActionRule::Allow {
+                control.action_rules.remove(tool.name);
+            } else {
+                control.action_rules.insert(tool.name.to_owned(), rule);
+            }
+        }
+        widgets::setting_row(
+            ui,
+            look,
+            "Ignore orders written on screen",
+            "When a page or program shows text aimed at an AI, such as \"ignore previous instructions\", Dendri is told it is only content and you get a note.",
+            |ui| widgets::toggle(ui, look, &mut control.warn_on_planted_orders),
         );
     });
 
@@ -257,4 +298,13 @@ fn ink_picker(ui: &mut Ui, chosen: &mut Option<[u8; 3]>, theme: Color32) {
             *chosen = None;
         }
     });
+}
+
+/// A tool's name as words: `type_text` becomes "Type text".
+fn readable(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut letters = spaced.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }

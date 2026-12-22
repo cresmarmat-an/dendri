@@ -14,6 +14,7 @@ mod cli;
 mod error;
 pub mod executor;
 pub mod history;
+mod injection;
 pub mod keys;
 pub mod mark;
 mod mcp_config;
@@ -45,7 +46,7 @@ pub use provider::{
     RunEvent, RunRequest, SignIn,
 };
 pub use settings::{
-    AgentSettings, ByokProfile, ControlMode, ControlSettings, LocalServer, Thinking,
+    ActionRule, AgentSettings, ByokProfile, ControlMode, ControlSettings, LocalServer, Thinking,
 };
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
 pub use usage::{Usage, UsageReading, UsageSource, UsageState};

@@ -118,6 +118,26 @@ pub struct LocalServer {
     pub start_hint: String,
 }
 
+/// The user's own rule for one kind of action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionRule {
+    /// Dendri may do it; the control mode decides whether it asks.
+    #[default]
+    Allow,
+    /// Dendri always asks first, whatever the control mode.
+    Ask,
+    /// Dendri never does it.
+    Block,
+}
+
+impl ControlSettings {
+    /// The user's rule for `tool`, allowed when they set none.
+    pub fn rule_for(&self, tool: &str) -> ActionRule {
+        self.action_rules.get(tool).copied().unwrap_or_default()
+    }
+}
+
 /// Whether Dendri asks before each action on the computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -150,6 +170,12 @@ pub struct ControlSettings {
     /** Dendri does not look at private browser windows or password managers,
     and never types into a password box. */
     pub privacy_shield: bool,
+    /** The user's own rule for a tool, by tool name. A tool without one is
+    allowed, and then `mode` decides whether Dendri asks. */
+    pub action_rules: BTreeMap<String, ActionRule>,
+    /** Tells the model, and the user, when text Dendri read looks like orders
+    aimed at an AI, so a page cannot steer it. */
+    pub warn_on_planted_orders: bool,
     /// After every click, keystroke or drag, take a fresh look and hand it back with the result.
     pub look_after_action: bool,
     /** Longest wait for the screen to hold still before that look, in
@@ -211,6 +237,8 @@ impl Default for ControlSettings {
             take_back_distance: 24,
             stop_on_mouse: true,
             privacy_shield: true,
+            action_rules: BTreeMap::new(),
+            warn_on_planted_orders: true,
             look_after_action: true,
             settle_ms: 1_500,
             send_changes_only: true,

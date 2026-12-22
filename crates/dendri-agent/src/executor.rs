@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::mark::MarkStage;
 use crate::memory::Memory;
 use crate::provider::RunEvent;
-use crate::settings::ControlSettings;
+use crate::settings::{ActionRule, ControlSettings};
 use dendri_desktop::controls::Controls;
 
 use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
@@ -282,6 +282,9 @@ impl Executor {
         let intent = tool::intent(&args);
         let _ = self.events.send(RunEvent::ToolStarted { summary, intent });
         let mut result = self.call_quietly(name, args).await;
+        if let Ok(output) = &mut result {
+            self.flag_planted_orders(output).await;
+        }
         if let (Ok(output), Some(words)) = (&mut result, self.take_heard()) {
             output.text = format!("{} {}", output.text, heard_note(&words));
         }
@@ -297,6 +300,24 @@ impl Executor {
             self.current_run().cancel();
         }
         result
+    }
+
+    /// Warns the model, and tells the user, when a result reads like orders aimed at an AI.
+    async fn flag_planted_orders(&self, output: &mut ToolOutput) {
+        if !self.control().await.warn_on_planted_orders {
+            return;
+        }
+        let Some(phrase) = crate::injection::suspicious(&output.text) else {
+            return;
+        };
+        tracing::warn!(
+            phrase,
+            "text read off the computer looked like orders to an AI"
+        );
+        output.text = format!("{} {}", output.text, crate::injection::warning(phrase));
+        let _ = self.events.send(RunEvent::Note(format!(
+            "Text on screen said \"{phrase}\". Dendri was told to ignore it and keep to your request."
+        )));
     }
 
     async fn call_quietly(&self, name: &str, args: Value) -> Result<ToolOutput, AgentError> {
@@ -318,6 +339,10 @@ impl Executor {
         }
         let _turn = self.serial.lock().await;
         let control = self.control().await;
+        let rule = control.rule_for(tool.name);
+        if rule == ActionRule::Block {
+            return Err(AgentError::Blocked(tool.name.to_owned()));
+        }
         let call = self
             .calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -335,7 +360,7 @@ impl Executor {
         } else {
             false
         };
-        if tool.kind.needs_yes(&control) {
+        if tool.kind.needs_yes(&control) || rule == ActionRule::Ask {
             let summary = (tool.summarize)(&args);
             let request = ApprovalRequest {
                 tool: tool.name.to_owned(),
