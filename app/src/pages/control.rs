@@ -1,7 +1,7 @@
 // Whether Dendri asks before acting, and how it sees and drives the screen.
 use dendri_agent::{ControlMode, ControlSettings};
 use dendri_desktop::ImageFormat;
-use egui::{Slider, Ui};
+use egui::{Color32, Slider, Ui};
 
 use crate::look::color;
 use crate::page::{Command, Page, PageContext};
@@ -181,8 +181,8 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::setting_row(
                 ui,
                 look,
-                "Keep boxes on screen",
-                "How long a box around something Dendri points out stays.",
+                "Keep drawings on screen",
+                "How long a box, circle, arrow or note Dendri draws to show you something stays.",
                 |ui| {
                     ui.add(
                         Slider::new(&mut ui_settings.highlight_secs, 2.0..=30.0)
@@ -204,6 +204,29 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                     )
                 },
             );
+            let accent = look.accent();
+            let accent_ink = color(look.theme.palette.accent_ink);
+            widgets::setting_row(
+                ui,
+                look,
+                "Drawing color",
+                "The color of the boxes, circles and arrows Dendri draws to show you something.",
+                |ui| ink_picker(ui, &mut ui_settings.ink.line, accent),
+            );
+            widgets::setting_row(
+                ui,
+                look,
+                "Note text color",
+                "The color of the words in Dendri's notes and labels.",
+                |ui| ink_picker(ui, &mut ui_settings.ink.text, accent_ink),
+            );
+            widgets::setting_row(
+                ui,
+                look,
+                "Note background",
+                "The color behind Dendri's notes and labels.",
+                |ui| ink_picker(ui, &mut ui_settings.ink.background, accent),
+            );
         }
     });
 
@@ -221,4 +244,17 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         page.update::<ControlSettings>(|settings| *settings = saved);
         page.command(Command::ApplyControl);
     }
+}
+
+/// Picks a color, starting from `theme`'s, with a way back to the theme.
+fn ink_picker(ui: &mut Ui, chosen: &mut Option<[u8; 3]>, theme: Color32) {
+    ui.horizontal(|ui| {
+        let mut rgb = chosen.unwrap_or([theme.r(), theme.g(), theme.b()]);
+        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
+            *chosen = Some(rgb);
+        }
+        if chosen.is_some() && ui.button("Default").clicked() {
+            *chosen = None;
+        }
+    });
 }

@@ -1,7 +1,7 @@
 // Draws a labeled box on the user's screen to show where Dendri is looking.
 use serde_json::{json, Value};
 
-use crate::mark::Mark;
+use crate::mark::{Mark, Sketch};
 use crate::tool::{number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
 
@@ -72,6 +72,7 @@ fn mark(context: &ToolContext, args: &Value) -> Result<Mark, AgentError> {
         top_left: context.to_screen(x, y),
         bottom_right: context.to_screen(x + width, y + height),
         label,
+        sketch: Sketch::Box,
     })
 }
 

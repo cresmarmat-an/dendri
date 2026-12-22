@@ -1006,6 +1006,7 @@ impl eframe::App for DendriApp {
             enabled: self.ui_settings.show_pointer,
             highlight_secs: self.ui_settings.highlight_secs,
             pointer_speed: self.ui_settings.pointer_speed,
+            ink: self.ui_settings.ink,
             home: Some(
                 self.dock
                     .home_pixels(&self.ui_settings, ctx.pixels_per_point()),

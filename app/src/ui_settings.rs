@@ -5,6 +5,18 @@ use serde::{Deserialize, Serialize};
 /// Slowest and fastest pace for Dendri's pointer, as a multiple of the normal pace.
 pub const POINTER_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 
+/// Colors of what Dendri draws over the screen; `None` follows the theme's accent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ink {
+    /// Boxes, circles and arrows.
+    pub line: Option<[u8; 3]>,
+    /// Text of notes and labels.
+    pub text: Option<[u8; 3]>,
+    /// Background of notes and labels.
+    pub background: Option<[u8; 3]>,
+}
+
 /// Which screen edge the mascot sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,8 +113,10 @@ pub struct UiSettings {
     pub show_pointer: bool,
     /// Shows the last picture of the screen Dendri took in the bubbles while it works.
     pub show_glimpse: bool,
-    /// Seconds a box Dendri draws around something stays on screen.
+    /// Seconds a box, circle, arrow or note Dendri draws stays on screen.
     pub highlight_secs: f32,
+    /// Colors of what Dendri draws over the screen.
+    pub ink: Ink,
     /** How fast Dendri's own pointer walks to where it acts: 1.0 is normal,
     lower is slower and easier to follow, higher is quicker. */
     pub pointer_speed: f32,
@@ -176,6 +190,7 @@ impl Default for UiSettings {
             show_pointer: true,
             show_glimpse: false,
             highlight_secs: 8.0,
+            ink: Ink::default(),
             pointer_speed: 1.0,
             renderer: RendererChoice::Wgpu,
             reduce_motion: false,

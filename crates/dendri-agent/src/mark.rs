@@ -24,12 +24,25 @@ pub enum Mark {
     Drag { from: ScreenPoint, to: ScreenPoint },
     /// The wheel turns here; positive `down` scrolls down.
     Scroll { at: ScreenPoint, down: i32 },
-    /// A box drawn around something on screen, with a short label.
+    /** Something drawn over the screen for the user: a box or a circle around
+    `top_left` to `bottom_right`, an arrow from `top_left` to `bottom_right`,
+    or a note at `top_left` whose text is `label`. */
     Area {
         top_left: ScreenPoint,
         bottom_right: ScreenPoint,
         label: String,
+        sketch: Sketch,
     },
+}
+
+/// How an `Area` mark is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sketch {
+    #[default]
+    Box,
+    Circle,
+    Arrow,
+    Note,
 }
 
 impl Mark {

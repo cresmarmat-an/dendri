@@ -14,7 +14,7 @@
 
 use std::time::Instant;
 
-use dendri_agent::{Mark, MarkStage};
+use dendri_agent::{Mark, MarkStage, Sketch};
 use dendri_core::theme::PointerStyle;
 use dendri_desktop::ScreenRect;
 use egui::{
@@ -25,7 +25,7 @@ use egui::{
 use crate::look::{self, Look};
 use crate::paint;
 use crate::state::{Conversation, ShownMark, StepState};
-use crate::ui_settings::POINTER_SPEED_RANGE;
+use crate::ui_settings::{Ink, POINTER_SPEED_RANGE};
 
 /// The window's title. Nothing shows it; the app finds the window by it.
 const TITLE: &str = "Dendri pointer layer";
@@ -145,6 +145,7 @@ pub struct Boxed {
     pub top_left: (i32, i32),
     pub bottom_right: (i32, i32),
     pub label: String,
+    pub sketch: Sketch,
     pub opacity: f32,
 }
 
@@ -324,6 +325,7 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
                 top_left,
                 bottom_right,
                 label,
+                sketch,
             } => {
                 let opacity = life_opacity(age, timing.highlight, timing);
                 if opacity > 0.0 {
@@ -331,6 +333,7 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
                         top_left: *top_left,
                         bottom_right: *bottom_right,
                         label: label.clone(),
+                        sketch: *sketch,
                         opacity,
                     });
                 }
@@ -358,6 +361,7 @@ pub struct LayerView<'a> {
     pub highlight_secs: f32,
     /// Multiplies how fast the small Dendri walks; 1.0 is the theme's pace.
     pub pointer_speed: f32,
+    pub ink: Ink,
     /// Where Dendri sits at the screen edge, in physical pixels.
     pub home: Option<(i32, i32)>,
 }
@@ -530,6 +534,7 @@ impl PointerLayer {
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size([STARTING_SIZE, STARTING_SIZE]);
         let look = view.look;
+        let ink = view.ink;
         let figure = Figure {
             at: self.walker.at,
             walking: self.walker.walking,
@@ -552,6 +557,7 @@ impl PointerLayer {
                 area,
                 pixels_per_point: ctx.pixels_per_point(),
                 figure,
+                ink,
             };
             canvas.draw(&ctx, &scene, label.as_deref());
         });
@@ -594,6 +600,7 @@ struct Canvas<'a> {
     area: ScreenRect,
     pixels_per_point: f32,
     figure: Figure,
+    ink: Ink,
 }
 
 /// The small Dendri this frame: where it stands, how it walks and what its hand does.
@@ -791,25 +798,49 @@ impl Canvas<'_> {
         }
     }
 
+    /// The color of drawn lines, the user's own or the accent.
+    fn line_color(&self) -> Color32 {
+        self.ink
+            .line
+            .map_or_else(|| self.accent(), |[r, g, b]| Color32::from_rgb(r, g, b))
+    }
+
     fn boxed(&self, boxed: &Boxed) {
-        let rect = Rect::from_two_pos(self.point(boxed.top_left), self.point(boxed.bottom_right))
-            .expand(self.style.box_padding);
-        let corner = look::radius(self.look.theme.radius.control);
-        let accent = self.accent();
-        self.painter.rect_filled(
-            rect,
-            corner,
-            accent.gamma_multiply(self.style.box_fill * boxed.opacity),
-        );
-        self.painter.rect_stroke(
-            rect,
-            corner,
-            Stroke::new(self.style.box_width, accent.gamma_multiply(boxed.opacity)),
-            StrokeKind::Outside,
-        );
+        let (start, end) = (self.point(boxed.top_left), self.point(boxed.bottom_right));
+        let line = self.line_color();
+        let stroke = Stroke::new(self.style.box_width, line.gamma_multiply(boxed.opacity));
+        let fill = line.gamma_multiply(self.style.box_fill * boxed.opacity);
+        let rect = Rect::from_two_pos(start, end).expand(self.style.box_padding);
+        let label_at = match boxed.sketch {
+            Sketch::Box => {
+                let corner = look::radius(self.look.theme.radius.control);
+                self.painter.rect_filled(rect, corner, fill);
+                self.painter
+                    .rect_stroke(rect, corner, stroke, StrokeKind::Outside);
+                rect.left_top() - Vec2::new(0.0, self.style.label_gap)
+            }
+            Sketch::Circle => {
+                // A circle hugs the corners of what it surrounds, as one drawn by hand would.
+                let radius = rect.size() * 0.5 * std::f32::consts::SQRT_2;
+                self.painter
+                    .add(Shape::ellipse_filled(rect.center(), radius, fill));
+                self.painter
+                    .add(Shape::ellipse_stroke(rect.center(), radius, stroke));
+                rect.center() - Vec2::new(radius.x * 0.5, radius.y + self.style.label_gap)
+            }
+            Sketch::Arrow => {
+                let along = end - start;
+                if along.length() > f32::EPSILON {
+                    self.painter.arrow(start, along, stroke);
+                }
+                self.painter
+                    .circle_filled(start, self.style.box_width * 1.5, stroke.color);
+                start - Vec2::new(0.0, self.style.label_gap)
+            }
+            Sketch::Note => start,
+        };
         if !boxed.label.is_empty() {
-            let above = rect.left_top() - Vec2::new(0.0, self.style.label_gap);
-            self.pill(above, &boxed.label, boxed.opacity, true);
+            self.pill(label_at, &boxed.label, boxed.opacity, true);
         }
     }
 
@@ -819,15 +850,24 @@ impl Canvas<'_> {
     fn pill(&self, at: Pos2, text: &str, opacity: f32, on_accent: bool) {
         let theme = &self.look.theme;
         let palette = &theme.palette;
+        let custom = |chosen: Option<[u8; 3]>, theme: Color32| {
+            chosen.map_or(theme, |[r, g, b]| Color32::from_rgb(r, g, b))
+        };
         let (fill, ink) = if on_accent {
-            (palette.accent, palette.accent_ink)
+            (
+                custom(self.ink.background, look::color(palette.accent)),
+                custom(self.ink.text, look::color(palette.accent_ink)),
+            )
         } else {
-            (palette.surface_raised, palette.ink)
+            (
+                look::color(palette.surface_raised),
+                look::color(palette.ink),
+            )
         };
         let galley = self.painter.layout(
             text.to_owned(),
             FontId::proportional(theme.type_scale.small),
-            look::color(ink).gamma_multiply(opacity),
+            ink.gamma_multiply(opacity),
             self.style.label_max_width,
         );
         let padding = Vec2::new(theme.spacing.normal, theme.spacing.tight * 0.5);
@@ -848,15 +888,14 @@ impl Canvas<'_> {
         ));
         let corner = look::radius(theme.radius.pill);
         self.painter
-            .rect_filled(rect, corner, look::color(fill).gamma_multiply(opacity));
+            .rect_filled(rect, corner, fill.gamma_multiply(opacity));
         self.painter.rect_stroke(
             rect,
             corner,
             Stroke::new(1.0, look::color(palette.outline).gamma_multiply(opacity)),
             StrokeKind::Inside,
         );
-        self.painter
-            .galley(rect.min + padding, galley, look::color(ink));
+        self.painter.galley(rect.min + padding, galley, ink);
     }
 }
 
@@ -1004,6 +1043,7 @@ mod tests {
                 top_left: (10, 10),
                 bottom_right: (50, 30),
                 label: "Save".into(),
+                sketch: Sketch::Box,
             },
             MarkStage::Doing,
             start,
