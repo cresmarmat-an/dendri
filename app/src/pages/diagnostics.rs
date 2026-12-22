@@ -131,7 +131,10 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         ui.add_space(look.theme.spacing.tight);
         line(ui, look, &mic);
         ui.add_space(look.theme.spacing.tight);
-        let testing = ui.ctx().data(|data| data.get_temp::<MicTest>(mic_id())).is_some();
+        let testing = ui
+            .ctx()
+            .data(|data| data.get_temp::<MicTest>(mic_id()))
+            .is_some();
         if !testing
             && widgets::pill_button(ui, look, "Test microphone", Some("mic"), Tone::Raised)
                 .clicked()
@@ -198,9 +201,7 @@ fn model_checks(catalog: &ModelCatalog) -> Vec<Check> {
             let (verdict, detail) = match &entry.status {
                 None => (Verdict::Checking, "Checking".to_owned()),
                 Some(ProviderStatus::Ready { detail }) => (Verdict::Good, detail.clone()),
-                Some(ProviderStatus::NeedsSetup { detail }) => {
-                    (Verdict::Attention, detail.clone())
-                }
+                Some(ProviderStatus::NeedsSetup { detail }) => (Verdict::Attention, detail.clone()),
                 Some(ProviderStatus::Missing { detail }) => (Verdict::Bad, detail.clone()),
             };
             Check {
@@ -304,7 +305,10 @@ fn screen_checks() -> Vec<Check> {
         }),
     }
     let (verdict, detail) = if dendri_desktop::capture_exclusion_supported() {
-        (Verdict::Good, "Dendri's windows are left out of screenshots")
+        (
+            Verdict::Good,
+            "Dendri's windows are left out of screenshots",
+        )
     } else {
         (
             Verdict::Attention,

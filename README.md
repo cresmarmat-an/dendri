@@ -60,6 +60,7 @@ as soon as your CLI or API offers it.
 | OpenAI | The [Codex](https://github.com/openai/codex) CLI (`codex`), signed in |
 | Gemini | The Antigravity CLI (`agy`), signed in. Dendri adds its own tools to the CLI's MCP config the first time, after backing the file up. A background run cannot ask you about the CLI's own file and terminal tools, so Dendri has the model use Dendri's tools instead, and names the tool if the CLI still stops for one |
 | Your own API key | An Anthropic key, or a key for any OpenAI-compatible API. Keys are kept in Windows Credential Manager |
+| Models on your PC | [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) running with its local server on. No key or account; the model list is read from the server, and Dendri runs the tools itself. A model must support tool calls to act on the screen |
 
 On first launch Dendri finds the CLIs you have installed and picks the first model one of them
 reports. A CLI that is missing gets an **Install** button that opens its download page, and
@@ -70,12 +71,32 @@ not on your `PATH`, set its location in Settings, Models.
 
 Dendri controls your computer without asking by default, terminal commands included. Turn off
 **Act without asking** in Settings, Control and every click, keystroke and command waits for your
-yes, with its full text in front of you. Settings, Control also has a time limit after which a
-command and everything it started are stopped. While Dendri drives, a banner says so,
-and pressing `Esc` twice or `Ctrl+Alt+Escape` stops it at once. `Esc` twice works from any app
+yes, with its full text in front of you. Nothing is capped: a task takes as many steps as it
+needs and a command runs as long as it needs, and stopping Dendri stops the command and
+everything it started. While Dendri drives, a banner says so,
+and pressing `Esc` twice or `Ctrl+Alt+Escape` stops it at once. So does moving your own mouse
+while it works (**Stop when you move your mouse**), so reaching for the mouse is all it takes to
+take over. `Esc` twice works from any app
 while Dendri is busy; each app still gets its `Esc`, and Dendri's own key presses never count.
-Turn it off in Settings, General. Settings, Control also decides whether Dendri looks at the
-screen after every action and how long it waits for the screen to settle first.
+Turn it off in Settings, General.
+
+After every action Dendri looks again as soon as the screen stops moving, instead of after a fixed
+wait. When only part of the screen changed, such as a menu that opened, the model gets just that
+part with its place on the screen, which is faster and uses less of your plan; when nothing
+changed, the model is told the action may not have worked, so it tries another way instead of
+assuming. Settings, Control sets the longest wait and can send the whole screen every time.
+
+**Rules** in Settings, Control lets you allow, always ask about or block each kind of action:
+clicking, typing, pressing keys, running commands and the rest. Allow follows **Act without
+asking**. Text on a page or in a program that is written as orders to an AI, such as "ignore
+previous instructions", is flagged: the model is told it is only content, and you get a note.
+
+The **Privacy shield**, on by default, keeps Dendri from looking at private or incognito browser
+windows and password managers, and it never types into a password box.
+
+Plain requests to change the computer itself are done at once, without asking the model:
+"volume up", "mute", "set volume to 30", "brightness down", "minimize", "maximize", "snap left",
+"switch to Chrome", and the same in Filipino, such as "lakasan ang volume".
 
 Dendri clicks what it means to click. Every screenshot the model gets comes with a numbered list
 of the controls in the window you are using, read from Windows UI Automation (the accessibility
@@ -89,8 +110,8 @@ reading of the controls.
 Your mouse stays yours. When a task starts, Dendri sends out a small Dendri that walks across
 the screen to each spot and does the action with its hand: the click happens as it pushes
 down, and a drag starts once it has a grip and ends when it lets go. It walks home when the
-task ends, and shows its listening rings while it waits for your yes. Walks take under a
-second, and an action never waits more than 2.5 seconds for it. It works controls through Windows UI Automation (press, toggle, select, expand,
+task ends, and shows its listening rings while it waits for your yes. **Pointer speed** in
+Settings, Control makes it walk slower, to follow along, or faster. It works controls through Windows UI Automation (press, toggle, select, expand,
 scroll and set text) and sends the click or wheel to the window itself where a control has no
 such pattern, so you can keep working while it does. Browsers and apps built on them (Chrome,
 Edge, Electron apps), File Explorer, the Start menu and Store apps ignore a click sent to their
@@ -103,10 +124,12 @@ apps that only take real input, or only take UI Automation, are in Dendri's sett
 **Borrow your pointer when needed** in Settings, Control turns borrowing off.
 
 On top of your other apps, Dendri also shows the step it is on beside its pointer, a ripple for
-each click, a trail for each drag, and boxes with a label around what it points out. Clicks
-pass straight through all of it and it never takes focus. Screenshots leave Dendri out unless
-**Show Dendri in screenshots** is on. Turn the pointer off or change how long boxes stay under
-**Show where Dendri points** in Settings, Control.
+each click, a trail for each drag, and boxes with a label around what it points out. To explain
+or teach, it can also draw circles, arrows and short notes over any app. Clicks pass straight
+through all of it and it never takes focus. Screenshots leave Dendri out unless
+**Show Dendri in screenshots** is on. Turn the pointer off, change how long drawings stay and
+pick the drawing, note text and note background colors under **Show where Dendri points** in
+Settings, Control.
 
 ## Voice
 
@@ -130,9 +153,16 @@ each listening session ended.
 Dendri does not wait for you to finish. At your first pause after a finished thought it starts on
 what you said so far, looking at the screen and planning, and every later phrase is handed to it
 as you speak. A pause after words that trail off, such as "open Edge and", waits for the rest, so
-a breath mid-sentence is not sent as a request of its own. It only clicks, types or drags once
-you stop talking, so half a sentence never turns into an action, and Ask me first still asks. Talking while a task runs adds to that task. Turn this off
-with **Start while I'm talking** in Settings, General.
+a breath mid-sentence is not sent as a request of its own. It clicks, types and drags as soon as
+it knows what to do, while you are still talking, and later words reach it before its next
+action. Turn off **Click and type while I'm talking** to have it wait until you stop, and Ask me
+first still asks. Talking while a task runs adds to that task. Turn all of this off with **Start
+while I'm talking** in Settings, General.
+
+Dendri hears you through its own recognizer and hands your words to the model as text. Claude
+Code, Codex and Antigravity take only text and pictures when another program runs them; their
+own voice modes work only inside their own terminal window, so none of them can be handed the
+sound itself.
 
 Once you have said something, the conversation goes on without the key. While Dendri works, it
 listens for "stop", for a new request that starts with "instead" or "actually", and for a yes or
@@ -160,15 +190,16 @@ to the speakers, so there is no gap between them. On a processor that makes the 
 it plays, Dendri waits before it starts until enough is made to say the rest without stopping,
 learning from each sentence how fast this PC is, and the log gives each sentence's making time
 against its length. The voices that ship
-with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Code, tables and links stay on
-screen, and a long reply stops with "The rest is on screen." Talking to Dendri, pressing `Esc`
+with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Every
+reply is read out whole, however long; code, tables and links stay on screen. Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
 while the microphone is open, so Dendri never hears itself. Replies are written to be heard:
 short sentences, a file's name instead of its path, and dates such as 2026-12-21 said as
 "December 21st, 2026". Dendri also says the question it asks before an action and what went wrong. Settings, Voice picks voice and text, voice only or text
 only, the voice, its speed and volume, and has a sample button. Voice only speaks answers
 without a bubble; the bubble still shows when part of an answer is not read out, such as code, a
-table, a link or what runs past the spoken length.
+table or a link. While you talk, the words Dendri makes out appear in its listening bubble as you
+say them, and the steps it takes show beside its pointer.
 
 Plain requests to open an app, such as "open Spotify" or "buksan mo ang Notepad", Dendri does
 itself the moment it hears them, without asking the model: it finds the app on the Start menu and
@@ -209,6 +240,22 @@ All three shortcuts can be changed in Settings, General. If another app, or a co
 that is still running, already owns one, Settings says which and offers a free shortcut you can
 switch to with one click. Only one Dendri runs at a time: opening it again brings the running
 one forward.
+
+## Workflows
+
+When the same kind of task works twice, the same steps in the same order, Dendri offers to save
+it. The two requests are compared word by word: what they share stays, and what differs becomes a
+blank, so "send hi to John on Messenger" and "send hello to Maria on Messenger" become "send [1]
+to [2] on Messenger". Settings, Workflows lists what you saved: fill in the blanks and press
+**Run**, and the model gets the request with the steps that worked last time. Say no to an offer
+and it is not offered again.
+
+## Diagnostics
+
+Settings, Diagnostics shows what Dendri finds on this computer: each model program, key and local
+server and whether it is ready, the voice files, the hearing model, the displays, and whether the
+tools for the CLIs are working. **Test microphone** listens for a few seconds and says whether it
+heard you. **Copy report** puts all of it on the clipboard to paste wherever you need help.
 
 ## Memory
 

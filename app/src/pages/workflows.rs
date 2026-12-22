@@ -92,8 +92,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 if widgets::pill_button(ui, look, "Run", Some("send"), Tone::Accent).clicked() {
                     page.command(Command::RunWorkflow(workflow.prompt(&fill)));
                 }
-                if widgets::pill_button(ui, look, "Delete", Some("trash"), Tone::Danger).clicked()
-                {
+                if widgets::pill_button(ui, look, "Delete", Some("trash"), Tone::Danger).clicked() {
                     removed = Some(index);
                 }
             });

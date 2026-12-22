@@ -9,13 +9,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use super::byok::run_tool_loop;
 use crate::api::{ApiFormatEntry, Endpoint, Turn};
 use crate::executor::Executor;
 use crate::provider::{
-    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus,
-    RunRequest,
+    ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunRequest,
 };
-use super::byok::run_tool_loop;
 use crate::settings::{AgentSettings, LocalServer};
 use crate::AgentError;
 
@@ -124,7 +123,10 @@ impl Provider for Local {
             format.format.models(&self.http, &self.endpoint()),
         )
         .await;
-        status_for(&self.server, listed.ok().and_then(Result::ok).map(|models| models.len()))
+        status_for(
+            &self.server,
+            listed.ok().and_then(Result::ok).map(|models| models.len()),
+        )
     }
 
     async fn models(&self) -> Result<Vec<ModelInfo>, AgentError> {

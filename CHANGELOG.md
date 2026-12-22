@@ -4,6 +4,19 @@
 
 ## 0.1.0
 
+- No caps: the command time limit and steps per task are gone from Settings, so a task takes as many steps and a command as long as it needs. Stopping Dendri (Stop, `Esc` twice, the stop shortcut or your own mouse) still stops a running command and everything it started. Replies are read out whole instead of stopping at "The rest is on screen."
+- Your mouse takes over: moving it while Dendri works stops the task at once (**Stop when you move your mouse**, Settings, Control).
+- **Pointer speed** in Settings, Control makes Dendri's pointer walk slower or faster.
+- Instant system commands, with no model: volume up and down, mute, set the volume or brightness to a level, minimize, maximize, restore, snap a window left or right, and switch to an app, in English and Filipino.
+- Privacy shield, on by default: Dendri does not look at private or incognito browser windows or password managers, and never types into a password box.
+- Faster looks after each action: Dendri looks as soon as the screen stops moving, sends only the part that changed when that is a small part, and tells the model when an action changed nothing, so it does not assume it worked.
+- Dendri can draw circles, arrows and notes over any app to explain or teach, in colors you pick in Settings, Control.
+- With **Start while I'm talking**, Dendri now clicks and types while you are still talking; **Click and type while I'm talking** brings back waiting until you stop.
+- Ollama and LM Studio work as providers, with the model list read from the server and no key.
+- Settings, Diagnostics checks the model programs, keys, local servers, voice files, displays and microphone, with a report to copy.
+- Rules in Settings, Control allow, ask about or block each kind of action, and text on screen written as orders to an AI is flagged and not followed.
+- Saved workflows: after the same kind of task works twice, Dendri offers to save it with blanks for what changed, to run again from Settings, Workflows.
+- The listening bubble shows the words Dendri makes out as you say them.
 - The wake phrase works without Windows' speech recognition: Dendri's own recognizer now listens for it, so it no longer depends on Windows' speech language, which made out no words on some PCs and so never woke Dendri. The first moments of each thing you say are compared with the phrase, allowing small slips such as "Dendry", and every check is logged with what was heard and how long it took.
 - Speech flows: each sentence is made whole instead of cut at its commas, and sentences play into one continuous stream to the speakers, so there are no gaps or clicks between pieces. On a PC that makes the voice slower than it plays, Dendri waits just long enough to say the rest without stopping, learning how fast the PC is from each sentence.
 - Settings, Voice adds Voice only beside Voice and text and Text only: answers are spoken without a bubble, which still shows for code, tables, links and long answers.
@@ -31,7 +44,7 @@
 - No startup wait with Claude: the next request's Claude Code CLI is started ahead of time and waits, already loaded, so a request starts as soon as it is sent. Notes Dendri keeps about you now travel with each request instead of the CLI's startup instructions.
 - Start Dendri when you sign in to Windows, from Settings, General (the zip build; Windows' Startup apps page can turn it off too).
 - Quieter bubbles: beside the prompt bar Dendri shows one short line for what it is doing now, its answer, the question before an action and problems, instead of a growing list of every step and note. Steps and notes such as which model answered go to the log. The picture of what Dendri sees is off by default, with a switch in Settings, Control.
-- Dendri says everything it tells you: its answers, the question it asks before an action and what went wrong, in short spoken lines when the details are on screen. Settings, Voice now offers voice and text, or text only; the old choice of speaking only after a spoken request speaks every answer. Up to 2,000 characters of an answer are read before "The rest is on screen."
+- Dendri says everything it tells you: its answers, the question it asks before an action and what went wrong, in short spoken lines when the details are on screen. Settings, Voice now offers voice and text, or text only; the old choice of speaking only after a spoken request speaks every answer. Answers are read out whole.
 - Sturdier for shipping: a damaged settings file is set aside as `settings.broken.toml` and Dendri starts with defaults instead of refusing to start, and the last session's log is kept as `dendri.previous.log`, so a problem is still there to read after a restart.
 - Faster: Dendri makes out your words in about two thirds of the time it took, by keeping the recognizer's working memory in place between words instead of copying it every word, and by using all but one of the processor's threads. Claude's replies now stream in word by word, so Dendri shows and starts saying the first sentence while the rest is still being written. The log times every stage, from the last words arriving to the first reply, the first action and each spoken line.
 - Smoother: Dendri glides from one pose into the next whenever its mood changes, and the new mood's rings, sound arcs and dots fade in, instead of everything jumping at once.

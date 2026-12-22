@@ -72,7 +72,10 @@ fn mark(context: &ToolContext, args: &Value) -> Result<Mark, AgentError> {
     let x = number(TOOL, args, "x")?;
     let y = number(TOOL, args, "y")?;
     let label = text(args);
-    let shape = args.get("shape").and_then(Value::as_str).unwrap_or_default();
+    let shape = args
+        .get("shape")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let (sketch, end) = match shape {
         "circle" => {
             let width = number(TOOL, args, "width")?;
