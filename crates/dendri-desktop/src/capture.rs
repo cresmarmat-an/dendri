@@ -70,20 +70,29 @@ impl Screenshot {
     }
 
     pub fn encode(&self, format: ImageFormat, jpeg_quality: u8) -> Result<Vec<u8>, DesktopError> {
-        let mut bytes = Cursor::new(Vec::new());
-        match format {
-            ImageFormat::Png => self.image.write_to(&mut bytes, image::ImageFormat::Png)?,
-            ImageFormat::Jpeg => {
-                let rgb = DynamicImage::ImageRgba8(self.image.clone()).into_rgb8();
-                let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
-                    &mut bytes,
-                    jpeg_quality.clamp(1, 100),
-                );
-                encoder.encode_image(&rgb)?;
-            }
-        }
-        Ok(bytes.into_inner())
+        encode(&self.image, format, jpeg_quality)
     }
+}
+
+/// Encodes any image the way screenshots are sent, such as the changed part of one.
+pub fn encode(
+    image: &RgbaImage,
+    format: ImageFormat,
+    jpeg_quality: u8,
+) -> Result<Vec<u8>, DesktopError> {
+    let mut bytes = Cursor::new(Vec::new());
+    match format {
+        ImageFormat::Png => image.write_to(&mut bytes, image::ImageFormat::Png)?,
+        ImageFormat::Jpeg => {
+            let rgb = DynamicImage::ImageRgba8(image.clone()).into_rgb8();
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut bytes,
+                jpeg_quality.clamp(1, 100),
+            );
+            encoder.encode_image(&rgb)?;
+        }
+    }
+    Ok(bytes.into_inner())
 }
 
 fn info(index: usize, monitor: &Monitor) -> Result<DisplayInfo, DesktopError> {

@@ -10,6 +10,7 @@
 mod alert;
 pub mod apps;
 mod capture;
+pub mod change;
 pub mod controls;
 mod escape;
 mod frameless;
@@ -34,7 +35,7 @@ pub mod stretches;
 pub mod system;
 
 pub use alert::show_error;
-pub use capture::{capture, displays, DisplayInfo, ImageFormat, Screenshot};
+pub use capture::{capture, displays, encode, DisplayInfo, ImageFormat, Screenshot};
 pub use escape::{DoublePress, EscapeWatch};
 pub use frameless::{cover_with_layer, guard_frameless_windows, set_click_through};
 pub use input::{Button, Desktop, Key};

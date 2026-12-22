@@ -117,8 +117,12 @@ pub struct ControlSettings {
     pub privacy_shield: bool,
     /// After every click, keystroke or drag, take a fresh look and hand it back with the result.
     pub look_after_action: bool,
-    /// How long the screen gets to settle before that look, in milliseconds.
+    /** Longest wait for the screen to hold still before that look, in
+    milliseconds. Dendri looks as soon as it settles, so most looks come sooner. */
     pub settle_ms: u32,
+    /** After an action, send the model only the part of the screen that changed
+    when that is a small part, which is faster and uses less of the plan. */
+    pub send_changes_only: bool,
     /// Longest side of the live view shown beside Dendri, in pixels.
     pub live_view_edge: u32,
     /** Most controls of the window in use listed with each screenshot, for
@@ -173,7 +177,8 @@ impl Default for ControlSettings {
             stop_on_mouse: true,
             privacy_shield: true,
             look_after_action: true,
-            settle_ms: 400,
+            settle_ms: 1_500,
+            send_changes_only: true,
             live_view_edge: 360,
             controls_listed: 150,
             command_output_chars: 12_000,

@@ -498,13 +498,11 @@ fn run_job(
     check_result(context, output)
 }
 
-/** Looks again after an action so the model sees what it changed, the way a
-person glances at the screen after clicking. A failed look keeps the action's result. */
+/** Looks again after an action so the model sees what it changed, or hears
+that nothing did, the way a person glances at the screen after clicking. A
+failed look keeps the action's result. */
 fn check_result(context: &mut ToolContext, output: ToolOutput) -> Result<ToolOutput, AgentError> {
-    thread::sleep(std::time::Duration::from_millis(u64::from(
-        context.control.settle_ms,
-    )));
-    match context.look(None) {
+    match context.look_after_action() {
         Ok(look) => Ok(ToolOutput {
             text: format!("{} The screen now: {}", output.text, look.text),
             image: look.image,

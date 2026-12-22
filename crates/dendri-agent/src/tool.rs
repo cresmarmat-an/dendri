@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use std::time::Instant;
-
+use dendri_desktop::change::{self, Change};
 use dendri_desktop::controls::{Control, Controls};
 use dendri_desktop::mouse_watch::moved_beyond;
 use dendri_desktop::{
@@ -14,6 +15,15 @@ use crate::memory::Memory;
 use crate::provider::Glimpse;
 use crate::settings::{ControlMode, ControlSettings, AUTOMATION_ONLY_APPS};
 use crate::AgentError;
+
+/// First wait after an action before looking, for the app to start reacting.
+const FIRST_GLANCE: Duration = Duration::from_millis(80);
+/// Gap between the looks that tell whether the screen still moves.
+const BETWEEN_GLANCES: Duration = Duration::from_millis(60);
+/// Changed part of the screen, as a share of it, up to which only that part is sent.
+const PART_SHARE: f32 = 0.5;
+/// Pixels of surroundings kept around a changed part, so the model can place it.
+const PART_PAD: u32 = 24;
 
 /// Argument every acting tool takes: the model's reason, shown to the user live.
 pub const INTENT: &str = "intent";
@@ -107,30 +117,137 @@ impl ToolContext {
         coordinate mapping and the live view, and returns it for the model.
     */
     pub fn look(&mut self, display: Option<usize>) -> Result<ToolOutput, AgentError> {
-        if let Some(reason) = self.private_in_front() {
-            self.last_screenshot = None;
-            self.controls = Controls::default();
-            return Ok(ToolOutput::text(format!(
-                "The window in front is {reason}, so Dendri does not look at it. Ask the user to do this part themselves, or to switch to another window."
-            )));
+        if let Some(refusal) = self.shielded() {
+            return Ok(refusal);
         }
         let started = Instant::now();
+        let shot = self.shoot(display)?;
+        let captured = started.elapsed();
+        self.present(shot, None, started, captured)
+    }
+
+    /**
+        Looks again after an action: waits until the screen holds still (or the
+        longest wait passes), then hands back only what changed, or says that
+        nothing did, so the model knows whether the action worked.
+    */
+    pub fn look_after_action(&mut self) -> Result<ToolOutput, AgentError> {
+        if let Some(refusal) = self.shielded() {
+            return Ok(refusal);
+        }
+        let Some(display) = self.last_screenshot.as_ref().map(|shot| shot.display.index) else {
+            return self.look(None);
+        };
+        let started = Instant::now();
+        let shot = self.settled_shot(display, started)?;
+        let captured = started.elapsed();
+        let change = self
+            .last_screenshot
+            .as_ref()
+            .map(|before| change::compare(&before.image, &shot.image));
+        self.present(shot, change, started, captured)
+    }
+
+    /// What the model hears instead of a screenshot when the window in front is private.
+    fn shielded(&mut self) -> Option<ToolOutput> {
+        let reason = self.private_in_front()?;
+        self.last_screenshot = None;
+        self.controls = Controls::default();
+        Some(ToolOutput::text(format!(
+            "The window in front is {reason}, so Dendri does not look at it. Ask the user to do this part themselves, or to switch to another window."
+        )))
+    }
+
+    fn shoot(&self, display: Option<usize>) -> Result<Screenshot, AgentError> {
         let pointer = match self.hand_at {
             Some(hand) => hand,
             None => self.desktop.pointer()?,
         };
-        let shot = dendri_desktop::capture(display, pointer, self.control.screenshot_max_edge)?;
-        let captured = started.elapsed();
+        Ok(dendri_desktop::capture(
+            display,
+            pointer,
+            self.control.screenshot_max_edge,
+        )?)
+    }
+
+    /**
+        Takes screenshots of `display` until two in a row match, once the screen
+        has moved on from the one taken before the action. An action that
+        changes nothing therefore waits the whole `settle_ms` before saying so.
+    */
+    fn settled_shot(&self, display: usize, started: Instant) -> Result<Screenshot, AgentError> {
+        let longest = Duration::from_millis(u64::from(self.control.settle_ms));
+        thread::sleep(FIRST_GLANCE.min(longest));
+        let mut shot = self.shoot(Some(display))?;
+        while started.elapsed() < longest && !self.run.is_cancelled() {
+            thread::sleep(BETWEEN_GLANCES);
+            let next = self.shoot(Some(display))?;
+            let still = change::compare(&shot.image, &next.image).is_still();
+            let moved_on = self
+                .last_screenshot
+                .as_ref()
+                .is_none_or(|before| !change::compare(&before.image, &next.image).is_still());
+            shot = next;
+            if still && moved_on {
+                break;
+            }
+        }
+        Ok(shot)
+    }
+
+    /// Remembers `shot` and turns it into what the model sees, whole or only the part in `change`.
+    fn present(
+        &mut self,
+        shot: Screenshot,
+        change: Option<Change>,
+        started: Instant,
+        captured: Duration,
+    ) -> Result<ToolOutput, AgentError> {
         let format = self.control.image_format;
-        let bytes = shot.encode(format, self.control.jpeg_quality)?;
+        let (width, height) = shot.image.dimensions();
+        let mut text = String::new();
+        let image = match change {
+            Some(change) if change.is_still() => {
+                text.push_str(&format!(
+                    "Nothing on the screen changed within {} ms of this action, so it may not have worked, or the app may still be busy. Look again or try another way.",
+                    self.control.settle_ms
+                ));
+                None
+            }
+            Some(Change {
+                area: Some(area),
+                share,
+                ..
+            }) if self.control.send_changes_only && share <= PART_SHARE => {
+                let part = area.padded(PART_PAD, width, height);
+                text.push_str(&format!(
+                    "Only part of the screen changed, so the image shows just that part: the area from ({}, {}) to ({}, {}) of the full {width}x{height} screenshot. A point at (a, b) in this image is at ({} + a, {} + b) on the screenshot, which is what positions and clicks use.",
+                    part.x,
+                    part.y,
+                    part.x + part.width,
+                    part.y + part.height,
+                    part.x,
+                    part.y,
+                ));
+                Some(dendri_desktop::encode(
+                    &change::crop(&shot.image, part),
+                    format,
+                    self.control.jpeg_quality,
+                )?)
+            }
+            _ => {
+                text.push_str(&format!(
+                    "Screenshot of display {} ({}), {width}x{height} pixels.",
+                    shot.display.index, shot.display.name,
+                ));
+                Some(shot.encode(format, self.control.jpeg_quality)?)
+            }
+        };
         let encoded = started.elapsed();
-        let mut text = format!(
-            "Screenshot of display {} ({}), {}x{} pixels.",
-            shot.display.index,
-            shot.display.name,
-            shot.image.width(),
-            shot.image.height()
-        );
+        let pointer = match self.hand_at {
+            Some(hand) => hand,
+            None => self.desktop.pointer()?,
+        };
         let whose = if self.hand_at.is_some() {
             "Your pointer"
         } else {
@@ -149,13 +266,14 @@ impl ToolContext {
             encode_ms = (encoded - captured).as_millis(),
             controls_ms = (started.elapsed() - encoded).as_millis(),
             controls = self.controls.list.len(),
+            sent = image.as_ref().map_or(0, Vec::len),
             "looked at the screen"
         );
         self.glimpse = Some(glimpse(&shot, self.control.live_view_edge));
         self.last_screenshot = Some(shot);
         Ok(ToolOutput {
             text,
-            image: Some((bytes, format.mime())),
+            image: image.map(|bytes| (bytes, format.mime())),
             settled: false,
         })
     }

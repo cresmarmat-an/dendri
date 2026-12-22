@@ -112,9 +112,16 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::setting_row(
                 ui,
                 look,
-                "Wait before looking",
-                "Gives windows and menus time to finish opening.",
-                |ui| ui.add(Slider::new(&mut control.settle_ms, 0..=2000).suffix(" ms")),
+                "Longest wait before looking",
+                "Dendri looks as soon as the screen stops moving. If nothing changes in this time, it tells the model the action may not have worked.",
+                |ui| ui.add(Slider::new(&mut control.settle_ms, 0..=5000).suffix(" ms")),
+            );
+            widgets::setting_row(
+                ui,
+                look,
+                "Send only what changed",
+                "When a small part of the screen changes, Dendri sends just that part. It is faster and uses less of your plan.",
+                |ui| widgets::toggle(ui, look, &mut control.send_changes_only),
             );
         }
         widgets::setting_row(
