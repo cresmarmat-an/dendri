@@ -124,8 +124,16 @@ Write-Host "Installed $($Installed.PackageFullName) at $($Installed.InstallLocat
 $Data = Get-PackageData $Installed
 $Log = Join-Path $Data "logs\dendri.log"
 
+# A fresh PC has no Dendri folders yet. Earlier CI steps ran the zip build, so clear what they left.
+foreach ($folder in @((Join-Path $env:LOCALAPPDATA "Cresmar\Dendri"), (Join-Path $env:APPDATA "Cresmar\Dendri"))) {
+    if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
+}
+$RealLog = Join-Path $env:LOCALAPPDATA "Cresmar\Dendri\data\logs\dendri.log"
+
 Start-Process "shell:AppsFolder\$($Installed.PackageFamilyName)!$AppId"
 $up = Wait-ForLine $Log "window is up" $StartSeconds
+Write-Host "Dendri processes: $((Get-Process -Name 'dendri' -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }) -join ', ')"
+Write-Host "Log in the package's LocalCache: $(Test-Path $Log). Log in the real AppData folder: $(Test-Path $RealLog)"
 $outcome = $null
 if ($up) {
     $Bridge = Get-BridgeCommand $Installed $Data
