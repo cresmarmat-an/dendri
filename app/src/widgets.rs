@@ -862,18 +862,22 @@ pub fn fold<R>(
         ui,
         |ui| {
             let chevron_size = Vec2::splat(title_size + 4.0);
-            let (chevron_rect, _) = ui.allocate_exact_size(chevron_size, Sense::hover());
+            let (space, _) = ui.allocate_exact_size(chevron_size, Sense::hover());
+            let mut title_top = space.top();
             let words = ui.vertical(|ui| {
                 let text = egui::RichText::new(title)
                     .size(title_size)
                     .color(look.ink());
-                ui.add(
-                    egui::Label::new(match kind {
-                        FoldKind::Section => text.strong(),
-                        FoldKind::List => text,
-                    })
-                    .wrap(),
-                );
+                title_top = ui
+                    .add(
+                        egui::Label::new(match kind {
+                            FoldKind::Section => text.strong(),
+                            FoldKind::List => text,
+                        })
+                        .wrap(),
+                    )
+                    .rect
+                    .top();
                 if !detail.is_empty() {
                     settings_search::note_caption(ui, detail);
                     ui.add(
@@ -886,6 +890,13 @@ pub fn fold<R>(
                     );
                 }
             });
+            // The chevron sits on the title's first line, however many lines follow.
+            let first_line =
+                ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(title_size)));
+            let chevron_rect = Rect::from_center_size(
+                Pos2::new(space.center().x, title_top + first_line / 2.0),
+                chevron_size,
+            );
             (chevron_rect, words.response.rect)
         },
         header_extra,
@@ -950,6 +961,21 @@ pub fn caption(ui: &mut Ui, look: &Look, text: impl Into<String>) {
             .size(look.theme.type_scale.small + 0.5)
             .color(look.ink_soft()),
     );
+}
+
+/** A spinner beside caption lines saying what is under way. The spinner is as
+tall as one caption line and sits beside the first. */
+pub fn working(ui: &mut Ui, look: &Look, lines: &[&str]) {
+    let caption_size = look.theme.type_scale.small + 0.5;
+    let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(caption_size)));
+    ui.horizontal_top(|ui| {
+        ui.add(egui::Spinner::new().size(line));
+        ui.vertical(|ui| {
+            for text in lines {
+                caption(ui, look, *text);
+            }
+        });
+    });
 }
 
 /// Lights up what a settings search just opened, behind it, fading with `glow`.

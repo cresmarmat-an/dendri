@@ -22,6 +22,7 @@ mod runtime;
 pub use audio::wav;
 pub use config::{Hearing, LargerHearing, VoiceConfig, VoiceEntry};
 pub use engine::{voice_dir, Engine, Speech};
+pub use runtime::close;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VoiceError {
@@ -39,6 +40,8 @@ pub enum VoiceError {
     Pack(String),
     #[error("the speech model failed: {0}")]
     Model(String),
+    #[error("Dendri is closing")]
+    Closed,
 }
 
 impl From<ort::Error> for VoiceError {

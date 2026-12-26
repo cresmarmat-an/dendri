@@ -115,6 +115,7 @@ impl Recognizer {
         decoder: &Path,
         name: &str,
     ) -> Result<Self, VoiceError> {
+        let _working = runtime::working()?;
         let hearing = config.hearing.clone();
         let encoder = runtime::open(config, dir, encoder)?;
         let decoder = runtime::open(config, dir, decoder)?;
@@ -159,6 +160,7 @@ impl Recognizer {
         audio: &[f32],
         language: Option<&str>,
     ) -> Result<Understood, VoiceError> {
+        let _working = runtime::working()?;
         let features = self.mel.features(audio);
         let mel = Tensor::from_array(([1_usize, mel::BANDS, mel::FRAMES], features))?;
         let mut outputs = self.encoder.run(ort::inputs![MEL_INPUT => mel])?;

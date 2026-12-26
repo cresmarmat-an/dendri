@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use dendri_core::{AppPaths, SettingsStore, Theme};
@@ -76,10 +76,19 @@ enum Ended {
     Retry(RendererChoice),
 }
 
+/// Longest Dendri waits at exit for speaking or hearing work that is in flight.
+const VOICE_CLOSE_WAIT: Duration = Duration::from_secs(10);
+
 fn main() -> ExitCode {
     let started = Instant::now();
     install_crash_report();
-    let outcome = run(started).and_then(|ended| match ended {
+    let ended = run(started);
+    /* Speaking and hearing run on their own threads; let any model work in
+    flight finish so the process does not end underneath it. */
+    if !dendri_voice::close(VOICE_CLOSE_WAIT) {
+        tracing::warn!("Dendri's voice was still busy when Dendri closed");
+    }
+    let outcome = ended.and_then(|ended| match ended {
         Ended::Closed => {
             tracing::info!("Dendri closed");
             Ok(())

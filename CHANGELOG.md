@@ -11,6 +11,7 @@
 - Settings, Providers (was API keys): pick a service (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek or xAI) and paste its key, or set up any API by its address, format, extra headers and model names, or any command-line program by its arguments and output. **Test** tries a key before you save it. Services are one entry each in a presets file, so adding one is one entry.
 - Settings cards fold away, and each provider's model list folds, the one you use starting open. Dendri remembers what you left open, and Settings search still finds and opens what is folded.
 - Less memory and processor use while idle: Dendri draws 10 frames a second resting in the edge and 30 while out and waiting, instead of the display's full rate. Its recognizer loads when the prompt bar opens instead of at start, unless the wake phrase is on, and it and Dendri's voice are let go after 10 unused minutes. The speech models' worker threads sleep between pieces instead of spinning.
+- Quitting while Dendri was still loading its hearing or voice, such as just after turning on the wake phrase, could crash it as it closed. It now waits for that work to finish, at most 10 seconds, before it closes.
 - Each tag can send the MSIX to the Store as a new submission once the Store access secrets are set; until then the release says what is missing and skips that step.
 
 ## 0.1.0

@@ -84,6 +84,7 @@ impl Engine {
     }
 
     fn load_from(config: VoiceConfig, dir: PathBuf) -> Result<Self, VoiceError> {
+        let _working = runtime::working()?;
         let session = runtime::open(&config, &dir, &dir.join(&config.model.file))?;
         let read = |file: &str| {
             std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
@@ -172,6 +173,7 @@ impl Engine {
         padded.extend(tokens);
         padded.push(PAD);
         let length = padded.len();
+        let _working = runtime::working()?;
         let outputs = self.session.run(ort::inputs![
             TOKENS_INPUT => Tensor::from_array(([1_usize, length], padded))?,
             STYLE_INPUT => Tensor::from_array(([1_usize, STYLE_WIDTH], style))?,

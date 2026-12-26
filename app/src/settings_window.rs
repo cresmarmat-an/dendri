@@ -780,10 +780,21 @@ mod tests {
         let history = dendri_agent::History::in_memory();
         let hearing = crate::hearing_download::HearingDownload::new(std::env::temp_dir(), None);
         let look = Look::new(dendri_core::Theme::built_in(), true);
+        // A key test under way, so the Providers page shows its progress line.
+        let testing = crate::state::ProviderTest {
+            running: true,
+            result: None,
+        };
+        // `DENDRI_SNAPSHOT_PAGES` can name a few pages, such as `models,keys`, to draw only those.
+        let wanted = std::env::var("DENDRI_SNAPSHOT_PAGES").unwrap_or_default();
+        let wanted: Vec<&str> = wanted.split(',').filter(|id| !id.is_empty()).collect();
         // Tall enough that every page shows whole, so nothing hides below the fold.
         let window = Vec2::new(SIZE.x, 3400.0);
         for scale in [1.0_f32, 1.25, 1.5] {
             for (number, entry) in page::all().iter().enumerate() {
+                if !wanted.is_empty() && !wanted.contains(&entry.id) {
+                    continue;
+                }
                 let ctx = egui::Context::default();
                 look.apply(&ctx);
                 ctx.set_pixels_per_point(scale);
@@ -808,7 +819,7 @@ mod tests {
                             paths: &paths,
                             hotkey_problems: &[],
                             bridge_error: None,
-                            provider_test: None,
+                            provider_test: Some(&testing),
                             memory: &memory,
                             history: &history,
                             hearing: &hearing,

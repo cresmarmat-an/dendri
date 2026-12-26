@@ -153,19 +153,12 @@ fn listing_progress(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
             }
         }
     };
-    ui.horizontal(|ui| {
-        ui.spinner();
-        ui.vertical(|ui| {
-            widgets::caption(ui, look, text);
-            if !entry.last_listed.is_empty() {
-                widgets::caption(
-                    ui,
-                    look,
-                    "Until it answers, these are the models it listed last time.",
-                );
-            }
-        });
-    });
+    let last_time = "Until it answers, these are the models it listed last time.";
+    if entry.last_listed.is_empty() {
+        widgets::working(ui, look, &[&text]);
+    } else {
+        widgets::working(ui, look, &[&text, last_time]);
+    }
     ui.ctx().request_repaint_after(PROGRESS_TICK);
 }
 

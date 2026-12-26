@@ -545,10 +545,7 @@ fn test_result(ui: &mut Ui, page: &PageContext<'_>) {
     };
     ui.add_space(look.theme.spacing.tight);
     if test.running {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            widgets::caption(ui, look, "Trying it…");
-        });
+        widgets::working(ui, look, &["Trying it\u{2026}"]);
         return;
     }
     match &test.result {

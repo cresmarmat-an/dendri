@@ -1,7 +1,10 @@
 //! ONNX Runtime, loaded once from the voice folder and shared by speaking and hearing.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, RwLock, RwLockReadGuard, TryLockError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ort::environment::Environment;
 use ort::session::Session;
@@ -11,6 +14,41 @@ use crate::VoiceError;
 
 /// ONNX Runtime can be loaded once per process.
 static RUNTIME: OnceLock<Result<Environment, String>> = OnceLock::new();
+
+/** Held for reading by every model load and run, and taken for writing by
+`close`, which waits for the work in flight. */
+static WORK: RwLock<()> = RwLock::new(());
+/// Set by `close`; no model work starts after it.
+static CLOSED: AtomicBool = AtomicBool::new(false);
+/// How often `close` looks whether the work in flight is done.
+const CLOSE_POLL: Duration = Duration::from_millis(10);
+
+/** Marks a model load or run as in progress until the guard is dropped, or
+fails once `close` has been called. Callers take it once, at the outermost
+load or run, never while already holding it. */
+pub(crate) fn working() -> Result<RwLockReadGuard<'static, ()>, VoiceError> {
+    let guard = WORK.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if CLOSED.load(Ordering::SeqCst) {
+        return Err(VoiceError::Closed);
+    }
+    Ok(guard)
+}
+
+/** Stops new speaking and hearing work and waits up to `wait` for the work in
+flight to finish. Call it before the process exits: ONNX Runtime tears itself
+down as the process ends, and a thread still loading or running a model at that
+moment crashes the process. True when nothing was left running. */
+pub fn close(wait: Duration) -> bool {
+    CLOSED.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + wait;
+    loop {
+        match WORK.try_write() {
+            Ok(_) | Err(TryLockError::Poisoned(_)) => return true,
+            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => return false,
+            Err(TryLockError::WouldBlock) => thread::sleep(CLOSE_POLL),
+        }
+    }
+}
 
 /** Opens the model at `model` with the shared runtime, which is loaded from
 the voice folder `dir` the first time. */
