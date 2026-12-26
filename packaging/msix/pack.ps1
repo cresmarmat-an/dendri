@@ -68,18 +68,34 @@ function New-ResourceIndex([string]$Stage) {
     $config = Join-Path ([System.IO.Path]::GetTempPath()) "dendri-priconfig.xml"
     & $makepri createconfig /cf $config /dq en-US /pv 10.0.0 /o
     if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed with exit code $LASTEXITCODE" }
+    <#
+        The default config splits scales into resources.scale-N.pri files meant
+        for resource packs in a bundle. Dendri ships one MSIX, where those files
+        are never read and every tile would fall back to its 100% picture, so
+        every scale goes into the one index.
+    #>
+    [xml]$settings = Get-Content $config -Raw
+    foreach ($packaging in @($settings.SelectNodes("//packaging"))) {
+        [void]$packaging.ParentNode.RemoveChild($packaging)
+    }
+    $settings.Save($config)
     & $makepri new /pr $Stage /cf $config /mn (Join-Path $Stage "AppxManifest.xml") /of (Join-Path $Stage "resources.pri") /o
     if ($LASTEXITCODE -ne 0) { throw "makepri new failed with exit code $LASTEXITCODE" }
     Remove-Item $config
-    # The taskbar reads the unplated logos, so the index must hold them.
+    # The taskbar reads the unplated logos and high-DPI tiles the larger scales, so the index must hold both.
     $dump = Join-Path ([System.IO.Path]::GetTempPath()) "dendri-pri-dump.xml"
     & $makepri dump /if (Join-Path $Stage "resources.pri") /of $dump /o
     if ($LASTEXITCODE -ne 0) { throw "makepri dump failed with exit code $LASTEXITCODE" }
-    $unplated = "Square44x44Logo.targetsize-24_altform-unplated.png"
-    if (-not (Select-String -Path $dump -SimpleMatch $unplated -Quiet)) {
-        throw "resources.pri does not list $unplated"
+    foreach ($logo in @("Square44x44Logo.targetsize-24_altform-unplated.png", "Square150x150Logo.scale-200.png")) {
+        if (-not (Select-String -Path $dump -SimpleMatch $logo -Quiet)) {
+            throw "resources.pri does not list $logo"
+        }
     }
     Remove-Item $dump
+    $split = @(Get-ChildItem $Stage -File | Where-Object { $_.Name -match '^resources\..+\.pri$' })
+    if ($split.Count -gt 0) {
+        throw "makepri split the index into $($split.Name -join ', '), which a single MSIX never reads"
+    }
 }
 
 function Read-StoreIdentity {
