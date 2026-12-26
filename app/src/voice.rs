@@ -732,7 +732,13 @@ mod tests {
 
     fn voice() -> Voice {
         let (notifier, _events) = Notifier::new(egui::Context::default());
-        Voice::new(notifier)
+        let mut voice = Voice::new(notifier);
+        /* Off Windows the Windows recognizer answers Unsupported at once, so these
+        tests never load Whisper on a thread that the test process can end under. */
+        if cfg!(not(windows)) {
+            voice.use_recognizer(Recognizer::Windows);
+        }
+        voice
     }
 
     /// A held session that has listened long enough to count as a real try.
@@ -774,7 +780,7 @@ mod tests {
         assert_eq!(
             conversation.voice,
             VoiceState::Problem(VoiceProblem::NoWords {
-                windows: !speech::dendri_can_hear()
+                windows: voice.recognizer == Recognizer::Windows || !speech::dendri_can_hear()
             })
         );
     }
