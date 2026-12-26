@@ -103,6 +103,11 @@ jobs:
         shell: pwsh
         run: ./packaging/msix/pack.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
 
+      # Installs the package as the Store would and checks that a CLI outside it reaches Dendri's tools.
+      - name: Check the installed package
+        shell: pwsh
+        run: ./packaging/msix/store-check.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: dendri-windows-x64
