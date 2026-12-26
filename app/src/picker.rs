@@ -97,6 +97,7 @@ pub fn model_list(
             ui,
             look,
             widgets::FoldHeading {
+                key: &key,
                 kind: widgets::FoldKind::List,
                 title: &title,
                 detail: "",
@@ -154,15 +155,17 @@ fn listing_progress(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
     };
     ui.horizontal(|ui| {
         ui.spinner();
-        widgets::caption(ui, look, text);
+        ui.vertical(|ui| {
+            widgets::caption(ui, look, text);
+            if !entry.last_listed.is_empty() {
+                widgets::caption(
+                    ui,
+                    look,
+                    "Until it answers, these are the models it listed last time.",
+                );
+            }
+        });
     });
-    if !entry.last_listed.is_empty() {
-        widgets::caption(
-            ui,
-            look,
-            "Until it answers, these are the models it listed last time.",
-        );
-    }
     ui.ctx().request_repaint_after(PROGRESS_TICK);
 }
 

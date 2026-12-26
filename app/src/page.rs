@@ -136,6 +136,7 @@ pub fn fold_card<R>(
             ui,
             look,
             crate::widgets::FoldHeading {
+                key,
                 kind: crate::widgets::FoldKind::Section,
                 title,
                 detail,

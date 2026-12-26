@@ -253,11 +253,14 @@ mod imp {
 
     use super::Shared;
 
-    /// No sound output here yet: queued sound is dropped so callers never wait on it.
+    /** No sound output here yet: queued sound is dropped as if played, so callers
+    never wait on it. Held sound waits, as it does on Windows. */
     pub fn play(shared: &Shared, _rate: u32) {
         while !shared.stop.load(Ordering::Relaxed) {
             if let Ok(mut queue) = shared.queue.lock() {
-                queue.samples.clear();
+                if !queue.held {
+                    queue.samples.clear();
+                }
             }
             thread::sleep(Duration::from_millis(20));
         }

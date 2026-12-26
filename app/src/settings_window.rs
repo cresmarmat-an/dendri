@@ -713,31 +713,69 @@ mod tests {
             ("local:ollama", "Ollama (on this computer)", "Not running at http://localhost:11434/v1. Start Ollama, then download a model, such as with `ollama pull qwen3`.", false),
             ("local:lmstudio", "LM Studio (on this computer)", "Not running at http://localhost:1234/v1. Open LM Studio, load a model and turn on its local server.", false),
         ];
-        catalog.reset(
-            1,
-            providers.iter().map(|(id, name, _, program)| {
-                (
-                    (*id).to_owned(),
-                    (*name).to_owned(),
-                    dendri_agent::ProviderHelp {
-                        is_program: *program,
-                        ..Default::default()
-                    },
-                )
-            }),
-        );
-        for (id, _, detail, program) in providers {
-            let status = if program {
-                dendri_agent::ProviderStatus::Ready {
-                    detail: detail.into(),
-                }
-            } else {
-                dendri_agent::ProviderStatus::Missing {
-                    detail: detail.into(),
-                }
-            };
-            catalog.set_status(1, id, status);
+        let models = |names: &[&str]| {
+            Ok(names
+                .iter()
+                .map(|name| dendri_agent::ModelInfo {
+                    id: (*name).to_owned(),
+                    label: (*name).to_owned(),
+                    description: String::new(),
+                })
+                .collect())
+        };
+        /* The second look finds Codex being asked again and Antigravity waiting
+        its turn, so the pictures show live progress over the last list. */
+        for generation in [1, 2] {
+            catalog.reset(
+                generation,
+                providers.iter().map(|(id, name, _, program)| {
+                    (
+                        (*id).to_owned(),
+                        (*name).to_owned(),
+                        dendri_agent::ProviderHelp {
+                            is_program: *program,
+                            ..Default::default()
+                        },
+                    )
+                }),
+            );
+            for (id, _, detail, program) in providers {
+                let status = if program {
+                    dendri_agent::ProviderStatus::Ready {
+                        detail: detail.into(),
+                    }
+                } else {
+                    dendri_agent::ProviderStatus::Missing {
+                        detail: detail.into(),
+                    }
+                };
+                catalog.set_status(generation, id, status);
+            }
+            catalog.set_models(
+                generation,
+                "claude-cli",
+                models(&["Opus", "Sonnet", "Haiku"]),
+            );
+            if generation == 1 {
+                catalog.set_models(
+                    generation,
+                    "codex-cli",
+                    models(&["gpt-5.5", "gpt-5.5-codex", "gpt-5.4-mini"]),
+                );
+            }
         }
+        catalog.set_listing(
+            2,
+            "codex-cli",
+            crate::events::ListingStep::Asking { attempt: 2 },
+        );
+        catalog.set_listing(2, "agy", crate::events::ListingStep::Queued);
+        settings
+            .update(|agent: &mut dendri_agent::AgentSettings| {
+                agent.provider = "claude-cli".into();
+                agent.model = "Sonnet".into();
+            })
+            .expect("the chosen model is stored");
         let memory = dendri_agent::Memory::in_memory();
         let history = dendri_agent::History::in_memory();
         let hearing = crate::hearing_download::HearingDownload::new(std::env::temp_dir(), None);
@@ -762,7 +800,7 @@ mod tests {
                         ..Default::default()
                     };
                     let mut commands = Vec::new();
-                    let output = ctx.run_ui(input, |ui| {
+                    let mut output = ctx.run_ui(input, |ui| {
                         let mut view = SettingsView {
                             look: &look,
                             settings: &mut settings,
@@ -780,6 +818,7 @@ mod tests {
                         window_state.frame(ui, &mut view);
                     });
                     renderer.update(&output.textures_delta);
+                    output.textures_delta.clear();
                     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
                     picture = Some(renderer.render(
                         &primitives,

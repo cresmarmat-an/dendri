@@ -822,6 +822,8 @@ pub enum FoldKind {
 
 /// What a fold's heading shows and whether the fold is open.
 pub struct FoldHeading<'a> {
+    /// Unique among the folds on a page; it names the fold's click area.
+    pub key: &'a str,
     pub kind: FoldKind,
     pub title: &'a str,
     pub detail: &'a str,
@@ -844,6 +846,7 @@ pub fn fold<R>(
     body: impl FnOnce(&mut Ui) -> R,
 ) -> (bool, Option<R>) {
     let FoldHeading {
+        key,
         kind,
         title,
         detail,
@@ -889,11 +892,7 @@ pub fn fold<R>(
     );
     let row_rect = left.1.union(left.0);
     let (chevron_rect, words_rect) = left;
-    let click = ui.interact(
-        row_rect,
-        ui.scope_id().with(("fold", title)),
-        Sense::click(),
-    );
+    let click = ui.interact(row_rect, ui.scope_id().with(("fold", key)), Sense::click());
     let click = click.on_hover_cursor(CursorIcon::PointingHand);
     let hover = look.ease(
         ui.ctx(),
