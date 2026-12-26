@@ -22,7 +22,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::bridge::SERVER_NAME;
+use crate::bridge::{BridgeCommand, SERVER_NAME};
 use crate::cli;
 use crate::executor::Executor;
 use crate::prompt::system_prompt;
@@ -59,7 +59,7 @@ pub fn register() -> ProviderFactory {
 struct CodexCli {
     settings: AgentSettings,
     runtime: PathBuf,
-    bridge: PathBuf,
+    bridge: BridgeCommand,
     executor: Executor,
 }
 
@@ -68,7 +68,7 @@ impl CodexCli {
         Self {
             settings: context.settings.clone(),
             runtime: context.paths.runtime_dir(),
-            bridge: context.bridge_program.clone(),
+            bridge: context.bridge.clone(),
             executor: context.executor.clone(),
         }
     }
@@ -154,7 +154,7 @@ impl Provider for CodexCli {
         let owned = run_args(
             &request.model,
             self.settings.thinking.effort(),
-            &self.bridge.display().to_string(),
+            &self.bridge,
         );
         let args: Vec<&str> = owned.iter().map(String::as_str).collect();
         let prompt = format!(
@@ -259,7 +259,8 @@ fn answer_args(model: &str) -> Vec<String> {
     .collect()
 }
 
-fn run_args(model: &str, effort: Option<&str>, bridge: &str) -> Vec<String> {
+fn run_args(model: &str, effort: Option<&str>, bridge: &BridgeCommand) -> Vec<String> {
+    let [command, bridge_file] = bridge.codex_overrides(SERVER_NAME);
     let mut args: Vec<String> = [
         "exec",
         "--json",
@@ -271,7 +272,9 @@ fn run_args(model: &str, effort: Option<&str>, bridge: &str) -> Vec<String> {
         "-c",
         "approval_policy=never",
         "-c",
-        &format!("mcp_servers.{SERVER_NAME}.command={bridge}"),
+        &command,
+        "-c",
+        &bridge_file,
         "-c",
         &format!("mcp_servers.{SERVER_NAME}.default_tools_approval_mode=approve"),
     ]
@@ -371,7 +374,11 @@ mod tests {
 
     #[test]
     fn dendri_tools_are_approved_and_nothing_else_is_opened_up() {
-        let args = run_args("gpt-x", Some("low"), "C:/Dendri/dendri-bridge.exe");
+        let bridge = BridgeCommand::new(
+            "C:/Dendri/dendri-bridge.exe".into(),
+            std::path::Path::new("C:/Data/bridge.json"),
+        );
+        let args = run_args("gpt-x", Some("low"), &bridge);
         let configs: Vec<&str> = args
             .windows(2)
             .filter(|pair| pair[0] == "-c")
@@ -379,6 +386,7 @@ mod tests {
             .collect();
         assert!(configs.contains(&"approval_policy=never"));
         assert!(configs.contains(&"mcp_servers.dendri.command=C:/Dendri/dendri-bridge.exe"));
+        assert!(configs.contains(&"mcp_servers.dendri.env.DENDRI_BRIDGE_FILE=C:/Data/bridge.json"));
         assert!(configs.contains(&"mcp_servers.dendri.default_tools_approval_mode=approve"));
         assert!(configs.contains(&"model_reasoning_effort=low"));
         let sandbox = args.iter().position(|arg| arg == "-s").unwrap();

@@ -41,6 +41,22 @@ pub enum Turn {
 pub struct Endpoint {
     pub base_url: String,
     pub key: String,
+    /// Extra headers the user set, such as an organization id or a gateway's own key.
+    pub headers: Vec<(String, String)>,
+}
+
+/// Adds an endpoint's extra headers to a request, after a format's own.
+pub trait WithUserHeaders {
+    fn with_user_headers(self, endpoint: &Endpoint) -> Self;
+}
+
+impl WithUserHeaders for reqwest::RequestBuilder {
+    fn with_user_headers(self, endpoint: &Endpoint) -> Self {
+        endpoint
+            .headers
+            .iter()
+            .fold(self, |request, (name, value)| request.header(name, value))
+    }
 }
 
 /// One HTTP API dialect, such as OpenAI-compatible chat completions.

@@ -19,6 +19,7 @@ pub mod keys;
 pub mod mark;
 mod mcp_config;
 pub mod memory;
+pub mod profiles;
 mod prompt;
 pub mod provider;
 pub mod quick;
@@ -46,7 +47,8 @@ pub use provider::{
     RunEvent, RunRequest, SignIn,
 };
 pub use settings::{
-    ActionRule, AgentSettings, ByokProfile, ControlMode, ControlSettings, LocalServer, Thinking,
+    ActionRule, AgentSettings, ByokProfile, CliOutput, ControlMode, ControlSettings, CustomCli,
+    LocalServer, Thinking,
 };
 pub use tool::{ToolKind, ToolOutput, ToolSpec};
 pub use usage::{Usage, UsageReading, UsageSource, UsageState};

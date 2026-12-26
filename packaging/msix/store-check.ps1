@@ -8,9 +8,10 @@
     for Dendri's tools over MCP. The check fails unless the tools come back,
     which is what a CLI model needs to use the computer.
 
-    Dendri writes that command to runtime\claude-mcp.json in its data folder.
-    When the file is missing, the check uses the bridge next to dendri.exe in
-    the package with no arguments, which is what Dendri 0.1.0 gave CLIs.
+    Dendri writes that command to runtime\claude-mcp.json in its data folder,
+which from 0.1.1 is the package's LocalCache folder. For comparison the check
+also tries what Dendri 0.1.0 gave CLIs, the bridge inside the package with no
+arguments, and reports what that did without failing on it.
 
     Needs an administrator shell, to trust the test certificate.
 #>
@@ -72,14 +73,20 @@ function Wait-ForLine([string]$Log, [string]$Line, [int]$Seconds) {
 }
 
 # The command and arguments a CLI is told to start for Dendri's tools.
-function Get-BridgeCommand($Installed, [string]$Data) {
+function Get-BridgeCommand([string]$Data) {
     $config = Join-Path $Data "runtime\claude-mcp.json"
-    if (Test-Path $config) {
-        $server = (Get-Content $config -Raw | ConvertFrom-Json).mcpServers.dendri
-        return @{ Command = $server.command; Args = @($server.args) }
-    }
-    Write-Host "No $config, so using the bridge in the package with no arguments, as 0.1.0 did."
-    return @{ Command = (Join-Path $Installed.InstallLocation "dendri-bridge.exe"); Args = @() }
+    if (-not (Test-Path $config)) { return $null }
+    $server = (Get-Content $config -Raw | ConvertFrom-Json).mcpServers.dendri
+    return @{ Command = $server.command; Args = @($server.args) }
+}
+
+# What a tools/list reply holds: the number of tools, or the problem.
+function Read-Tools($Outcome) {
+    $list = $Outcome.Replies | Where-Object { $_ -match '"id":2' } | Select-Object -First 1
+    if (-not $list) { return @{ Count = 0; Problem = "no answer to tools/list. $($Outcome.Errors)" } }
+    $tools = ($list | ConvertFrom-Json).result.tools
+    if (-not $tools) { return @{ Count = 0; Problem = $list } }
+    return @{ Count = $tools.Count; Problem = $null }
 }
 
 # Starts the bridge from this shell, outside the package, and asks it for Dendri's tools.
@@ -88,10 +95,15 @@ function Request-Tools($Bridge) {
     $start.FileName = $Bridge.Command
     foreach ($arg in $Bridge.Args) { $start.ArgumentList.Add([string]$arg) }
     $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $process = [System.Diagnostics.Process]::Start($start)
+    } catch {
+        return @{ Replies = @(); Errors = "could not start it: $($_.Exception.Message)" }
+    }
     $requests = @(
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"store-check","version":"1"}}}',
         '{"jsonrpc":"2.0","method":"notifications/initialized"}',
@@ -134,11 +146,16 @@ Start-Process "shell:AppsFolder\$($Installed.PackageFamilyName)!$AppId"
 $up = Wait-ForLine $Log "window is up" $StartSeconds
 Write-Host "Dendri processes: $((Get-Process -Name 'dendri' -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }) -join ', ')"
 Write-Host "Log in the package's LocalCache: $(Test-Path $Log). Log in the real AppData folder: $(Test-Path $RealLog)"
-$outcome = $null
+$found = $null
+$old = $null
 if ($up) {
-    $Bridge = Get-BridgeCommand $Installed $Data
-    Write-Host "Bridge command: $($Bridge.Command) $($Bridge.Args -join ' ')"
-    $outcome = Request-Tools $Bridge
+    $oldBridge = @{ Command = (Join-Path $Installed.InstallLocation "dendri-bridge.exe"); Args = @() }
+    $old = Read-Tools (Request-Tools $oldBridge)
+    $Bridge = Get-BridgeCommand $Data
+    if ($Bridge) {
+        Write-Host "Bridge command: $($Bridge.Command) $($Bridge.Args -join ' ')"
+        $found = Read-Tools (Request-Tools $Bridge)
+    }
 }
 
 Write-Host "----- dendri.log -----"
@@ -148,11 +165,11 @@ Get-Process -Name "dendri" -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-AppxPackage -Package $Installed.PackageFullName
 
 if (-not $up) { throw "The installed package's window never came up." }
-Write-Host "Bridge replies:"
-$outcome.Replies | ForEach-Object { Write-Host "  $_" }
-if ($outcome.Errors) { Write-Host "Bridge errors: $($outcome.Errors)" }
-$list = $outcome.Replies | Where-Object { $_ -match '"id":2' } | Select-Object -First 1
-if (-not $list) { throw "The bridge gave no answer to tools/list." }
-$tools = ($list | ConvertFrom-Json).result.tools
-if (-not $tools) { throw "A CLI outside the package cannot reach Dendri's tools: $list" }
-Write-Host "A CLI outside the package reaches $($tools.Count) of Dendri's tools."
+if ($old.Problem) {
+    Write-Host "As 0.1.0 set it up, a CLI could not reach Dendri's tools: $($old.Problem)"
+} else {
+    Write-Host "As 0.1.0 set it up, a CLI reached $($old.Count) tools on this machine."
+}
+if (-not $found) { throw "Dendri wrote no MCP config for CLIs at $(Join-Path $Data 'runtime\claude-mcp.json')." }
+if ($found.Problem) { throw "A CLI outside the package cannot reach Dendri's tools: $($found.Problem)" }
+Write-Host "A CLI outside the package reaches $($found.Count) of Dendri's tools."

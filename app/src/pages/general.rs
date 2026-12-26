@@ -5,7 +5,7 @@ use dendri_desktop::startup;
 use egui::{Slider, TextEdit, Ui};
 
 use crate::hotkeys::HotkeyAction;
-use crate::page::{scratch, set_scratch, Command, Page, PageContext};
+use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
 use crate::ui_settings::{DockSide, UiSettings, HANDS_FREE_PAUSE_RANGE, KEEP_LISTENING_RANGE};
 use crate::widgets::{self, Tone};
 
@@ -194,80 +194,86 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     let mut ui_settings: UiSettings = page.get();
 
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Shortcuts");
-        widgets::caption(
-            ui,
-            look,
-            "These work from any app. Write them like Ctrl+Alt+Space.",
-        );
-        ui.add_space(look.theme.spacing.normal);
-        let mut typed = [
-            ui_settings.summon_hotkey.clone(),
-            ui_settings.stop_hotkey.clone(),
-            ui_settings.voice_hotkey.clone(),
-        ];
-        for (index, (field, shortcut)) in SHORTCUTS.iter().zip(typed.iter_mut()).enumerate() {
-            let key = SHORTCUT_SCRATCH[index];
-            let kept: String = scratch(ui, key);
-            if !kept.is_empty() {
-                *shortcut = kept;
+    fold_card(
+        ui,
+        page,
+        "general.shortcuts",
+        "Shortcuts",
+        "",
+        true,
+        |ui, page| {
+            widgets::caption(
+                ui,
+                look,
+                "These work from any app. Write them like Ctrl+Alt+Space.",
+            );
+            ui.add_space(look.theme.spacing.normal);
+            let mut typed = [
+                ui_settings.summon_hotkey.clone(),
+                ui_settings.stop_hotkey.clone(),
+                ui_settings.voice_hotkey.clone(),
+            ];
+            for (index, (field, shortcut)) in SHORTCUTS.iter().zip(typed.iter_mut()).enumerate() {
+                let key = SHORTCUT_SCRATCH[index];
+                let kept: String = scratch(ui, key);
+                if !kept.is_empty() {
+                    *shortcut = kept;
+                }
+                widgets::setting_row(ui, look, field.title, field.detail, |ui| {
+                    widgets::text_field(
+                        ui,
+                        look,
+                        TextEdit::singleline(shortcut).desired_width(180.0),
+                    )
+                });
+                set_scratch(ui, key, shortcut.clone());
             }
-            widgets::setting_row(ui, look, field.title, field.detail, |ui| {
-                widgets::text_field(
-                    ui,
-                    look,
-                    TextEdit::singleline(shortcut).desired_width(180.0),
-                )
-            });
-            set_scratch(ui, key, shortcut.clone());
-        }
-        let current = [
-            &ui_settings.summon_hotkey,
-            &ui_settings.stop_hotkey,
-            &ui_settings.voice_hotkey,
-        ];
-        let changed = typed
-            .iter()
-            .zip(current)
-            .any(|(typed, saved)| typed != saved);
-        if changed {
-            ui.add_space(look.theme.spacing.tight);
-            if widgets::pill_button(ui, look, "Use these shortcuts", Some("check"), Tone::Dark)
-                .clicked()
-            {
-                match typed
-                    .iter()
-                    .map(|text| crate::hotkeys::parse(text))
-                    .find_map(Result::err)
+            let current = [
+                &ui_settings.summon_hotkey,
+                &ui_settings.stop_hotkey,
+                &ui_settings.voice_hotkey,
+            ];
+            let changed = typed
+                .iter()
+                .zip(current)
+                .any(|(typed, saved)| typed != saved);
+            if changed {
+                ui.add_space(look.theme.spacing.tight);
+                if widgets::pill_button(ui, look, "Use these shortcuts", Some("check"), Tone::Dark)
+                    .clicked()
                 {
-                    None => {
-                        let [summon, stop, voice] = typed.map(|text| text.trim().to_owned());
-                        page.update::<UiSettings>(|settings| {
-                            settings.summon_hotkey = summon;
-                            settings.stop_hotkey = stop;
-                            settings.voice_hotkey = voice;
-                        });
-                        page.command(Command::ApplyHotkeys);
+                    match typed
+                        .iter()
+                        .map(|text| crate::hotkeys::parse(text))
+                        .find_map(Result::err)
+                    {
+                        None => {
+                            let [summon, stop, voice] = typed.map(|text| text.trim().to_owned());
+                            page.update::<UiSettings>(|settings| {
+                                settings.summon_hotkey = summon;
+                                settings.stop_hotkey = stop;
+                                settings.voice_hotkey = voice;
+                            });
+                            page.command(Command::ApplyHotkeys);
+                        }
+                        Some(problem) => *page.notice = Some(problem),
                     }
-                    Some(problem) => *page.notice = Some(problem),
                 }
             }
-        }
-        let mut escape_twice = ui_settings.escape_twice_stops;
-        widgets::setting_row(
+            let mut escape_twice = ui_settings.escape_twice_stops;
+            widgets::setting_row(
             ui,
             look,
             "Press Esc twice to stop",
             "Works from any app while Dendri is busy. Each app still gets its Esc, and Dendri's own key presses never count.",
             |ui| widgets::toggle(ui, look, &mut escape_twice),
         );
-        if escape_twice != ui_settings.escape_twice_stops {
-            ui_settings.escape_twice_stops = escape_twice;
-            page.update::<UiSettings>(|settings| settings.escape_twice_stops = escape_twice);
-        }
-        let mut recognizer = ui_settings.voice_recognizer;
-        widgets::setting_row(
+            if escape_twice != ui_settings.escape_twice_stops {
+                ui_settings.escape_twice_stops = escape_twice;
+                page.update::<UiSettings>(|settings| settings.escape_twice_stops = escape_twice);
+            }
+            let mut recognizer = ui_settings.voice_recognizer;
+            widgets::setting_row(
             ui,
             look,
             "Understand speech with",
@@ -281,131 +287,146 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 )
             },
         );
-        if recognizer != ui_settings.voice_recognizer {
-            ui_settings.voice_recognizer = recognizer;
-            page.update::<UiSettings>(|settings| settings.voice_recognizer = recognizer);
-        }
-        let mut sends = ui_settings.voice_sends;
-        widgets::setting_row(
-            ui,
-            look,
-            "Send when I stop talking",
-            "Off leaves what you said in the box to check first.",
-            |ui| widgets::toggle(ui, look, &mut sends),
-        );
-        if sends != ui_settings.voice_sends {
-            ui_settings.voice_sends = sends;
-            page.update::<UiSettings>(|settings| settings.voice_sends = sends);
-        }
-        let mut early = ui_settings.act_while_talking;
-        widgets::setting_row(
+            if recognizer != ui_settings.voice_recognizer {
+                ui_settings.voice_recognizer = recognizer;
+                page.update::<UiSettings>(|settings| settings.voice_recognizer = recognizer);
+            }
+            let mut sends = ui_settings.voice_sends;
+            widgets::setting_row(
+                ui,
+                look,
+                "Send when I stop talking",
+                "Off leaves what you said in the box to check first.",
+                |ui| widgets::toggle(ui, look, &mut sends),
+            );
+            if sends != ui_settings.voice_sends {
+                ui_settings.voice_sends = sends;
+                page.update::<UiSettings>(|settings| settings.voice_sends = sends);
+            }
+            let mut early = ui_settings.act_while_talking;
+            widgets::setting_row(
             ui,
             look,
             "Start while I'm talking",
             "Dendri starts when you pause after a finished thought and hears the rest as you go.",
             |ui| widgets::toggle(ui, look, &mut early),
         );
-        if early != ui_settings.act_while_talking {
-            ui_settings.act_while_talking = early;
-            page.update::<UiSettings>(|settings| settings.act_while_talking = early);
-        }
-        if ui_settings.act_while_talking {
-            let mut eager = ui_settings.act_before_quiet;
-            widgets::setting_row(
+            if early != ui_settings.act_while_talking {
+                ui_settings.act_while_talking = early;
+                page.update::<UiSettings>(|settings| settings.act_while_talking = early);
+            }
+            if ui_settings.act_while_talking {
+                let mut eager = ui_settings.act_before_quiet;
+                widgets::setting_row(
                 ui,
                 look,
                 "Click and type while I'm talking",
                 "Dendri acts as soon as it knows what to do. Turn this off to have it wait until you stop talking before it clicks or types.",
                 |ui| widgets::toggle(ui, look, &mut eager),
             );
-            if eager != ui_settings.act_before_quiet {
-                ui_settings.act_before_quiet = eager;
-                page.update::<UiSettings>(|settings| settings.act_before_quiet = eager);
+                if eager != ui_settings.act_before_quiet {
+                    ui_settings.act_before_quiet = eager;
+                    page.update::<UiSettings>(|settings| settings.act_before_quiet = eager);
+                }
             }
-        }
-        keep_listening(ui, page, &ui_settings);
-        hands_free(ui, page, &ui_settings);
-        for problem in page.hotkey_problems {
-            ui.add_space(look.theme.spacing.tight);
-            ui.colored_label(
-                crate::look::color(look.theme.palette.danger),
-                &problem.message,
+            keep_listening(ui, page, &ui_settings);
+            hands_free(ui, page, &ui_settings);
+            for problem in page.hotkey_problems {
+                ui.add_space(look.theme.spacing.tight);
+                ui.colored_label(
+                    crate::look::color(look.theme.palette.danger),
+                    &problem.message,
+                );
+                let (Some(action), Some(free)) = (problem.action, problem.free_instead.as_deref())
+                else {
+                    continue;
+                };
+                let label = format!("Use {free} instead");
+                if widgets::pill_button(ui, look, &label, Some("check"), Tone::Dark).clicked() {
+                    use_shortcut(ui, page, action, free);
+                }
+            }
+        },
+    );
+
+    ui.add_space(look.theme.spacing.loose);
+    fold_card(
+        ui,
+        page,
+        "general.mascot",
+        "Mascot",
+        "",
+        true,
+        |ui, page| {
+            ui.add_space(look.theme.spacing.normal);
+            let mut side = ui_settings.dock_side;
+            widgets::setting_row(
+                ui,
+                look,
+                "Screen edge",
+                "You can also drag Dendri to either side.",
+                |ui| {
+                    widgets::segmented(
+                        ui,
+                        look,
+                        &mut side,
+                        &[(DockSide::Left, "Left"), (DockSide::Right, "Right")],
+                    )
+                },
             );
-            let (Some(action), Some(free)) = (problem.action, problem.free_instead.as_deref())
-            else {
-                continue;
-            };
-            let label = format!("Use {free} instead");
-            if widgets::pill_button(ui, look, &label, Some("check"), Tone::Dark).clicked() {
-                use_shortcut(ui, page, action, free);
+            let mut peek = ui_settings.peek_after_secs;
+            widgets::setting_row(
+                ui,
+                look,
+                "Tuck away after",
+                "Seconds without use. 0 keeps Dendri fully out.",
+                |ui| {
+                    ui.add(
+                        egui::Slider::new(&mut peek, 0.0..=60.0)
+                            .suffix(" s")
+                            .step_by(1.0),
+                    )
+                },
+            );
+            if side != ui_settings.dock_side
+                || (peek - ui_settings.peek_after_secs).abs() > f32::EPSILON
+            {
+                ui_settings.dock_side = side;
+                ui_settings.peek_after_secs = peek;
+                page.update::<UiSettings>(|settings| {
+                    settings.dock_side = side;
+                    settings.peek_after_secs = peek;
+                });
             }
-        }
-    });
+        },
+    );
 
     ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Mascot");
-        ui.add_space(look.theme.spacing.normal);
-        let mut side = ui_settings.dock_side;
-        widgets::setting_row(
-            ui,
-            look,
-            "Screen edge",
-            "You can also drag Dendri to either side.",
-            |ui| {
-                widgets::segmented(
-                    ui,
-                    look,
-                    &mut side,
-                    &[(DockSide::Left, "Left"), (DockSide::Right, "Right")],
-                )
-            },
-        );
-        let mut peek = ui_settings.peek_after_secs;
-        widgets::setting_row(
-            ui,
-            look,
-            "Tuck away after",
-            "Seconds without use. 0 keeps Dendri fully out.",
-            |ui| {
-                ui.add(
-                    egui::Slider::new(&mut peek, 0.0..=60.0)
-                        .suffix(" s")
-                        .step_by(1.0),
-                )
-            },
-        );
-        if side != ui_settings.dock_side
-            || (peek - ui_settings.peek_after_secs).abs() > f32::EPSILON
-        {
-            ui_settings.dock_side = side;
-            ui_settings.peek_after_secs = peek;
-            page.update::<UiSettings>(|settings| {
-                settings.dock_side = side;
-                settings.peek_after_secs = peek;
-            });
-        }
-    });
-
-    ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Your instructions");
-        widgets::caption(
-            ui,
-            look,
-            "Added to every task, such as how you like files named or which browser you use.",
-        );
-        ui.add_space(look.theme.spacing.normal);
-        let mut agent: AgentSettings = page.get();
-        let edit = TextEdit::multiline(&mut agent.custom_instructions)
-            .desired_rows(4)
-            .desired_width(f32::INFINITY);
-        if widgets::text_field(ui, look, edit).changed() {
-            let text = agent.custom_instructions.clone();
-            page.update::<AgentSettings>(|settings| settings.custom_instructions = text);
-        }
-        conversation(ui, page, &agent);
-    });
+    fold_card(
+        ui,
+        page,
+        "general.your-instructions",
+        "Your instructions",
+        "",
+        true,
+        |ui, page| {
+            widgets::caption(
+                ui,
+                look,
+                "Added to every task, such as how you like files named or which browser you use.",
+            );
+            ui.add_space(look.theme.spacing.normal);
+            let mut agent: AgentSettings = page.get();
+            let edit = TextEdit::multiline(&mut agent.custom_instructions)
+                .desired_rows(4)
+                .desired_width(f32::INFINITY);
+            if widgets::text_field(ui, look, edit).changed() {
+                let text = agent.custom_instructions.clone();
+                page.update::<AgentSettings>(|settings| settings.custom_instructions = text);
+            }
+            conversation(ui, page, &agent);
+        },
+    );
 
     start_at_sign_in(ui, page);
 }
@@ -448,8 +469,7 @@ fn keep_listening(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSetti
 }
 
 /** Whether Dendri starts when the user signs in to Windows. Windows keeps the
-answer, so it is read once per visit to the page, and the Store build, which
-cannot start itself this way, shows nothing. */
+answer, so it is read once per visit to the page. */
 fn start_at_sign_in(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     if !startup::available() {

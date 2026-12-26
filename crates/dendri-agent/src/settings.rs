@@ -20,6 +20,8 @@ pub struct AgentSettings {
     pub byok: Vec<ByokProfile>,
     /// Model servers running on this computer, which need no key or account.
     pub local_servers: Vec<LocalServer>,
+    /// Any other command-line program the user set up as a provider.
+    pub custom_clis: Vec<CustomCli>,
     /** Sends the running conversation with each request, so "it" and "that"
     make sense. It lasts until the user starts fresh in Settings. */
     pub remember_conversation: bool,
@@ -53,10 +55,43 @@ impl Default for AgentSettings {
                     start_hint: "Open LM Studio, load a model and turn on its local server.".into(),
                 },
             ],
+            custom_clis: Vec::new(),
             remember_conversation: true,
             thinking: Thinking::default(),
         }
     }
+}
+
+/** A command-line program the user set up as a provider. The request goes in
+on stdin and the reply comes back on stdout. In `args`, `{model}` becomes the
+chosen model and `{mcp_config}` the path of an MCP config naming Dendri's
+tools, for programs that take one, so they can use the computer. */
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomCli {
+    /// Stable id, used in the provider id.
+    pub id: String,
+    pub name: String,
+    /// The program, by name on PATH or by full path.
+    pub program: String,
+    pub args: Vec<String>,
+    /// Model names typed in by the user; used when `models_args` is empty.
+    pub models: Vec<String>,
+    /// Arguments that make the program print its models, one per line.
+    pub models_args: Vec<String>,
+    pub output: CliOutput,
+}
+
+/// How a custom program writes its reply.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum CliOutput {
+    /// Everything on stdout is the reply.
+    #[default]
+    Text,
+    /** One JSON object per line; the text at `text_pointer`, a JSON pointer
+    such as `/item/text`, is each piece of the reply. */
+    JsonLines { text_pointer: String },
 }
 
 impl SettingsSection for AgentSettings {
@@ -101,6 +136,16 @@ pub struct ByokProfile {
     pub format: String,
     /// Base URL of the API. Empty uses the format's default.
     pub base_url: String,
+    /// The preset it was made from, from `provider_presets.toml`; empty for a custom one.
+    #[serde(default)]
+    pub preset: String,
+    /// Extra headers sent with every request, by name.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /** Model names typed in by the user. When there are any they are the list,
+    for APIs that have no model list of their own. */
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 /** A model server on this computer that speaks the OpenAI-compatible API,

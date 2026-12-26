@@ -22,10 +22,14 @@ const PEEK_SHOWING: f32 = 0.42;
 const EDGE_GAP: f32 = 6.0;
 /// How long Dendri celebrates a finished task or frowns at an error.
 const OUTCOME_SECONDS: f32 = 2.8;
-/** Frame pacing once Dendri has dozed off in the edge: its slow sway reads as smooth
-at this rate, and the app stops waking the processor at the display's full
-refresh while nobody is using it. Everything else repaints every frame. */
-const RESTING_FRAME: Duration = Duration::from_millis(33);
+/** Frame pacing once Dendri has dozed off in the edge: its slow sway still
+reads as movement at this rate, and the processor is woken ten times a second
+instead of at the display's full refresh while nobody is using it. */
+const RESTING_FRAME: Duration = Duration::from_millis(100);
+/** Frame pacing while Dendri is out but nothing is happening, such as with the
+prompt bar open and waiting: its idle loop is smooth at this rate. Every window
+is drawn again on each frame, so this halves the drawing on a 60 Hz screen. */
+const IDLE_FRAME: Duration = Duration::from_millis(33);
 /// Speech peaks sit low on the microphone meter; this lifts them so a normal voice lights Dendri up.
 const HEAR_GAIN: f32 = 2.0;
 /// With reduced motion nothing loops, so a few frames a second are enough.
@@ -191,13 +195,27 @@ impl Dock {
         self.send_position(&ctx);
 
         self.paint(ui, view, window, &response, reveal);
+        // Moving, listening, talking or answering gets every frame; resting Dendri gets fewer.
+        let revealing = reveal > TUCKED && reveal < 1.0 - TUCKED;
+        let celebrating = view
+            .conversation
+            .outcome
+            .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < OUTCOME_SECONDS);
+        let lively = busy
+            || view.speaking
+            || response.hovered()
+            || self.grab.is_some()
+            || revealing
+            || celebrating;
         if look.reduce_motion {
             ctx.request_repaint_after(STILL_FRAME);
-        } else if reveal < TUCKED && !engaged && !response.hovered() {
-            ctx.request_repaint_after(RESTING_FRAME);
-        } else {
+        } else if lively {
             // The display's refresh paces every frame through vsync.
             ctx.request_repaint();
+        } else if reveal < TUCKED {
+            ctx.request_repaint_after(RESTING_FRAME);
+        } else {
+            ctx.request_repaint_after(IDLE_FRAME);
         }
         (action, moved)
     }

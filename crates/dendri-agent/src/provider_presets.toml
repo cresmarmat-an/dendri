@@ -1,0 +1,63 @@
+# Well-known services for Settings > API keys. Picking one fills in the API and
+# its address, so only the key is left to paste. Anything else, such as a
+# gateway or a self-hosted server, is a Custom key with its own address.
+#
+#   id        stable name, kept in the saved profile
+#   name      shown in the picker
+#   format    an API format id from src/api_formats
+#   base_url  where the API answers; empty uses the format's default
+#   key_page  the service's own page for making a key
+
+[[preset]]
+id = "anthropic"
+name = "Anthropic"
+format = "anthropic-messages"
+key_page = "https://console.anthropic.com/settings/keys"
+
+[[preset]]
+id = "openai"
+name = "OpenAI"
+format = "openai-chat"
+key_page = "https://platform.openai.com/api-keys"
+
+[[preset]]
+id = "gemini"
+name = "Google Gemini"
+format = "openai-chat"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+key_page = "https://aistudio.google.com/apikey"
+
+[[preset]]
+id = "openrouter"
+name = "OpenRouter"
+format = "openai-chat"
+base_url = "https://openrouter.ai/api/v1"
+key_page = "https://openrouter.ai/keys"
+
+[[preset]]
+id = "groq"
+name = "Groq"
+format = "openai-chat"
+base_url = "https://api.groq.com/openai/v1"
+key_page = "https://console.groq.com/keys"
+
+[[preset]]
+id = "mistral"
+name = "Mistral"
+format = "openai-chat"
+base_url = "https://api.mistral.ai/v1"
+key_page = "https://console.mistral.ai/api-keys"
+
+[[preset]]
+id = "deepseek"
+name = "DeepSeek"
+format = "openai-chat"
+base_url = "https://api.deepseek.com/v1"
+key_page = "https://platform.deepseek.com/api_keys"
+
+[[preset]]
+id = "xai"
+name = "xAI"
+format = "openai-chat"
+base_url = "https://api.x.ai/v1"
+key_page = "https://console.x.ai"

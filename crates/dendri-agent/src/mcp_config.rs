@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+use crate::bridge::BridgeCommand;
 use crate::AgentError;
 
 const SERVERS: &str = "mcpServers";
@@ -26,8 +27,8 @@ pub enum Installed {
     Written { backup: Option<PathBuf> },
 }
 
-/// Makes sure `path` lists the server `name` running `command` with no arguments.
-pub fn install(path: &Path, name: &str, command: &Path) -> Result<Installed, AgentError> {
+/// Makes sure `path` lists the server `name` running `command`.
+pub fn install(path: &Path, name: &str, command: &BridgeCommand) -> Result<Installed, AgentError> {
     update(path, |existing| merge(existing, name, command))
 }
 
@@ -115,7 +116,7 @@ there. Refuses a file that is not a JSON object rather than replace it. */
 pub fn merge(
     existing: Option<&str>,
     name: &str,
-    command: &Path,
+    command: &BridgeCommand,
 ) -> Result<Option<String>, AgentError> {
     let mut root = root_object(existing)?;
     let Some(object) = root.as_object_mut() else {
@@ -131,7 +132,7 @@ pub fn merge(
             "\"{SERVERS}\" in the MCP config is not an object, so Dendri left it alone"
         )));
     };
-    let wanted = json!({ "command": command, "args": [] });
+    let wanted = command.mcp_server();
     if servers.get(name) == Some(&wanted) {
         return Ok(None);
     }
@@ -169,8 +170,11 @@ fn write_whole(path: &Path, text: &str) -> Result<(), AgentError> {
 mod tests {
     use super::*;
 
-    fn bridge() -> PathBuf {
-        PathBuf::from("C:/Dendri/dendri-bridge.exe")
+    fn bridge() -> BridgeCommand {
+        BridgeCommand::new(
+            PathBuf::from("C:/Dendri/dendri-bridge.exe"),
+            Path::new("C:/Data/bridge.json"),
+        )
     }
 
     fn servers(text: &str) -> Map<String, Value> {
@@ -184,6 +188,7 @@ mod tests {
         let servers = servers(&text);
         assert_eq!(servers.len(), 1);
         assert_eq!(servers["dendri"]["command"], "C:/Dendri/dendri-bridge.exe");
+        assert_eq!(servers["dendri"]["args"][1], "C:/Data/bridge.json");
     }
 
     #[test]
@@ -206,7 +211,10 @@ mod tests {
     #[test]
     fn a_moved_bridge_updates_the_entry() {
         let first = merge(None, "dendri", &bridge()).unwrap().unwrap();
-        let moved = PathBuf::from("D:/Apps/dendri-bridge.exe");
+        let moved = BridgeCommand::new(
+            PathBuf::from("D:/Apps/dendri-bridge.exe"),
+            Path::new("C:/Data/bridge.json"),
+        );
         let text = merge(Some(&first), "dendri", &moved).unwrap().unwrap();
         assert_eq!(
             servers(&text)["dendri"]["command"],

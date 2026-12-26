@@ -125,6 +125,9 @@ pub struct UiSettings {
     pub pointer_speed: f32,
     pub renderer: RendererChoice,
     pub reduce_motion: bool,
+    /** Folded parts of Settings the user opened or shut, by key: true is open.
+    A part not listed starts the way its page sets. */
+    pub folds: std::collections::BTreeMap<String, bool>,
     /// Width of the prompt bar in points.
     pub prompt_width: f32,
     /// Last screen size seen, so the mascot starts in the right spot before the first frame.
@@ -198,6 +201,7 @@ impl Default for UiSettings {
             pointer_speed: 1.0,
             renderer: RendererChoice::Wgpu,
             reduce_motion: false,
+            folds: std::collections::BTreeMap::new(),
             prompt_width: 560.0,
             last_screen: [1920.0, 1080.0],
         }

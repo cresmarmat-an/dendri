@@ -13,6 +13,7 @@ use crate::api::{
 };
 use crate::executor::Executor;
 use crate::keys;
+use crate::profiles::{endpoint_for, models_for};
 use crate::prompt::system_prompt;
 use crate::provider::{
     ModelInfo, Provider, ProviderContext, ProviderFactory, ProviderHelp, ProviderStatus, RunEvent,
@@ -67,17 +68,10 @@ impl Byok {
     }
 
     fn endpoint(&self) -> Result<Endpoint, AgentError> {
-        let format = self.format()?;
         let key = keys::load(&self.profile.id)?.ok_or_else(|| AgentError::MissingKey {
             profile: self.profile.name.clone(),
         })?;
-        let base = self.profile.base_url.trim();
-        let base_url = if base.is_empty() {
-            format.default_base_url.to_owned()
-        } else {
-            base.to_owned()
-        };
-        Ok(Endpoint { base_url, key })
+        Ok(endpoint_for(&self.profile, self.format()?, key))
     }
 }
 
@@ -118,7 +112,7 @@ impl Provider for Byok {
 
     async fn models(&self) -> Result<Vec<ModelInfo>, AgentError> {
         let endpoint = self.endpoint()?;
-        self.format()?.format.models(&self.http, &endpoint).await
+        models_for(&self.profile, self.format()?, &self.http, &endpoint).await
     }
 
     async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {

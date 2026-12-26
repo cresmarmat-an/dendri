@@ -26,6 +26,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::bridge::BridgeCommand;
 use crate::cli::{self, WarmSlot};
 use crate::executor::Executor;
 use crate::mcp_config::{self, Installed};
@@ -103,7 +104,7 @@ pub fn register() -> ProviderFactory {
 struct AntigravityCli {
     settings: AgentSettings,
     runtime: PathBuf,
-    bridge: PathBuf,
+    bridge: BridgeCommand,
     executor: Executor,
     /// The CLI started ahead of time for the next request, if any.
     warm: WarmSlot,
@@ -114,7 +115,7 @@ impl AntigravityCli {
         Self {
             settings: context.settings.clone(),
             runtime: context.paths.runtime_dir(),
-            bridge: context.bridge_program.clone(),
+            bridge: context.bridge.clone(),
             executor: context.executor.clone(),
             warm: WarmSlot::new(WARM_FOR),
         }
@@ -194,8 +195,9 @@ impl Provider for AntigravityCli {
             },
             Err(error) => ProviderStatus::NeedsSetup {
                 detail: format!(
-                    "Dendri could not add its tools to the CLI's MCP config ({error}). Add a server named \"{SERVER_NAME}\" with command \"{}\" to {}.",
-                    self.bridge.display(),
+                    "Dendri could not add its tools to the CLI's MCP config ({error}). Add a server named \"{SERVER_NAME}\" with command \"{}\" and arguments {} to {}.",
+                    self.bridge.program.display(),
+                    serde_json::Value::from(self.bridge.args()),
                     GLOBAL_CONFIG.join("/") + " in your home folder",
                 ),
             },

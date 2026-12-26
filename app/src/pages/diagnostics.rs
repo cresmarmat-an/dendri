@@ -8,7 +8,7 @@ use egui::{Color32, Id, RichText, Ui};
 
 use crate::hearing_download::HearingState;
 use crate::look::{color, Look};
-use crate::page::{Command, Page, PageContext};
+use crate::page::{fold_card, Command, Page, PageContext};
 use crate::state::ModelCatalog;
 use crate::widgets::{self, Tone};
 
@@ -126,42 +126,56 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     }
 
     ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Microphone");
-        ui.add_space(look.theme.spacing.tight);
-        line(ui, look, &mic);
-        ui.add_space(look.theme.spacing.tight);
-        let testing = ui
-            .ctx()
-            .data(|data| data.get_temp::<MicTest>(mic_id()))
-            .is_some();
-        if !testing
-            && widgets::pill_button(ui, look, "Test microphone", Some("mic"), Tone::Raised)
-                .clicked()
-        {
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    mic_id(),
-                    MicTest {
-                        meter: Arc::new(MicMeter::start()),
-                        started: Instant::now(),
-                        loudest: 0.0,
-                    },
-                );
-            });
-        }
-    });
+    fold_card(
+        ui,
+        page,
+        "diagnostics.microphone",
+        "Microphone",
+        "",
+        true,
+        |ui, _page| {
+            ui.add_space(look.theme.spacing.tight);
+            line(ui, look, &mic);
+            ui.add_space(look.theme.spacing.tight);
+            let testing = ui
+                .ctx()
+                .data(|data| data.get_temp::<MicTest>(mic_id()))
+                .is_some();
+            if !testing
+                && widgets::pill_button(ui, look, "Test microphone", Some("mic"), Tone::Raised)
+                    .clicked()
+            {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        mic_id(),
+                        MicTest {
+                            meter: Arc::new(MicMeter::start()),
+                            started: Instant::now(),
+                            loudest: 0.0,
+                        },
+                    );
+                });
+            }
+        },
+    );
 
     ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Logs");
-        widgets::caption(
-            ui,
-            look,
-            "If something goes wrong, the newest file here says what happened.",
-        );
-        widgets::path_row(ui, look, &page.paths.log_dir().display().to_string());
-    });
+    fold_card(
+        ui,
+        page,
+        "diagnostics.logs",
+        "Logs",
+        "",
+        true,
+        |ui, page| {
+            widgets::caption(
+                ui,
+                look,
+                "If something goes wrong, the newest file here says what happened.",
+            );
+            widgets::path_row(ui, look, &page.paths.log_dir().display().to_string());
+        },
+    );
 }
 
 fn line(ui: &mut Ui, look: &Look, check: &Check) {

@@ -1,13 +1,16 @@
 use dendri_agent::{AgentSettings, ModelInfo, ProviderStatus};
 use egui::{CursorIcon, Pos2, Rect, RichText, Sense, Ui, Vec2};
 
+use crate::events::ListingStep;
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
-use crate::state::{ModelCatalog, Models, ProviderEntry};
+use crate::state::{Listing, ModelCatalog, Models, ProviderEntry};
 use crate::widgets::{self, Tone};
 
 // Lines under a provider's name start past its status dot.
 const INDENT: f32 = 18.0;
+/// How often the seconds beside a model list being asked for move on.
+const PROGRESS_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A model the user clicked.
 pub struct Choice {
@@ -20,6 +23,16 @@ pub enum Picked {
     Model(Choice),
     /// Asks every provider again, such as after installing a CLI or signing in.
     LookAgain,
+    /// Opened or shut a provider's list of models; `key` names it in `folds`.
+    Fold {
+        key: String,
+        open: bool,
+    },
+}
+
+/// The key a provider's model list is remembered by in the settings' folds.
+fn fold_key(provider: &str) -> String {
+    format!("models.{provider}")
 }
 
 /** Lists every provider with its status and the models it reported. Only
@@ -29,6 +42,7 @@ pub fn model_list(
     look: &Look,
     catalog: &ModelCatalog,
     agent: &AgentSettings,
+    folds: &std::collections::BTreeMap<String, bool>,
 ) -> Option<Picked> {
     let mut picked = None;
     if catalog.entries.is_empty() {
@@ -45,12 +59,7 @@ pub fn model_list(
             picked = Some(Picked::LookAgain);
         }
         match &entry.models {
-            Models::Loading => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    widgets::caption(ui, look, "Asking for its models");
-                });
-            }
+            Models::Loading => listing_progress(ui, look, entry),
             Models::Unavailable => {}
             Models::Failed(error) => {
                 ui.label(
@@ -58,24 +67,103 @@ pub fn model_list(
                         .color(color(look.theme.palette.danger))
                         .small(),
                 );
+                if !entry.last_listed.is_empty() {
+                    widgets::caption(ui, look, "These are the models it listed last time.");
+                }
             }
             Models::Ready(models) if models.is_empty() => {
                 widgets::caption(ui, look, "It reported no models.")
             }
-            Models::Ready(models) => {
-                for model in models {
+            Models::Ready(_) => {}
+        }
+        let offered = entry.offered();
+        if offered.is_empty() {
+            continue;
+        }
+        // The chosen model's provider starts open; the others start folded.
+        let key = fold_key(&entry.id);
+        let open = folds
+            .get(&key)
+            .copied()
+            .unwrap_or(agent.provider == entry.id || agent.provider.is_empty());
+        let title = match offered.len() {
+            1 => "1 model".to_owned(),
+            count => format!("{count} models"),
+        };
+        let chosen = offered
+            .iter()
+            .find(|model| agent.provider == entry.id && agent.model == model.id);
+        let (flip, rows) = widgets::fold(
+            ui,
+            look,
+            widgets::FoldHeading {
+                kind: widgets::FoldKind::List,
+                title: &title,
+                detail: "",
+                open,
+            },
+            |ui| {
+                if let Some(model) = chosen.filter(|_| !open) {
+                    widgets::caption(ui, look, format!("Using {}", model.label));
+                }
+            },
+            |ui| {
+                let mut clicked = None;
+                for model in offered {
                     let selected = agent.provider == entry.id && agent.model == model.id;
                     if model_row(ui, look, model, selected).clicked() {
-                        picked = Some(Picked::Model(Choice {
+                        clicked = Some(Picked::Model(Choice {
                             provider: entry.id.clone(),
                             model: model.id.clone(),
                         }));
                     }
                 }
-            }
+                clicked
+            },
+        );
+        if let Some(Some(choice)) = rows {
+            picked = Some(choice);
+        }
+        if flip {
+            picked = Some(Picked::Fold { key, open: !open });
         }
     }
     picked
+}
+
+/** What asking a provider for its models is doing, with the seconds it has
+taken so far, so a slow first start reads as progress rather than a hang. */
+fn listing_progress(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
+    let text = match entry.listing {
+        None => "Asking for its models".to_owned(),
+        Some(Listing {
+            step: ListingStep::Queued,
+            ..
+        }) => "Waiting for another program to finish starting".to_owned(),
+        Some(Listing {
+            step: ListingStep::Asking { attempt },
+            since,
+        }) => {
+            let seconds = since.elapsed().as_secs();
+            if attempt == 1 {
+                format!("Starting it and asking for its models, {seconds} s")
+            } else {
+                format!("The first try did not answer; asking again, {seconds} s")
+            }
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.spinner();
+        widgets::caption(ui, look, text);
+    });
+    if !entry.last_listed.is_empty() {
+        widgets::caption(
+            ui,
+            look,
+            "Until it answers, these are the models it listed last time.",
+        );
+    }
+    ui.ctx().request_repaint_after(PROGRESS_TICK);
 }
 
 /** One-click fixes for a provider that is missing or could not list its

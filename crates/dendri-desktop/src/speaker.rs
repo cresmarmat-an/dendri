@@ -692,12 +692,23 @@ mod imp {
     }
 
     /** Makes each ordered line into sound, skipping lines asked for before the
-    latest stop. Dendri's own voice loads on its first line and stays loaded; if
-    it cannot load, Windows' voice speaks instead. */
+    latest stop. Dendri's own voice loads on its first line and is let go after
+    `VOICE_IDLE` with nothing to say, which frees a few hundred megabytes; if it
+    cannot load, Windows' voice speaks instead. */
     fn make_lines(orders: &mpsc::Receiver<Order>, made: &mpsc::Sender<Signal>, stops: &AtomicU64) {
         start_thread();
         let mut maker = Maker::default();
-        while let Ok(order) = orders.recv() {
+        loop {
+            let order = match orders.recv_timeout(VOICE_IDLE) {
+                Ok(order) => order,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if maker.engine.take().is_some() {
+                        tracing::info!("let Dendri's voice go after a quiet spell");
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
             let Some(line) = order.line else {
                 maker.prepare(&order.delivery);
                 continue;
@@ -711,6 +722,11 @@ mod imp {
             }
         }
     }
+
+    /** How long Dendri's own voice stays loaded with nothing to say. Loading it
+    again takes a moment, and a run asks for it as it starts, so the first reply
+    after a quiet spell is rarely held up. */
+    const VOICE_IDLE: Duration = Duration::from_secs(10 * 60);
 
     #[derive(Default)]
     struct Maker {

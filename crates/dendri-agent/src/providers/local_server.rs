@@ -70,6 +70,7 @@ impl Local {
         Endpoint {
             base_url: self.server.base_url.trim().to_owned(),
             key: PLACEHOLDER_KEY.to_owned(),
+            headers: Vec::new(),
         }
     }
 }

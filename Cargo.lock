@@ -986,7 +986,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "dendri"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1002,6 +1002,7 @@ dependencies = [
  "image",
  "reqwest",
  "serde",
+ "serde_json",
  "sha2",
  "tokio",
  "tokio-util",
@@ -1013,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "dendri-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -1036,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "dendri-brand"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "dendri-core",
@@ -1046,23 +1047,25 @@ dependencies = [
 
 [[package]]
 name = "dendri-build"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "dendri-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "directories",
  "serde",
  "thiserror 2.0.21",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "windows 0.61.3",
 ]
 
 [[package]]
 name = "dendri-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "dendri-core",
  "dendri-voice",
  "enigo",
  "image",
@@ -1077,14 +1080,14 @@ dependencies = [
 
 [[package]]
 name = "dendri-mascot"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dendri-core",
 ]
 
 [[package]]
 name = "dendri-voice"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "ort",

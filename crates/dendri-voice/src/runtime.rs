@@ -25,8 +25,13 @@ pub fn open(config: &VoiceConfig, dir: &Path, model: &Path) -> Result<Session, V
         })
         .as_ref()
         .map_err(|error| VoiceError::Model(error.clone()))?;
+    /* Without spinning, the worker threads sleep as soon as a sentence or a
+    stretch of speech is done instead of busy-waiting for more, which kept
+    processor cores awake between pieces. */
     Ok(Session::builder(environment)?
         .with_intra_threads(threads())
+        .map_err(|error| VoiceError::Model(error.to_string()))?
+        .with_intra_op_spinning(false)
         .map_err(|error| VoiceError::Model(error.to_string()))?
         .commit_from_file(model)?)
 }

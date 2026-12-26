@@ -2,7 +2,7 @@
 use egui::{RichText, Ui};
 
 use crate::look::color;
-use crate::page::{Page, PageContext};
+use crate::page::{fold_card, Page, PageContext};
 use crate::widgets;
 
 pub fn register() -> Page {
@@ -38,8 +38,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     });
 
     ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Files");
+    fold_card(ui, page, "about.files", "Files", "", true, |ui, page| {
         ui.add_space(look.theme.spacing.tight);
         let paths = page.paths;
         for (label, path) in [

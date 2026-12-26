@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use dendri_agent::{AgentSettings, ProviderStatus, Thinking, Usage, UsageReading, UsageState};
 use egui::{TextEdit, Ui};
 
-use crate::page::{scratch, set_scratch, Command, Page, PageContext};
+use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
 use crate::picker::{self, Picked};
 use crate::usage;
 use crate::widgets::{self, Tone};
@@ -54,12 +54,18 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 format!("CLI agents cannot reach the computer tools: {error}"),
             );
         }
-        match picker::model_list(ui, look, page.catalog, &agent) {
+        let folds = page.get::<crate::ui_settings::UiSettings>().folds;
+        match picker::model_list(ui, look, page.catalog, &agent, &folds) {
             Some(Picked::Model(choice)) => page.update::<AgentSettings>(|settings| {
                 settings.provider = choice.provider;
                 settings.model = choice.model;
             }),
             Some(Picked::LookAgain) => page.command(Command::RefreshModels),
+            Some(Picked::Fold { key, open }) => {
+                page.update::<crate::ui_settings::UiSettings>(|settings| {
+                    settings.folds.insert(key, open);
+                });
+            }
             None => {}
         }
         thinking(ui, page, &agent);
@@ -68,55 +74,68 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     usage_limits(ui, page);
 
     ui.add_space(look.theme.spacing.loose);
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Where your CLIs are");
-        widgets::caption(
-            ui,
-            look,
-            "Leave empty to find them on PATH. Fill in a full path if a CLI lives elsewhere.",
-        );
-        ui.add_space(look.theme.spacing.normal);
-        let cli_entries: Vec<_> = page
-            .catalog
-            .entries
-            .iter()
-            .filter(|entry| entry.help.is_program)
-            .collect();
-        let mut paths: std::collections::BTreeMap<String, String> = scratch(ui, "models.paths");
-        if paths.is_empty() {
-            paths.clone_from(&agent.cli_paths);
-            for entry in &cli_entries {
-                paths.entry(entry.id.clone()).or_default();
+    fold_card(
+        ui,
+        page,
+        "models.where-your-clis-are",
+        "Where your CLIs are",
+        "",
+        false,
+        |ui, page| {
+            widgets::caption(
+                ui,
+                look,
+                "Leave empty to find them on PATH. Fill in a full path if a CLI lives elsewhere.",
+            );
+            ui.add_space(look.theme.spacing.normal);
+            let cli_entries: Vec<_> = page
+                .catalog
+                .entries
+                .iter()
+                .filter(|entry| entry.help.is_program)
+                .collect();
+            let mut paths: std::collections::BTreeMap<String, String> = scratch(ui, "models.paths");
+            if paths.is_empty() {
+                paths.clone_from(&agent.cli_paths);
+                for entry in &cli_entries {
+                    paths.entry(entry.id.clone()).or_default();
+                }
             }
-        }
-        for entry in &cli_entries {
-            let value = paths.entry(entry.id.clone()).or_default();
-            widgets::setting_row(ui, look, &entry.name, "", |ui| {
-                widgets::text_field(
+            for entry in &cli_entries {
+                let value = paths.entry(entry.id.clone()).or_default();
+                widgets::setting_row(ui, look, &entry.name, "", |ui| {
+                    widgets::text_field(
+                        ui,
+                        look,
+                        TextEdit::singleline(value)
+                            .hint_text("Found on PATH")
+                            .desired_width(240.0),
+                    )
+                });
+            }
+            let cleaned: std::collections::BTreeMap<String, String> = paths
+                .iter()
+                .filter(|(_, path)| !path.trim().is_empty())
+                .map(|(id, path)| (id.clone(), path.trim().to_owned()))
+                .collect();
+            set_scratch(ui, "models.paths", paths);
+            if cleaned != agent.cli_paths {
+                ui.add_space(look.theme.spacing.tight);
+                if widgets::pill_button(
                     ui,
                     look,
-                    TextEdit::singleline(value)
-                        .hint_text("Found on PATH")
-                        .desired_width(240.0),
+                    "Save and look again",
+                    Some("refresh"),
+                    Tone::Dark,
                 )
-            });
-        }
-        let cleaned: std::collections::BTreeMap<String, String> = paths
-            .iter()
-            .filter(|(_, path)| !path.trim().is_empty())
-            .map(|(id, path)| (id.clone(), path.trim().to_owned()))
-            .collect();
-        set_scratch(ui, "models.paths", paths);
-        if cleaned != agent.cli_paths {
-            ui.add_space(look.theme.spacing.tight);
-            if widgets::pill_button(ui, look, "Save and look again", Some("refresh"), Tone::Dark)
                 .clicked()
-            {
-                page.update::<AgentSettings>(|settings| settings.cli_paths = cleaned);
-                page.command(Command::RebuildProviders);
+                {
+                    page.update::<AgentSettings>(|settings| settings.cli_paths = cleaned);
+                    page.command(Command::RebuildProviders);
+                }
             }
-        }
-    });
+        },
+    );
 }
 
 /** How long the model thinks before each step. Every step is one turn of the

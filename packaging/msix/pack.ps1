@@ -46,16 +46,40 @@ function Get-EnvOrDefault([string]$Name, [string]$Default) {
     return $value
 }
 
-function Find-MakeAppx {
+function Find-SdkTool([string]$Name) {
     $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
-    $tool = Get-ChildItem -Path $kits -Filter makeappx.exe -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |
+    $tool = Get-ChildItem -Path $kits -Filter $Name -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match "\\x64\\$([regex]::Escape($Name))$" } |
         Sort-Object FullName |
         Select-Object -Last 1
     if (-not $tool) {
-        throw "makeappx.exe not found. Install the Windows SDK."
+        throw "$Name not found. Install the Windows SDK."
     }
     return $tool.FullName
+}
+
+<#
+    Builds resources.pri, the index Windows reads to pick each logo's scale or
+    target size. Without it the qualified names in Assets mean nothing, and
+    Windows draws the icon on a square of the accent color.
+#>
+function New-ResourceIndex([string]$Stage) {
+    $makepri = Find-SdkTool "makepri.exe"
+    $config = Join-Path ([System.IO.Path]::GetTempPath()) "dendri-priconfig.xml"
+    & $makepri createconfig /cf $config /dq en-US /pv 10.0.0 /o
+    if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed with exit code $LASTEXITCODE" }
+    & $makepri new /pr $Stage /cf $config /mn (Join-Path $Stage "AppxManifest.xml") /of (Join-Path $Stage "resources.pri") /o
+    if ($LASTEXITCODE -ne 0) { throw "makepri new failed with exit code $LASTEXITCODE" }
+    Remove-Item $config
+    # The taskbar reads the unplated logos, so the index must hold them.
+    $dump = Join-Path ([System.IO.Path]::GetTempPath()) "dendri-pri-dump.xml"
+    & $makepri dump /if (Join-Path $Stage "resources.pri") /of $dump /o
+    if ($LASTEXITCODE -ne 0) { throw "makepri dump failed with exit code $LASTEXITCODE" }
+    $unplated = "Square44x44Logo.targetsize-24_altform-unplated.png"
+    if (-not (Select-String -Path $dump -SimpleMatch $unplated -Quiet)) {
+        throw "resources.pri does not list $unplated"
+    }
+    Remove-Item $dump
 }
 
 function Read-StoreIdentity {
@@ -121,9 +145,10 @@ foreach ($name in $checks.Keys) {
 }
 Write-Host "Package identity: $($Values.IDENTITY_NAME), $($Values.PUBLISHER), $($Values.PUBLISHER_DISPLAY_NAME), $Version"
 Set-Content -Path (Join-Path $Stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
+New-ResourceIndex $Stage
 
 New-Item -ItemType Directory -Force -Path (Join-Path $Root $OutDir) | Out-Null
 $Package = Join-Path $Root "$OutDir\Dendri_$($Version)_$Arch.msix"
-& (Find-MakeAppx) pack /d $Stage /p $Package /o
+& (Find-SdkTool "makeappx.exe") pack /d $Stage /p $Package /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed with exit code $LASTEXITCODE" }
 Write-Host "Built $Package"

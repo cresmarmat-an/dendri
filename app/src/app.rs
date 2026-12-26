@@ -29,13 +29,19 @@ use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
 use crate::settings_window::{SettingsView, SettingsWindow};
 use crate::start_guard::StartGuard;
-use crate::state::{Conversation, ModelCatalog, Outcome, Step, StepState, VoiceState};
+use crate::state::{
+    Conversation, ModelCatalog, Outcome, ProviderTest, Step, StepState, VoiceState,
+};
 use crate::ui_settings::{UiSettings, POINTER_SPEED_RANGE};
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
 use crate::workflows::WorkflowSettings;
 use dendri_desktop::mouse_watch::MouseWatch;
 
+/// How long Dendri's recognizer stays loaded unused when the wake phrase is off.
+const HEARING_IDLE: Duration = Duration::from_secs(10 * 60);
+/// How often Dendri looks whether its recognizer has been quiet that long.
+const HEARING_CHECK_EVERY: Duration = Duration::from_secs(30);
 /// Settings are written at most this often while they change.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /** How long after a request starts before moving the mouse stops it, so the
@@ -69,6 +75,8 @@ pub struct DendriApp {
     look: Look,
     services: Services,
     catalog: ModelCatalog,
+    /// The last provider tried from Settings > Providers.
+    provider_test: ProviderTest,
     conversation: Conversation,
     events: Receiver<UiEvent>,
     hotkeys: Hotkeys,
@@ -120,6 +128,10 @@ pub struct DendriApp {
     mouse_watch: Option<MouseWatch>,
     /// Since when Dendri has been quiet, to open the microphone only after it is.
     quiet_since: Option<Instant>,
+    /// Whether the prompt bar was open last frame, to load hearing as it opens.
+    bar_was_open: bool,
+    /// When Dendri last looked whether its hearing has been quiet long enough to let go.
+    hearing_checked: Instant,
     /// Dendri's own recognizer is installed, which keeping the conversation going needs.
     offline_hearing: bool,
     /// When the process started; cleared once the first frame is drawn and its time logged.
@@ -159,7 +171,10 @@ impl DendriApp {
         let (notifier, events) = Notifier::new(ctx.clone());
         let mut hotkeys = Hotkeys::new(notifier.clone());
         let voice = Voice::new(notifier.clone());
-        if ui_settings.voice_recognizer == dendri_desktop::speech::Recognizer::Dendri {
+        // The wake phrase listens from the start; otherwise hearing loads when the prompt bar opens.
+        if ui_settings.voice_recognizer == dendri_desktop::speech::Recognizer::Dendri
+            && ui_settings.hands_free
+        {
             dendri_desktop::speech::prepare_hearing();
         }
         hotkeys.apply(&shortcuts(&ui_settings));
@@ -182,6 +197,7 @@ impl DendriApp {
                 .and_then(|config| config.hearing.larger),
         );
         dendri_desktop::speech::use_larger_hearing(hearing.ready_dir());
+        let catalog = ModelCatalog::with_cache(paths.models_cache_file());
         let mut app = Self {
             paths,
             settings,
@@ -190,7 +206,8 @@ impl DendriApp {
             control,
             look,
             services,
-            catalog: ModelCatalog::default(),
+            catalog,
+            provider_test: ProviderTest::default(),
             conversation: Conversation::default(),
             events,
             hotkeys,
@@ -223,6 +240,8 @@ impl DendriApp {
             typed_during_run: false,
             mouse_watch: None,
             quiet_since: None,
+            bar_was_open: false,
+            hearing_checked: Instant::now(),
             offline_hearing: dendri_desktop::speech::dendri_can_hear(),
             started: Some(started),
             start_guard: Some(start_guard),
@@ -267,6 +286,17 @@ impl DendriApp {
             } => {
                 self.catalog.set_models(generation, &provider, result);
                 self.pick_first_model();
+            }
+            UiEvent::Listing {
+                generation,
+                provider,
+                step,
+            } => self.catalog.set_listing(generation, &provider, step),
+            UiEvent::ProviderTested(result) => {
+                self.provider_test = ProviderTest {
+                    running: false,
+                    result: Some(result),
+                };
             }
             UiEvent::Usage { provider, result } => self.usage_checked(provider, result),
             UiEvent::Run(RunEvent::Usage(usage)) => self.usage_in_reply(usage),
@@ -611,6 +641,15 @@ impl DendriApp {
                         self.prompt.show_bar();
                     }
                 }
+                Command::TestProvider(test) => {
+                    let (profile, key) = *test;
+                    self.provider_test = ProviderTest {
+                        running: true,
+                        result: None,
+                    };
+                    self.services.test_provider(profile, key);
+                }
+                Command::ForgetProviderTest => self.provider_test = ProviderTest::default(),
                 Command::Quit => {
                     self.save_now();
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -775,7 +814,11 @@ impl DendriApp {
     while a run uses the program. */
     fn keep_warm(&mut self) {
         let (provider, model) = (&self.agent.provider, &self.agent.model);
-        if provider.is_empty() || model.is_empty() || self.conversation.is_running() {
+        if provider.is_empty()
+            || model.is_empty()
+            || self.conversation.is_running()
+            || self.catalog.programs_listing()
+        {
             return;
         }
         let current = self
@@ -791,11 +834,39 @@ impl DendriApp {
         self.warmed = Some((provider.clone(), model.clone(), Instant::now()));
     }
 
+    /** Holds Dendri's recognizer only while it may be needed. It loads as the
+    prompt bar opens, so it is ready by the time the user reaches for the mic, and
+    it is let go after `HEARING_IDLE` unused, unless the wake phrase listens all
+    the time. A shortcut pressed while it is unloaded loads it then, which takes a
+    moment the first time. */
+    fn keep_hearing_light(&mut self) {
+        let own = self.ui_settings.voice_recognizer == dendri_desktop::speech::Recognizer::Dendri;
+        let opened = self.prompt.open && !self.bar_was_open;
+        self.bar_was_open = self.prompt.open;
+        if own && opened {
+            dendri_desktop::speech::prepare_hearing();
+        }
+        if self.hearing_checked.elapsed() < HEARING_CHECK_EVERY {
+            return;
+        }
+        self.hearing_checked = Instant::now();
+        let in_use = self.ui_settings.hands_free
+            || self.voice.is_listening()
+            || self.conversation.voice.is_understanding();
+        if !in_use {
+            dendri_desktop::speech::release_hearing_after(HEARING_IDLE);
+        }
+    }
+
     /** Keeps every program's usage limits current: each one while Settings
     shows them, and the chosen one every so often otherwise, so Dendri can warn
     before a limit stops the user. A program is asked again only once its last
     answer is in. */
     fn keep_usage_current(&mut self) {
+        // Model programs start one at a time first; a usage check now would start one more.
+        if self.catalog.programs_listing() {
+            return;
+        }
         let shown = self.settings_window.showing("models");
         let now = Instant::now();
         let due: Vec<String> = self
@@ -1007,6 +1078,7 @@ impl eframe::App for DendriApp {
         self.shield(false);
         self.keep_warm();
         self.keep_usage_current();
+        self.keep_hearing_light();
         if self.settings.is_dirty() {
             ctx.request_repaint_after(SAVE_DELAY);
         }
@@ -1091,6 +1163,8 @@ impl eframe::App for DendriApp {
                 paths: &self.paths,
                 hotkey_problems: &self.hotkeys.problems,
                 bridge_error: self.services.bridge_error.as_deref(),
+                provider_test: (self.provider_test != ProviderTest::default())
+                    .then_some(&self.provider_test),
                 memory: &self.services.memory,
                 history: &self.history,
                 hearing: &self.hearing,

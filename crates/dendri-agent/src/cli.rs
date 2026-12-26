@@ -20,7 +20,7 @@ use crate::settings::AgentSettings;
 use crate::AgentError;
 
 /// How long listing models may take before giving up.
-pub const LIST_TIMEOUT: Duration = Duration::from_secs(25);
+pub const LIST_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// The program for a provider: the path saved in settings, or the first match on PATH.
 pub fn resolve(

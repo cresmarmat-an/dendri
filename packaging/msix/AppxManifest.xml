@@ -8,7 +8,8 @@
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-    IgnorableNamespaces="uap rescap">
+    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+    IgnorableNamespaces="uap rescap desktop">
 
   <Identity
       Name="$(IDENTITY_NAME)"
@@ -19,6 +20,7 @@
   <Properties>
     <DisplayName>Dendri</DisplayName>
     <PublisherDisplayName>$(PUBLISHER_DISPLAY_NAME)</PublisherDisplayName>
+    <!-- Each logo is a logical name; resources.pri picks the scale or target size, see pack.ps1. -->
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>A desktop AI companion that sees your screen and acts for you.</Description>
   </Properties>
@@ -43,6 +45,12 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
         <uap:SplashScreen Image="Assets\SplashScreen.png" />
       </uap:VisualElements>
+      <Extensions>
+        <!-- Start Dendri when I sign in, in Settings > General. Off until the user turns it on. -->
+        <desktop:Extension Category="windows.startupTask" Executable="dendri.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="DendriStartup" Enabled="false" DisplayName="Dendri" />
+        </desktop:Extension>
+      </Extensions>
     </Application>
   </Applications>
 

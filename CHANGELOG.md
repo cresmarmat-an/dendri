@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.1.1
+
+- The Microsoft Store copy can use the computer again. Inside its package, Windows kept the file that tells CLIs how to reach Dendri where only programs in the package could see it, and the CLIs run outside it, so they reported no computer tools. The Store copy now keeps its files in the package's real folder, which every program sees, copies the bridge out of the install folder, which is closed to CLIs and moves with each update, and names the bridge's file outright. CI now installs every MSIX the way the Store does and checks that a CLI outside the package reaches Dendri's tools.
+- The taskbar and Start icon no longer sit on a square of your accent color: the package carries the icon at every size Windows asks for, without a plate, and the index Windows reads to find them.
+- Start Dendri when I sign in works for the Store copy too, through its package's startup task.
+- CLIs list their models on the first try more often: they start one at a time instead of all at once, a program that does not answer is asked once more, and starting other programs waits until the lists are in. Settings shows what is happening and for how long, and keeps showing the models from last time until a program answers, so a slow start never empties the list.
+- Settings, Providers (was API keys): pick a service (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek or xAI) and paste its key, or set up any API by its address, format, extra headers and model names, or any command-line program by its arguments and output. **Test** tries a key before you save it. Services are one entry each in a presets file, so adding one is one entry.
+- Settings cards fold away, and each provider's model list folds, the one you use starting open. Dendri remembers what you left open, and Settings search still finds and opens what is folded.
+- Less memory and processor use while idle: Dendri draws 10 frames a second resting in the edge and 30 while out and waiting, instead of the display's full rate. Its recognizer loads when the prompt bar opens instead of at start, unless the wake phrase is on, and it and Dendri's voice are let go after 10 unused minutes. The speech models' worker threads sleep between pieces instead of spinning.
+- Each tag can send the MSIX to the Store as a new submission once the Store access secrets are set; until then the release says what is missing and skips that step.
+
 ## 0.1.0
 
 - No caps: the command time limit and steps per task are gone from Settings, so a task takes as many steps and a command as long as it needs. Stopping Dendri (Stop, `Esc` twice, the stop shortcut or your own mouse) still stops a running command and everything it started. Replies are read out whole instead of stopping at "The rest is on screen."

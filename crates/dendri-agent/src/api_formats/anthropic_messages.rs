@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::api::{
     check, join, ApiFormat, ApiFormatEntry, Completion, Endpoint, ToolCall, ToolDefinition, Turn,
+    WithUserHeaders,
 };
 use crate::provider::ModelInfo;
 use crate::AgentError;
@@ -109,6 +110,7 @@ impl ApiFormat for AnthropicMessages {
             .get(join(&endpoint.base_url, "v1/models"))
             .header("x-api-key", &endpoint.key)
             .header("anthropic-version", API_VERSION)
+            .with_user_headers(endpoint)
             .send()
             .await?;
         let body: Value = check(SERVICE, response).await?.json().await?;
@@ -157,6 +159,7 @@ impl ApiFormat for AnthropicMessages {
             .post(join(&endpoint.base_url, "v1/messages"))
             .header("x-api-key", &endpoint.key)
             .header("anthropic-version", API_VERSION)
+            .with_user_headers(endpoint)
             .json(&body)
             .send()
             .await?;

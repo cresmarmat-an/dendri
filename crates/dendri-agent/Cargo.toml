@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+toml.workspace = true
 
 getrandom.workspace = true
 async-trait.workspace = true
@@ -40,6 +41,3 @@ dendri-build.workspace = true
 [[bin]]
 name = "dendri-bridge"
 path = "src/bin/dendri-bridge.rs"
-
-[dev-dependencies]
-toml.workspace = true

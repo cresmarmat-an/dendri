@@ -4,7 +4,7 @@ use egui::{ComboBox, Slider, Ui};
 
 use crate::hearing_download::HearingState;
 use crate::narrator::{SpeakReplies, SpeechSettings, RATE_RANGE};
-use crate::page::{scratch, set_scratch, Command, Page, PageContext};
+use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
 use crate::widgets::{self, Tone};
 
 /// The installed voices, listed once per visit to the page because listing them is slow.
@@ -32,17 +32,23 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         found
     });
 
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Dendri's voice");
-        widgets::caption(
+    fold_card(
+        ui,
+        page,
+        "voice.dendri-s-voice",
+        "Dendri's voice",
+        "",
+        true,
+        |ui, page| {
+            widgets::caption(
             ui,
             look,
             "Dendri reads aloud everything it says as it comes in: answers, the questions it asks before acting and what went wrong. Code, tables and links stay on screen. Talk to it, press Esc twice or send something new to cut it off.",
         );
-        ui.add_space(look.theme.spacing.normal);
+            ui.add_space(look.theme.spacing.normal);
 
-        let mut when = speech.speak_replies;
-        widgets::setting_row(
+            let mut when = speech.speak_replies;
+            widgets::setting_row(
             ui,
             look,
             "Dendri replies with",
@@ -60,19 +66,20 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 )
             },
         );
-        if when != speech.speak_replies {
-            page.update::<SpeechSettings>(|settings| settings.speak_replies = when);
-        }
-        if speech.speak_replies == SpeakReplies::Never {
-            return;
-        }
-        voice_choice(ui, page, &speech, &installed);
-        delivery(ui, page, &speech);
-        ui.add_space(look.theme.spacing.tight);
-        if widgets::pill_button(ui, look, "Hear a sample", Some("mic"), Tone::Dark).clicked() {
-            page.command(Command::SpeakSample);
-        }
-    });
+            if when != speech.speak_replies {
+                page.update::<SpeechSettings>(|settings| settings.speak_replies = when);
+            }
+            if speech.speak_replies == SpeakReplies::Never {
+                return;
+            }
+            voice_choice(ui, page, &speech, &installed);
+            delivery(ui, page, &speech);
+            ui.add_space(look.theme.spacing.tight);
+            if widgets::pill_button(ui, look, "Hear a sample", Some("mic"), Tone::Dark).clicked() {
+                page.command(Command::SpeakSample);
+            }
+        },
+    );
     ui.add_space(look.theme.spacing.loose);
     hearing(ui, page);
 }
@@ -94,35 +101,42 @@ fn hearing(ui: &mut Ui, page: &mut PageContext<'_>) {
             "Dendri understands every language with its built-in recognizer, best in English. {name} hears the others much better. It's a {megabytes} MB download."
         ),
     };
-    widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, "Hearing");
-        ui.add_space(look.theme.spacing.normal);
-        widgets::setting_row(ui, look, "Better hearing in every language", &help, |ui| {
-            match state {
-                HearingState::Unavailable => {}
-                HearingState::Missing | HearingState::Failed(_) => {
-                    if widgets::pill_button(ui, look, "Download", None, Tone::Dark).clicked() {
-                        page.command(Command::DownloadHearing);
+    fold_card(
+        ui,
+        page,
+        "voice.hearing",
+        "Hearing",
+        "",
+        true,
+        |ui, page| {
+            ui.add_space(look.theme.spacing.normal);
+            widgets::setting_row(ui, look, "Better hearing in every language", &help, |ui| {
+                match state {
+                    HearingState::Unavailable => {}
+                    HearingState::Missing | HearingState::Failed(_) => {
+                        if widgets::pill_button(ui, look, "Download", None, Tone::Dark).clicked() {
+                            page.command(Command::DownloadHearing);
+                        }
+                    }
+                    HearingState::Downloading { done, total } => {
+                        let percent = done.saturating_mul(100) / total.max(1);
+                        if widgets::pill_button(ui, look, "Cancel", None, Tone::Raised).clicked() {
+                            page.command(Command::CancelHearing);
+                        }
+                        ui.label(format!("{percent}%"));
+                        // The progress only moves while the page is drawn again.
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(250));
+                    }
+                    HearingState::Ready => {
+                        if widgets::pill_button(ui, look, "Remove", None, Tone::Raised).clicked() {
+                            page.command(Command::RemoveHearing);
+                        }
                     }
                 }
-                HearingState::Downloading { done, total } => {
-                    let percent = done.saturating_mul(100) / total.max(1);
-                    if widgets::pill_button(ui, look, "Cancel", None, Tone::Raised).clicked() {
-                        page.command(Command::CancelHearing);
-                    }
-                    ui.label(format!("{percent}%"));
-                    // The progress only moves while the page is drawn again.
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(250));
-                }
-                HearingState::Ready => {
-                    if widgets::pill_button(ui, look, "Remove", None, Tone::Raised).clicked() {
-                        page.command(Command::RemoveHearing);
-                    }
-                }
-            }
-        });
-    });
+            });
+        },
+    );
 }
 
 fn voice_choice(

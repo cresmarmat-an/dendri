@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::api::{
     check, join, ApiFormat, ApiFormatEntry, Completion, Endpoint, ToolCall, ToolDefinition, Turn,
+    WithUserHeaders,
 };
 use crate::provider::ModelInfo;
 use crate::AgentError;
@@ -122,6 +123,7 @@ impl ApiFormat for OpenAiChat {
         let response = http
             .get(join(&endpoint.base_url, "models"))
             .bearer_auth(&endpoint.key)
+            .with_user_headers(endpoint)
             .send()
             .await?;
         let body: Value = check(SERVICE, response).await?.json().await?;
@@ -162,6 +164,7 @@ impl ApiFormat for OpenAiChat {
         let response = http
             .post(join(&endpoint.base_url, "chat/completions"))
             .bearer_auth(&endpoint.key)
+            .with_user_headers(endpoint)
             .json(&body)
             .send()
             .await?;

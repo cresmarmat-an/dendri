@@ -35,13 +35,29 @@ extract it, keep `dendri.exe`, `dendri-bridge.exe` and the `voice` folder togeth
 programs are not code-signed yet, so the first launch may show a Windows SmartScreen warning;
 choose More info, then Run anyway.
 
-The `.msix` file on each release is the Microsoft Store upload. It stays unsigned until the
-Store signs it, so Windows refuses to install it from a double-click with a certificate error
-such as `0x800B010A`. Use the zip until Dendri is in the Store.
+Dendri is also in the Microsoft Store, which installs and updates it for you. The `.msix` file
+on each release is the Store upload. It stays unsigned until the Store signs it, so Windows
+refuses to install it from a double-click with a certificate error such as `0x800B010A`.
+
+The Store copy runs as an MSIX package. Windows keeps a package's new files under AppData in
+the package's own folder and shows them at the usual place only to programs in the package,
+so the Store copy keeps its files in the package's real folder,
+`%LOCALAPPDATA%\Packages\CresmarMat-an.Dendri_depmq3va7j394\LocalCache`, where the CLIs it
+starts outside the package can read them too. It also copies `dendri-bridge.exe` there for
+the CLIs, because the install folder is closed to them and moves with every update.
+Settings, About shows the exact folders. CI installs every MSIX the way the Store does and
+checks that a CLI outside the package reaches Dendri's tools.
+
+Each tag also sends the MSIX to the Store as a new submission, once the release workflow has
+the Store's access: the secrets `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
+`AZURE_AD_APPLICATION_SECRET` and `SELLER_ID`, and `STORE_PRODUCT_ID` in
+`packaging/msix/identity.json`. Until then that step says what is missing and skips. The Store
+takes only a version higher than the last one, so every Store release needs a new version.
 
 ### If Dendri does not start
 
-Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`, and a
+Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`
+(the Store copy under the package's `LocalCache\Local` folder instead), and a
 failed start or a crash shows a message that points to it. Dendri draws with wgpu on Direct3D 12
 by default. When that cannot start, Dendri starts again with OpenGL and keeps that choice, and when
 the graphics driver crashes before Dendri draws anything, the next start uses OpenGL on its own.
@@ -59,13 +75,30 @@ as soon as your CLI or API offers it.
 | Claude | The [Claude Code](https://code.claude.com/docs) CLI (`claude`), signed in |
 | OpenAI | The [Codex](https://github.com/openai/codex) CLI (`codex`), signed in |
 | Gemini | The Antigravity CLI (`agy`), signed in. Dendri adds its own tools to the CLI's MCP config the first time, after backing the file up. A background run cannot ask you about the CLI's own file and terminal tools, so Dendri has the model use Dendri's tools instead, and names the tool if the CLI still stops for one |
-| Your own API key | An Anthropic key, or a key for any OpenAI-compatible API. Keys are kept in Windows Credential Manager |
+| Your own API key | In Settings, Providers: pick a service (Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek or xAI) and paste its key, or set up any API by its address, format, extra headers and model names. **Test** tries it before you save. Keys are kept in Windows Credential Manager |
+| Any other program | In Settings, Providers, Program: its name or path, its arguments (`{model}` becomes the chosen model and `{mcp_config}` an MCP config with Dendri's tools), its model names or the arguments that list them, and whether it answers in plain text or JSON lines. The request goes in on stdin |
 | Models on your PC | [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) running with its local server on. No key or account; the model list is read from the server, and Dendri runs the tools itself. A model must support tool calls to act on the screen |
 
 On first launch Dendri finds the CLIs you have installed and picks the first model one of them
 reports. A CLI that is missing gets an **Install** button that opens its download page, and
 one that is not signed in gets a **Sign in** button that opens it in a console. If a CLI is
 not on your `PATH`, set its location in Settings, Models.
+
+The CLIs are asked for their models one at a time, so several Node or Rust programs starting
+at once on a slow PC do not each miss the wait, and a program that does not answer is asked
+once more. While it is asked, Settings shows what it is doing and for how long, and until it
+answers it shows the models it listed last time, kept in `models.json` in Dendri's data folder,
+so a slow start never empties the list. Each provider's list folds away; the one you use starts
+open. Most Settings cards fold too, and Dendri remembers which ones you left open. Settings
+search still finds what is inside a folded card and opens it.
+
+Settings, General can start Dendri when you sign in to Windows. The zip build adds itself to
+your Run list, and the Store copy uses its package's startup task; Windows' own Startup apps
+page lists either one.
+
+While nobody uses it, Dendri draws less: 10 frames a second while it rests in the screen edge
+and 30 while it is out and waiting, instead of the display's full rate. Moving, listening,
+talking or answering still gets every frame.
 
 ## Control
 
@@ -137,7 +170,11 @@ Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri understand
 own offline recognizer, Whisper base (MIT), which ships in the `voice` folder and listens for
 every language Whisper knows, English best. **Better hearing in every language** in Settings,
 Voice downloads Whisper small (about 375 MB) from the release, checked against its SHA-256, which
-hears Filipino and other languages much better but takes longer to make out each pause. Each
+hears Filipino and other languages much better but takes longer to make out each pause. The
+recognizer loads as the prompt bar opens, so it is ready by the time you reach for the mic, and
+is let go after 10 minutes unused, unless the wake phrase is on; a shortcut pressed while it is
+unloaded waits for it to load first. Dendri's voice is let go the same way after 10 quiet
+minutes and loads again as a task starts. Each
 time you pause, what you said so far is understood and handed over. Settings, General can switch to the speech recognition built into Windows, which
 Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them

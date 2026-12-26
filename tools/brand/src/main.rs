@@ -23,7 +23,7 @@ fn main() -> Result<()> {
     for output in outputs::all() {
         let pixmap = raster::render(output.fill, output.width, output.height, &theme)?;
         write(
-            &root.join(output.path),
+            &root.join(&output.path),
             &pixmap.encode_png().context("encoding png")?,
         )?;
     }

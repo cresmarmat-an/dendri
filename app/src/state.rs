@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use dendri_agent::{
@@ -8,6 +10,7 @@ use dendri_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use crate::events::ListingStep;
 use crate::usage::Reported;
 
 /// A provider's live model list.
@@ -28,6 +31,37 @@ pub struct ProviderEntry {
     pub models: Models,
     /// Where to install it and how to sign in, for the setup buttons.
     pub help: ProviderHelp,
+    /// Where asking it for models stands, while it is being asked.
+    pub listing: Option<Listing>,
+    /** The models it listed last time it answered, even in an earlier run of
+    Dendri, so a slow or failed answer never empties the list. */
+    pub last_listed: Vec<ModelInfo>,
+}
+
+/// A provider tried from Settings > Providers before it is saved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderTest {
+    pub running: bool,
+    /// What it found, in words for the page, or why it failed.
+    pub result: Option<Result<String, String>>,
+}
+
+/// A step of asking for models, and when it began, for the seconds shown beside it.
+#[derive(Debug, Clone, Copy)]
+pub struct Listing {
+    pub step: ListingStep,
+    pub since: Instant,
+}
+
+impl ProviderEntry {
+    /// The models to offer: the fresh list, or the last one while there is none.
+    pub fn offered(&self) -> &[ModelInfo] {
+        match &self.models {
+            Models::Ready(models) => models,
+            Models::Loading | Models::Failed(_) => &self.last_listed,
+            Models::Unavailable => &[],
+        }
+    }
 }
 
 /// What every provider reported, kept for the model picker and settings.
@@ -39,9 +73,59 @@ pub struct ModelCatalog {
     pub usage: std::collections::BTreeMap<String, Reported>,
     /// Providers being asked for their usage limits now.
     pub checking: std::collections::BTreeSet<String>,
+    /// Each provider's last model list, by provider id, kept in `cache_file`.
+    last_listed: BTreeMap<String, Vec<ModelInfo>>,
+    cache_file: Option<PathBuf>,
 }
 
 impl ModelCatalog {
+    /// An empty catalog that keeps each provider's last model list in `file`.
+    pub fn with_cache(file: PathBuf) -> Self {
+        let last_listed = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            last_listed,
+            cache_file: Some(file),
+            ..Self::default()
+        }
+    }
+
+    fn save_cache(&self) {
+        let Some(file) = &self.cache_file else {
+            return;
+        };
+        let written = serde_json::to_vec_pretty(&self.last_listed)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(file, bytes));
+        if let Err(error) = written {
+            tracing::warn!(%error, file = %file.display(), "could not keep the model lists");
+        }
+    }
+
+    /** Whether a model program is still being asked for its models. Starting
+    another program for it meanwhile, to warm it up or check its usage, slowed
+    every one of them down on a slow PC. */
+    pub fn programs_listing(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.help.is_program && entry.models == Models::Loading)
+    }
+
+    /// Where asking `provider` for its models stands now.
+    pub fn set_listing(&mut self, generation: u64, provider: &str, step: ListingStep) {
+        if generation != self.generation {
+            return;
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == provider) {
+            entry.listing = Some(Listing {
+                step,
+                since: Instant::now(),
+            });
+        }
+    }
+
     /// Starts a fresh catalog for the given providers, all loading.
     pub fn reset(
         &mut self,
@@ -51,11 +135,13 @@ impl ModelCatalog {
         self.generation = generation;
         self.entries = providers
             .map(|(id, name, help)| ProviderEntry {
+                last_listed: self.last_listed.get(&id).cloned().unwrap_or_default(),
                 id,
                 name,
                 status: None,
                 models: Models::Loading,
                 help,
+                listing: None,
             })
             .collect();
     }
@@ -67,6 +153,7 @@ impl ModelCatalog {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == provider) {
             if matches!(status, ProviderStatus::Missing { .. }) {
                 entry.models = Models::Unavailable;
+                entry.listing = None;
             }
             entry.status = Some(status);
         }
@@ -113,22 +200,30 @@ impl ModelCatalog {
         if generation != self.generation {
             return;
         }
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == provider) {
-            entry.models = match result {
-                Ok(models) => Models::Ready(models),
-                Err(error) => Models::Failed(error),
-            };
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == provider) else {
+            return;
+        };
+        entry.listing = None;
+        entry.models = match result {
+            Ok(models) => Models::Ready(models),
+            Err(error) => Models::Failed(error),
+        };
+        if let Models::Ready(models) = &entry.models {
+            if !models.is_empty() && self.last_listed.get(provider) != Some(models) {
+                entry.last_listed = models.clone();
+                self.last_listed.insert(provider.to_owned(), models.clone());
+                self.save_cache();
+            }
         }
     }
 
     /// The first model any provider listed, in provider order.
     pub fn first_model(&self) -> Option<crate::picker::Choice> {
-        self.entries.iter().find_map(|entry| match &entry.models {
-            Models::Ready(models) => models.first().map(|model| crate::picker::Choice {
+        self.entries.iter().find_map(|entry| {
+            entry.offered().first().map(|model| crate::picker::Choice {
                 provider: entry.id.clone(),
                 model: model.id.clone(),
-            }),
-            _ => None,
+            })
         })
     }
 }

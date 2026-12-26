@@ -14,7 +14,7 @@ use crate::usage::{UsageReading, UsageSource};
 use crate::AgentError;
 
 /// A model as its provider reported it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelInfo {
     pub id: String,
     pub label: String,
@@ -183,8 +183,8 @@ pub trait Provider: Send + Sync {
 pub struct ProviderContext {
     pub settings: AgentSettings,
     pub paths: AppPaths,
-    /// The `dendri-bridge` program CLIs start to reach Dendri's tools.
-    pub bridge_program: PathBuf,
+    /// How CLIs start `dendri-bridge` to reach Dendri's tools.
+    pub bridge: crate::bridge::BridgeCommand,
     pub executor: Executor,
     pub formats: Arc<Vec<ApiFormatEntry>>,
     pub http: reqwest::Client,

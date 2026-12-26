@@ -37,6 +37,54 @@ struct Target {
     shown: Option<(String, f64)>,
 }
 
+/** A look into a folded section for the setting a search result asked for,
+without showing or recording anything. */
+#[derive(Debug, Clone, Default)]
+struct Probe {
+    title: Option<String>,
+    found: bool,
+}
+
+fn probe_id() -> Id {
+    Id::unique("dendri-settings-search-probe")
+}
+
+/// Whether a page is being drawn for the index now, so folded sections draw their content too.
+pub fn recording(ui: &Ui) -> bool {
+    ui.data(|data| {
+        data.get_temp::<Recording>(recording_id())
+            .is_some_and(|recording| recording.page.is_some())
+    })
+}
+
+/// The setting a search result asked to show, until it has been shown.
+pub fn pending_target(ui: &Ui) -> Option<String> {
+    ui.data(|data| {
+        data.get_temp::<Target>(target_id())
+            .and_then(|target| target.title)
+    })
+}
+
+/** Whether `body` draws the setting a search result is waiting for. It is drawn
+where nothing shows and nothing is recorded, so a folded section can open
+itself when the setting is inside it. */
+pub fn holds_target(ui: &mut Ui, target: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    ui.data_mut(|data| {
+        *data.get_temp_mut_or_default::<Probe>(probe_id()) = Probe {
+            title: Some(target.to_owned()),
+            found: false,
+        };
+    });
+    body(&mut hidden_child(ui));
+    ui.data_mut(|data| std::mem::take(data.get_temp_mut_or_default::<Probe>(probe_id())))
+        .found
+}
+
+/// A child of `ui` that draws nothing and takes no room, for content that is folded away.
+pub fn hidden_child(ui: &mut Ui) -> Ui {
+    ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()).invisible())
+}
+
 fn recording_id() -> Id {
     Id::unique("dendri-settings-search-recording")
 }
@@ -64,6 +112,19 @@ pub fn finish_recording(ui: &Ui) -> Vec<Entry> {
 /** Reports a heading or setting drawn at `rect`. Returns how strongly it
 should glow, 0 to 1, when a search result just opened it. */
 pub fn note(ui: &Ui, title: &str, detail: &str, rect: Rect) -> f32 {
+    let probing = ui.data_mut(|data| {
+        let probe = data.get_temp_mut_or_default::<Probe>(probe_id());
+        let Some(wanted) = &probe.title else {
+            return false;
+        };
+        if wanted == title {
+            probe.found = true;
+        }
+        true
+    });
+    if probing {
+        return 0.0;
+    }
     ui.data_mut(|data| {
         let recording = data.get_temp_mut_or_default::<Recording>(recording_id());
         if let Some(page) = recording.page {

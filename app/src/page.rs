@@ -41,6 +41,10 @@ pub enum Command {
     RemoveHearing,
     /// Sends a saved workflow's request, its blanks filled in.
     RunWorkflow(String),
+    /// Tries a key profile with this key, without saving either.
+    TestProvider(Box<(dendri_agent::ByokProfile, String)>),
+    /// Clears the last test's result, such as when the form changes.
+    ForgetProviderTest,
     Quit,
 }
 
@@ -60,6 +64,8 @@ pub struct PageContext<'a> {
     pub hearing: &'a crate::hearing_download::HearingDownload,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.
     pub bridge_error: Option<&'a str>,
+    /// The last test of a provider from Settings > Providers, if there was one.
+    pub provider_test: Option<&'a crate::state::ProviderTest>,
     pub commands: &'a mut Vec<Command>,
     /// A message for the user, shown at the bottom of the settings window.
     pub notice: &'a mut Option<String>,
@@ -104,6 +110,48 @@ pub fn all() -> &'static [Page] {
         pages.sort_by_key(|page| (page.order, page.id));
         pages
     })
+}
+
+/** A card whose heading folds it open or shut, remembering how the user left
+it. `key` names it in the settings file; `open_at_first` is how it starts
+until the user changes it. */
+pub fn fold_card<R>(
+    ui: &mut Ui,
+    page: &mut PageContext<'_>,
+    key: &str,
+    title: &str,
+    detail: &str,
+    open_at_first: bool,
+    body: impl FnOnce(&mut Ui, &mut PageContext<'_>) -> R,
+) -> Option<R> {
+    let look = page.look;
+    let open = page
+        .get::<crate::ui_settings::UiSettings>()
+        .folds
+        .get(key)
+        .copied()
+        .unwrap_or(open_at_first);
+    let (flip, inner) = crate::widgets::card(ui, look, |ui| {
+        crate::widgets::fold(
+            ui,
+            look,
+            crate::widgets::FoldHeading {
+                kind: crate::widgets::FoldKind::Section,
+                title,
+                detail,
+                open,
+            },
+            |_| {},
+            |ui| body(ui, page),
+        )
+    })
+    .inner;
+    if flip {
+        page.update::<crate::ui_settings::UiSettings>(|settings| {
+            settings.folds.insert(key.to_owned(), !open);
+        });
+    }
+    inner
 }
 
 /// Per-page scratch state, such as a half-filled form, kept in egui's memory.

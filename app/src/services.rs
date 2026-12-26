@@ -4,12 +4,12 @@
     never blocks on any of it; results come back as `UiEvent`s.
 */
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use dendri_agent::bridge::BridgeServer;
+use dendri_agent::bridge::{write_mcp_config, BridgeCommand, BridgeServer, SERVER_NAME};
 use dendri_agent::quick::{self, Quick};
 use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
@@ -19,11 +19,14 @@ use dendri_core::AppPaths;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{Notifier, UiApproval, UiEvent};
+use crate::events::{ListingStep, Notifier, UiApproval, UiEvent};
 use crate::hearing_download::HearingDownload;
 
 /// Worker threads for provider calls and the bridge. Most of the time they sleep on I/O.
 const WORKER_THREADS: usize = 2;
+/** How many times a program is asked for its models. A first start after
+sign-in or on a cold disk can miss the wait; the next one is warm. */
+const LIST_ATTEMPTS: u32 = 2;
 /// How long a finished run waits for its last events to reach the UI.
 const EVENT_DRAIN: Duration = Duration::from_secs(2);
 
@@ -45,6 +48,10 @@ pub struct Services {
     providers: Vec<Arc<dyn Provider>>,
     notifier: Notifier,
     generation: u64,
+    /** Lets one model program start at a time. Several Node or Rust programs
+    starting together on a slow PC, while Dendri loads its own models, each took
+    longer than the wait for an answer, so the first look often came back empty. */
+    program_starts: Arc<tokio::sync::Semaphore>,
     /// Notes about the user, shared with the `remember` tool and the Memory page.
     pub memory: Memory,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed to start.
@@ -81,19 +88,22 @@ impl Services {
             .user_agent(concat!("Dendri/", env!("CARGO_PKG_VERSION")))
             .build()
             .context("could not set up HTTPS")?;
-        let bridge_program = bridge_program()?;
-        let bridge_error = bridge_error.or_else(|| {
-            (!bridge_program.exists()).then(|| {
-                format!(
-                    "{} is missing, so CLI models cannot use the computer. Keep it in the same folder as Dendri.",
-                    bridge_program.display()
-                )
-            })
-        });
+        let installed_bridge = bridge_program()?;
+        let (bridge_command, bridge_error) = if installed_bridge.exists() {
+            let command = bridge_command(&paths, installed_bridge);
+            (command, bridge_error)
+        } else {
+            let missing = format!(
+                "{} is missing, so CLI models cannot use the computer. Keep it in the same folder as Dendri.",
+                installed_bridge.display()
+            );
+            let command = BridgeCommand::new(installed_bridge, &paths.bridge_file());
+            (command, bridge_error.or(Some(missing)))
+        };
         let context = ProviderContext {
             settings: agent,
             paths,
-            bridge_program,
+            bridge: bridge_command,
             executor: executor.clone(),
             formats: Arc::new(dendri_agent::api_formats()),
             http,
@@ -107,6 +117,7 @@ impl Services {
             providers,
             notifier,
             generation: 0,
+            program_starts: Arc::new(tokio::sync::Semaphore::new(1)),
             memory,
             bridge_error,
         })
@@ -138,8 +149,24 @@ impl Services {
     fn load(&self, provider: Arc<dyn Provider>) {
         let notifier = self.notifier.clone();
         let generation = self.generation;
+        let starts = Arc::clone(&self.program_starts);
         self.runtime.spawn(async move {
             let id = provider.id();
+            let progress = |step| {
+                notifier.send(UiEvent::Listing {
+                    generation,
+                    provider: id.clone(),
+                    step,
+                })
+            };
+            // HTTP providers answer in parallel; programs take turns starting.
+            let _turn = if provider.help().is_program {
+                progress(ListingStep::Queued);
+                starts.acquire_owned().await.ok()
+            } else {
+                None
+            };
+            progress(ListingStep::Asking { attempt: 1 });
             let status = provider.status().await;
             let missing = matches!(status, ProviderStatus::Missing { .. });
             notifier.send(UiEvent::Status {
@@ -150,7 +177,20 @@ impl Services {
             if missing {
                 return;
             }
-            let result = provider.models().await.map_err(|error| error.to_string());
+            let mut result = provider.models().await;
+            for attempt in 2..=LIST_ATTEMPTS {
+                let Err(error) = &result else { break };
+                if !provider.help().is_program {
+                    break;
+                }
+                tracing::warn!(provider = %id, attempt, %error, "asking for models again");
+                progress(ListingStep::Asking { attempt });
+                result = provider.models().await;
+            }
+            let result = result.map_err(|error| error.to_string());
+            if let Err(error) = &result {
+                tracing::warn!(provider = %id, %error, "could not list models");
+            }
             notifier.send(UiEvent::Models {
                 generation,
                 provider: id,
@@ -203,6 +243,25 @@ impl Services {
     /// Tells tool calls whether the user is still speaking, so actions wait for the rest.
     pub fn set_talking(&self, talking: bool) {
         self.executor.set_talking(talking);
+    }
+
+    /** Tries a key profile with `key` in the background; what it found comes
+    back as `UiEvent::ProviderTested`. Nothing is saved. */
+    pub fn test_provider(&self, profile: dendri_agent::ByokProfile, key: String) {
+        let notifier = self.notifier.clone();
+        let http = self.context.http.clone();
+        let formats = Arc::clone(&self.context.formats);
+        self.runtime.spawn(async move {
+            let found = dendri_agent::profiles::test_profile(&http, &formats, &profile, &key)
+                .await
+                .map(|found| match found.answered_by {
+                    Some(model) => format!("It works: {model} answered."),
+                    None if found.models == 1 => "It works and lists 1 model.".to_owned(),
+                    None => format!("It works and lists {} models.", found.models),
+                })
+                .map_err(|error| format!("It did not work: {error}"));
+            notifier.send(UiEvent::ProviderTested(found));
+        });
     }
 
     /// Downloads the larger recognizer in the background, unless it is under way or done.
@@ -379,6 +438,57 @@ impl RunTiming {
 /// `what` the first time `seen` is false, and marks it seen.
 fn first_time(seen: &mut bool, what: &'static str) -> Option<&'static str> {
     (!std::mem::replace(seen, true)).then_some(what)
+}
+
+/** How CLIs start the bridge, written out once so a CLI, and the Store check,
+read it from the MCP config. From a package, such as the Store copy, the
+bridge is first copied out of the install folder: CLIs run outside the
+package, and that folder is locked to them and moves with every update. */
+fn bridge_command(paths: &AppPaths, installed: PathBuf) -> BridgeCommand {
+    let program = if dendri_core::in_package() {
+        match copy_bridge_out(paths, &installed) {
+            Ok(copy) => copy,
+            Err(error) => {
+                tracing::warn!(%error, "could not copy dendri-bridge out of the package; CLIs get the packaged one");
+                installed
+            }
+        }
+    } else {
+        installed
+    };
+    let command = BridgeCommand::new(program, &paths.bridge_file());
+    match write_mcp_config(&paths.mcp_config_file(), SERVER_NAME, &command) {
+        Ok(()) => tracing::info!(
+            program = %command.program.display(),
+            config = %paths.mcp_config_file().display(),
+            "CLIs reach Dendri's tools through this bridge"
+        ),
+        Err(error) => tracing::warn!(%error, "could not write the MCP config for CLIs"),
+    }
+    command
+}
+
+/** Copies the packaged bridge to a folder of this version's own under Dendri's
+data folder, unless an identical copy is there, and removes copies left by
+other versions. Returns the copy's path. */
+fn copy_bridge_out(paths: &AppPaths, installed: &Path) -> std::io::Result<PathBuf> {
+    let root = paths.bridge_copy_dir();
+    let folder = root.join(env!("CARGO_PKG_VERSION"));
+    let copy = folder.join(installed.file_name().unwrap_or_default());
+    let wanted = std::fs::read(installed)?;
+    if std::fs::read(&copy).ok().as_deref() != Some(wanted.as_slice()) {
+        std::fs::create_dir_all(&folder)?;
+        let partial = copy.with_extension("partial");
+        std::fs::write(&partial, &wanted)?;
+        std::fs::rename(&partial, &copy)?;
+    }
+    for entry in std::fs::read_dir(&root)?.flatten() {
+        if entry.path() != folder {
+            // A copy still running for an old CLI cannot be removed yet; the next start tries again.
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(copy)
 }
 
 /// The `dendri-bridge` program, installed next to the app.

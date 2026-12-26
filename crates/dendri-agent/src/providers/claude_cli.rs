@@ -16,7 +16,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::bridge::SERVER_NAME;
+use crate::bridge::{write_mcp_config, BridgeCommand, SERVER_NAME};
 use crate::cli::{self, Flow, Session, WarmSlot, LIST_TIMEOUT};
 use crate::executor::Executor;
 use crate::prompt::{system_prompt, with_notes};
@@ -49,7 +49,8 @@ pub fn register() -> ProviderFactory {
 struct ClaudeCli {
     settings: AgentSettings,
     runtime: PathBuf,
-    bridge: PathBuf,
+    mcp_config: PathBuf,
+    bridge: BridgeCommand,
     executor: Executor,
     /// The CLI started ahead of time for the next request, if any.
     warm: WarmSlot,
@@ -60,7 +61,8 @@ impl ClaudeCli {
         Self {
             settings: context.settings.clone(),
             runtime: context.paths.runtime_dir(),
-            bridge: context.bridge_program.clone(),
+            mcp_config: context.paths.mcp_config_file(),
+            bridge: context.bridge.clone(),
             executor: context.executor.clone(),
             warm: WarmSlot::new(WARM_FOR),
         }
@@ -75,10 +77,8 @@ impl ClaudeCli {
     that fit the request. */
     fn write_run_files(&self) -> Result<(PathBuf, PathBuf), AgentError> {
         std::fs::create_dir_all(&self.runtime)?;
-        let mcp = self.runtime.join("claude-mcp.json");
-        let config =
-            json!({ "mcpServers": { SERVER_NAME: { "command": self.bridge, "args": [] } } });
-        std::fs::write(&mcp, serde_json::to_vec_pretty(&config)?)?;
+        let mcp = self.mcp_config.clone();
+        write_mcp_config(&mcp, SERVER_NAME, &self.bridge)?;
         let prompt = self.runtime.join("system-prompt.md");
         std::fs::write(
             &prompt,

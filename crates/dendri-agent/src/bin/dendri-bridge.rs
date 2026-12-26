@@ -13,14 +13,19 @@ use dendri_core::AppPaths;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let paths = match AppPaths::resolve() {
-        Ok(paths) => paths,
-        Err(error) => {
-            eprintln!("dendri-bridge: {error}");
-            return ExitCode::FAILURE;
-        }
+    // Dendri names its bridge.json; without that, the usual place is looked up.
+    let named = std::env::var_os(dendri_agent::bridge::BRIDGE_FILE_ENV);
+    let bridge_file = match dendri_agent::bridge::bridge_file_argument(std::env::args_os(), named) {
+        Some(file) => file,
+        None => match AppPaths::resolve() {
+            Ok(paths) => paths.bridge_file(),
+            Err(error) => {
+                eprintln!("dendri-bridge: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
     };
-    match dendri_agent::bridge::run_stdio(&paths.bridge_file()).await {
+    match dendri_agent::bridge::run_stdio(&bridge_file).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("dendri-bridge: {error}");

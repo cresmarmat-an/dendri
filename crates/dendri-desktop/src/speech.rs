@@ -44,6 +44,8 @@ with the choice it was loaded for. */
 static WHISPER: Mutex<Option<Loaded>> = Mutex::new(None);
 /// The folder of the larger recognizer the user downloaded, while it should be used.
 static LARGER: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// When Dendri's recognizer was last asked for, so it can be let go after a quiet spell.
+static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The recognizer that is loaded and the larger recognizer's folder it came from, if any.
 struct Loaded {
@@ -241,6 +243,30 @@ pub fn prepare_hearing() {
     }
 }
 
+/** Lets Dendri's recognizer go once nobody has asked for it for `quiet`,
+freeing the memory it holds: about 200 MB for Whisper base and much more for
+the larger model. It loads again the next time it is needed, which takes a
+moment. Returns true when it was let go. A recognizer in use is kept. */
+pub fn release_hearing_after(quiet: Duration) -> bool {
+    let idle = LAST_ASKED
+        .lock()
+        .ok()
+        .and_then(|asked| *asked)
+        .is_some_and(|asked| asked.elapsed() >= quiet);
+    if !idle {
+        return false;
+    }
+    // A listener holds the lock while it hears, so a busy recognizer is never dropped.
+    let Ok(mut slot) = WHISPER.try_lock() else {
+        return false;
+    };
+    let released = slot.take().is_some();
+    if released {
+        tracing::info!("let Dendri's hearing go after a quiet spell");
+    }
+    released
+}
+
 /** Has Dendri's own recognizer use the larger model in `dir`, or Whisper base
 with `None`. The change applies the next time it listens. */
 pub fn use_larger_hearing(dir: Option<PathBuf>) {
@@ -254,6 +280,9 @@ pub fn use_larger_hearing(dir: Option<PathBuf>) {
 choice; false when it cannot load. A larger model that fails to load falls
 back to Whisper base. */
 fn load_whisper(slot: &mut Option<Loaded>) -> bool {
+    if let Ok(mut asked) = LAST_ASKED.lock() {
+        *asked = Some(Instant::now());
+    }
     let larger = LARGER.lock().ok().and_then(|larger| larger.clone());
     if slot.as_ref().is_some_and(|loaded| loaded.larger == larger) {
         return true;

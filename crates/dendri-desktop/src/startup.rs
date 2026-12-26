@@ -3,26 +3,37 @@
     to the user's own Run list in the registry, the same place Windows' Startup
     apps page reads, so the user can also turn it off there. The Microsoft Store
     build runs in a package, whose registry writes Windows keeps to the package,
-    so there the choice is not offered.
+    so it uses the startup task its manifest declares instead, which the same
+    Startup apps page lists.
 */
 
 /// The name Dendri's entry has in the Run list.
 const ENTRY: &str = "Dendri";
 
+/// The startup task's id in the package manifest, `packaging/msix/AppxManifest.xml`.
+const TASK_ID: &str = "DendriStartup";
+
 /// Whether this copy of Dendri can start itself at sign-in.
 pub fn available() -> bool {
-    imp::available()
+    cfg!(windows)
 }
 
 /// Whether Dendri starts when the user signs in.
 pub fn enabled() -> bool {
-    imp::enabled(ENTRY)
+    if dendri_core::in_package() {
+        task::enabled(TASK_ID)
+    } else {
+        imp::enabled(ENTRY)
+    }
 }
 
 /// Starts this copy of Dendri at sign-in, or stops doing so.
 pub fn set_enabled(on: bool) -> Result<(), String> {
     if !available() {
         return Err("This copy of Dendri cannot start itself when you sign in.".into());
+    }
+    if dendri_core::in_package() {
+        return task::set_enabled(TASK_ID, on);
     }
     if on {
         let program = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -36,10 +47,7 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
 #[cfg(windows)]
 mod imp {
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, WIN32_ERROR,
-    };
-    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
@@ -47,14 +55,6 @@ mod imp {
 
     /// The user's own list of programs Windows starts at sign-in.
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-    pub fn available() -> bool {
-        let mut length = 0_u32;
-        // SAFETY: asks only for the length; no buffer is passed, so nothing is written but `length`.
-        let result = unsafe { GetCurrentPackageFullName(&mut length, None) };
-        // A packaged app is told its name needs a bigger buffer; any other answer means no package.
-        result != ERROR_INSUFFICIENT_BUFFER
-    }
 
     pub fn enabled(entry: &str) -> bool {
         let key = wide(RUN_KEY);
@@ -149,13 +149,62 @@ mod imp {
     }
 }
 
+/// The package's startup task, for the Store copy.
+#[cfg(windows)]
+mod task {
+    use windows::core::HSTRING;
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+
+    fn find(id: &str) -> windows::core::Result<StartupTask> {
+        StartupTask::GetAsync(&HSTRING::from(id))?.get()
+    }
+
+    pub fn enabled(id: &str) -> bool {
+        find(id).and_then(|task| task.State()).is_ok_and(|state| {
+            state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy
+        })
+    }
+
+    pub fn set_enabled(id: &str, on: bool) -> Result<(), String> {
+        let task = find(id).map_err(|error| {
+            format!("Could not find Dendri's startup task: {}", error.message())
+        })?;
+        if !on {
+            return task.Disable().map_err(|error| {
+                format!(
+                    "Could not stop Dendri starting at sign-in: {}",
+                    error.message()
+                )
+            });
+        }
+        let state = task
+            .RequestEnableAsync()
+            .and_then(|operation| operation.get())
+            .map_err(|error| format!("Could not start Dendri at sign-in: {}", error.message()))?;
+        match state {
+            StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
+            StartupTaskState::DisabledByUser => Err(
+                "Windows has this turned off. Turn Dendri on in Windows Settings > Apps > Startup."
+                    .into(),
+            ),
+            _ => Err("Your organization's policy keeps Dendri from starting at sign-in.".into()),
+        }
+    }
+}
+
 #[cfg(not(windows))]
-mod imp {
-    /// Starting at sign-in is a Windows feature for now.
-    pub fn available() -> bool {
+mod task {
+    pub fn enabled(_id: &str) -> bool {
         false
     }
 
+    pub fn set_enabled(_id: &str, _on: bool) -> Result<(), String> {
+        Err("Starting at sign-in works on Windows only.".into())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
     pub fn enabled(_entry: &str) -> bool {
         false
     }
@@ -176,7 +225,7 @@ mod tests {
     /// Adds and removes a test entry, leaving Dendri's own entry alone.
     #[test]
     fn an_entry_can_be_added_and_removed() {
-        if !imp::available() {
+        if dendri_core::in_package() {
             return;
         }
         let entry = "DendriStartupTest";

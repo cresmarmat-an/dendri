@@ -811,6 +811,137 @@ pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
     found_glow(ui, look, background, response.rect, glow);
 }
 
+/// How prominent a fold's heading is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldKind {
+    /// A section heading, which settings search finds.
+    Section,
+    /// A smaller line over a list, such as a provider's models, which search skips.
+    List,
+}
+
+/// What a fold's heading shows and whether the fold is open.
+pub struct FoldHeading<'a> {
+    pub kind: FoldKind,
+    pub title: &'a str,
+    pub detail: &'a str,
+    /// The state the caller keeps.
+    pub open: bool,
+}
+
+/** A heading that folds what is under it open or shut, with a chevron that
+turns as it opens. The whole row is the click target. The return says whether the
+caller's open state should flip.
+
+Folded content is still drawn where nothing shows while settings search
+builds its index, so search finds every setting inside, and a search result
+that points into a folded part opens it. */
+pub fn fold<R>(
+    ui: &mut Ui,
+    look: &Look,
+    heading: FoldHeading<'_>,
+    header_extra: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui) -> R,
+) -> (bool, Option<R>) {
+    let FoldHeading {
+        kind,
+        title,
+        detail,
+        open,
+    } = heading;
+    let background = ui.painter().add(Shape::Noop);
+    let title_size = match kind {
+        FoldKind::Section => look.theme.type_scale.title,
+        FoldKind::List => look.theme.type_scale.body,
+    };
+    // The words wrap beside whatever the caller puts on the right, so the row never widens the card.
+    let (left, _) = egui::Sides::new().shrink_left().wrap().show(
+        ui,
+        |ui| {
+            let chevron_size = Vec2::splat(title_size + 4.0);
+            let (chevron_rect, _) = ui.allocate_exact_size(chevron_size, Sense::hover());
+            let words = ui.vertical(|ui| {
+                let text = egui::RichText::new(title)
+                    .size(title_size)
+                    .color(look.ink());
+                ui.add(
+                    egui::Label::new(match kind {
+                        FoldKind::Section => text.strong(),
+                        FoldKind::List => text,
+                    })
+                    .wrap(),
+                );
+                if !detail.is_empty() {
+                    settings_search::note_caption(ui, detail);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(detail)
+                                .size(look.theme.type_scale.small + 0.5)
+                                .color(look.ink_soft()),
+                        )
+                        .wrap(),
+                    );
+                }
+            });
+            (chevron_rect, words.response.rect)
+        },
+        header_extra,
+    );
+    let row_rect = left.1.union(left.0);
+    let (chevron_rect, words_rect) = left;
+    let click = ui.interact(
+        row_rect,
+        ui.scope_id().with(("fold", title)),
+        Sense::click(),
+    );
+    let click = click.on_hover_cursor(CursorIcon::PointingHand);
+    let hover = look.ease(
+        ui.ctx(),
+        click.id.with("hover"),
+        click.hovered(),
+        look.theme.motion.fast,
+    );
+    let turned = look.ease(
+        ui.ctx(),
+        click.id.with("open"),
+        open,
+        look.theme.motion.normal,
+    );
+    icon::paint(
+        ui.painter(),
+        "chevron",
+        &IconFrame {
+            rect: chevron_rect,
+            color: look.ink_soft(),
+            accent: look.accent(),
+            hover,
+            press: 0.0,
+            active: turned,
+            time: look.clock(ui.ctx()),
+        },
+    );
+    if kind == FoldKind::Section {
+        let glow = settings_search::note(ui, title, detail, words_rect);
+        found_glow(ui, look, background, words_rect, glow);
+    }
+    let mut flip = click.clicked();
+    if open {
+        ui.add_space(look.theme.spacing.tight);
+        return (flip, Some(body(ui)));
+    }
+    if settings_search::recording(ui) {
+        body(&mut settings_search::hidden_child(ui));
+    } else if let Some(target) = settings_search::pending_target(ui) {
+        if settings_search::holds_target(ui, &target, |hidden| {
+            body(hidden);
+        }) {
+            flip = true;
+            ui.ctx().request_repaint();
+        }
+    }
+    (flip, None)
+}
+
 /// Secondary explanatory text that wraps. Search finds it with the heading above it.
 pub fn caption(ui: &mut Ui, look: &Look, text: impl Into<String>) {
     let text = text.into();

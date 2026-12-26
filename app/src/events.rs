@@ -7,6 +7,15 @@ use dendri_agent::{
 use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
 
+/// Where asking one provider for its models stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListingStep {
+    /// Waiting for another program to finish starting, so they do not start at once.
+    Queued,
+    /// Asking now; `attempt` counts from 1.
+    Asking { attempt: u32 },
+}
+
 /// Everything background work reports to the UI thread.
 pub enum UiEvent {
     /// The larger recognizer finished downloading, failed or was cancelled.
@@ -21,6 +30,14 @@ pub enum UiEvent {
         provider: String,
         result: Result<Vec<ModelInfo>, String>,
     },
+    /// Where asking a provider for its models stands, for the progress line in Settings.
+    Listing {
+        generation: u64,
+        provider: String,
+        step: ListingStep,
+    },
+    /// What trying a provider from Settings > Providers found, in words, or why it failed.
+    ProviderTested(Result<String, String>),
     /// A provider's usage limits as it reported them when asked, or why it could not be asked.
     Usage {
         provider: String,
