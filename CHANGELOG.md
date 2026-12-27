@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - Dendri draws anything on the screen: shapes, lines, arrows, curves, freehand outlines, words and pictures from your computer, several at once, each in its own color, thickness, size and fill. The small Dendri draws each stroke by hand. A drawing attached to a button lands exactly on it. "Make it bigger", "fill it light blue", "leave it there" and "erase the arrow" change what is there, `Esc` twice clears it, and a drawing that is not kept leaves when the window under it moves or scrolls.
 - A welcome on the first start: pick a look and a language, connect your AI, and choose **Ask me first** or **Full control**. New installs ask first until you choose; if you already use Dendri, nothing changes. Settings, About shows it again.

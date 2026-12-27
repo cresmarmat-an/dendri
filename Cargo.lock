@@ -1013,7 +1013,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "dendri"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "dendri-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "dendri-brand"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "dendri-core",
@@ -1082,11 +1082,11 @@ dependencies = [
 
 [[package]]
 name = "dendri-build"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "dendri-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dendri-build",
  "directories",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "dendri-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "dendri-core",
@@ -1117,14 +1117,14 @@ dependencies = [
 
 [[package]]
 name = "dendri-mascot"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dendri-core",
 ]
 
 [[package]]
 name = "dendri-voice"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "ort",
