@@ -41,6 +41,10 @@ const SENT: &[Fact] = &[
         detail: "Text you select and ask about, and files you drop on Dendri.",
     },
     Fact {
+        title: "What it looks up",
+        detail: "Only the parts of earlier tasks and notes that fit, when you ask about something from before. History turns this off.",
+    },
+    Fact {
         title: "What actions report",
         detail: "Results such as the output of a terminal command.",
     },
@@ -54,11 +58,11 @@ const KEPT: &[Fact] = &[
     },
     Fact {
         title: "Memory notes",
-        detail: "Short notes about how you like things done. Read, change or delete them in Memory.",
+        detail: "Short notes about how you like things done. Search, change or delete them in Memory.",
     },
     Fact {
         title: "History",
-        detail: "What you asked and what Dendri did for it. Read it, clear it or turn it off in History.",
+        detail: "What you asked and what Dendri did for it. Search it, clear it, turn it off or choose how long it stays in History.",
     },
     Fact {
         title: "Reminders",

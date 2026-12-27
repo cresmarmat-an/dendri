@@ -9,9 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use dendri_agent::archive::Archive;
 use dendri_agent::bridge::{write_mcp_config, BridgeCommand, BridgeServer, SERVER_NAME};
 use dendri_agent::drawing::Board;
 use dendri_agent::files::Handed;
+use dendri_agent::past::Past;
 use dendri_agent::plans::{PlannedTasks, Reminders};
 use dendri_agent::quick::{self, Quick};
 use dendri_agent::{
@@ -62,6 +64,8 @@ pub struct Services {
     pub reminders: Reminders,
     /// Tasks the model put on a schedule, for the app to keep.
     pub planned: PlannedTasks,
+    /// Earlier tasks, which the user may keep Dendri from looking at.
+    pub past: Past,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed to start.
     pub bridge_error: Option<String>,
 }
@@ -69,6 +73,8 @@ pub struct Services {
 impl Services {
     pub fn start(
         paths: AppPaths,
+        archive: &Archive,
+        look_up: bool,
         agent: AgentSettings,
         control: ControlSettings,
         notifier: Notifier,
@@ -80,10 +86,11 @@ impl Services {
             .build()
             .context("could not start the async runtime")?;
         let approval = Arc::new(UiApproval::new(notifier.clone()));
-        let memory = Memory::open(&paths.memory_file());
+        let memory = Memory::new(archive.clone());
         let handed = Handed::default();
         let reminders = Reminders::open(&paths.reminders_file());
         let planned = PlannedTasks::default();
+        let past = Past::new(archive, look_up);
         let executor = Executor::start(
             dendri_agent::tools(),
             approval,
@@ -95,6 +102,7 @@ impl Services {
                 handed: handed.clone(),
                 reminders: reminders.clone(),
                 planned: planned.clone(),
+                past: past.clone(),
             },
         )
         .context("could not get keyboard and mouse access")?;
@@ -145,6 +153,7 @@ impl Services {
             handed,
             reminders,
             planned,
+            past,
             bridge_error,
         })
     }

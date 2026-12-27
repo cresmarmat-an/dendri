@@ -72,6 +72,8 @@ pub struct PageContext<'a> {
     pub reminders: &'a dendri_agent::plans::Reminders,
     /// Every task Dendri worked on.
     pub activity: &'a crate::activity::Activity,
+    /// The file the notes, the conversation and the history are in.
+    pub saved: &'a crate::saved_data::SavedData,
     /// The larger recognizer and its download.
     pub hearing: &'a crate::hearing_download::HearingDownload,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.
@@ -177,6 +179,20 @@ pub fn scratch<T: Clone + Default + Send + Sync + 'static>(ui: &Ui, key: &str) -
 
 pub fn set_scratch<T: Clone + Send + Sync + 'static>(ui: &Ui, key: &str, value: T) {
     ui.data_mut(|data| data.insert_temp(egui::Id::unique(("page-scratch", key)), value));
+}
+
+/** A box to search a list with. What is typed is kept under `key` between
+frames, and returned. */
+pub fn search_field(ui: &mut Ui, look: &Look, key: &str, hint: &str) -> String {
+    let mut typed: String = scratch(ui, key);
+    let width = ui.available_width();
+    let edit = egui::TextEdit::singleline(&mut typed)
+        .hint_text(dendri_core::i18n::t(hint))
+        .desired_width(width);
+    if crate::widgets::text_field(ui, look, edit).changed() {
+        set_scratch(ui, key, typed.clone());
+    }
+    typed
 }
 
 #[cfg(test)]

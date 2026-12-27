@@ -1,41 +1,78 @@
 /*!
     What Dendri was asked and what it did: one record for each task, with every
     click, keystroke and command in it, kept on this computer for the History
-    page. Text that looks like a password, key or code is left out before
-    anything is written.
+    page and for when the user asks about something from before. Text that looks
+    like a password, key or code is left out before anything is written.
 */
 
 use std::cell::RefCell;
-use std::fs::OpenOptions;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
+use dendri_agent::archive::tasks::{Kept, Tasks, Wanted};
+use dendri_agent::archive::{Archive, ArchiveError};
 use dendri_agent::memory::looks_secret;
 use dendri_core::SettingsSection;
 use serde::{Deserialize, Serialize};
 
+pub use dendri_agent::archive::tasks::{Action, Ended, Source, Task as Record};
+
 use crate::state::{Conversation, Outcome, Step, StepState};
 
-/// Tasks kept; older ones make room.
-const MOST_KEPT: usize = 500;
-/// The file is tidied once it holds this many more than that.
-const SLACK: usize = 100;
 /// Longest text kept for one request, reply or action, in characters.
 const LONGEST_TEXT: usize = 2_000;
 /// Most actions kept for one task.
 const MOST_ACTIONS: usize = 200;
 
-/// Whether to keep a history.
+/// How long tasks stay in the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepFor {
+    #[default]
+    Always,
+    Year,
+    ThreeMonths,
+    Month,
+}
+
+impl KeepFor {
+    /// Every choice with its name, the longest first.
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Always, "Always"),
+        (Self::Year, "1 year"),
+        (Self::ThreeMonths, "3 months"),
+        (Self::Month, "1 month"),
+    ];
+
+    /// The moment tasks have to be newer than to stay, as of `now`; nothing when they all stay.
+    pub fn since(self, now: i64) -> Option<i64> {
+        const DAY: i64 = 24 * 60 * 60;
+        let days = match self {
+            Self::Always => return None,
+            Self::Year => 365,
+            Self::ThreeMonths => 91,
+            Self::Month => 31,
+        };
+        Some(now - days * DAY)
+    }
+}
+
+/// Whether to keep a history, how long, and whether Dendri may look things up in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActivitySettings {
     pub keep: bool,
+    pub keep_for: KeepFor,
+    pub look_up: bool,
 }
 
 impl Default for ActivitySettings {
     fn default() -> Self {
-        Self { keep: true }
+        Self {
+            keep: true,
+            keep_for: KeepFor::default(),
+            look_up: true,
+        }
     }
 }
 
@@ -43,89 +80,39 @@ impl SettingsSection for ActivitySettings {
     const KEY: &'static str = "history";
 }
 
-/// What started a task.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    #[default]
-    Asked,
-    Workflow,
-    Schedule,
-}
-
-/// How a task ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Ended {
-    Finished,
-    Stopped,
-    Failed,
-}
-
-/// One thing Dendri did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Action {
-    /// The tool's name, such as `click`.
-    pub tool: String,
-    /// What it did; nothing when the text looked like a secret.
-    pub what: Option<String>,
-    /// Why it did not work, when it did not.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problem: Option<String>,
-}
-
-/// One task. Texts are missing where they looked like a secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Record {
-    /// When it started, in seconds since 1970.
-    pub at: i64,
-    /// How long it took, in seconds.
-    pub took: u64,
-    #[serde(default)]
-    pub source: Source,
-    pub asked: Option<String>,
-    /// The model that worked on it.
-    pub model: String,
-    pub actions: Vec<Action>,
-    pub reply: Option<String>,
-    pub ended: Ended,
-}
-
-impl Record {
-    /// The record of the run that just ended in `conversation`.
-    pub fn of(
-        conversation: &Conversation,
-        asked: &str,
-        source: Source,
-        model: &str,
-        at: i64,
-        took: Duration,
-    ) -> Option<Self> {
-        let (outcome, _) = conversation.outcome?;
-        let reply = conversation
-            .error
-            .as_deref()
-            .unwrap_or(&conversation.reply)
-            .trim();
-        Some(Self {
-            at,
-            took: took.as_secs(),
-            source,
-            asked: safe(asked),
-            model: model.to_owned(),
-            actions: conversation
-                .steps()
-                .take(MOST_ACTIONS)
-                .map(action)
-                .collect(),
-            reply: safe(reply),
-            ended: match outcome {
-                Outcome::Finished => Ended::Finished,
-                Outcome::Stopped => Ended::Stopped,
-                Outcome::Failed => Ended::Failed,
-            },
-        })
-    }
+/// The record of the run that just ended in `conversation`.
+pub fn record_of(
+    conversation: &Conversation,
+    asked: &str,
+    source: Source,
+    model: &str,
+    at: i64,
+    took: Duration,
+) -> Option<Record> {
+    let (outcome, _) = conversation.outcome?;
+    let reply = conversation
+        .error
+        .as_deref()
+        .unwrap_or(&conversation.reply)
+        .trim();
+    Some(Record {
+        at,
+        took: took.as_secs(),
+        source,
+        asked: safe(asked),
+        model: model.to_owned(),
+        actions: conversation
+            .steps()
+            .take(MOST_ACTIONS)
+            .map(action)
+            .collect(),
+        reply: safe(reply),
+        ended: match outcome {
+            Outcome::Finished => Ended::Finished,
+            Outcome::Stopped => Ended::Stopped,
+            Outcome::Failed => Ended::Failed,
+        },
+    })
 }
 
 fn action(step: &Step) -> Action {
@@ -151,106 +138,113 @@ fn safe(text: &str) -> Option<String> {
     Some(kept)
 }
 
-/// Every task kept, oldest first, and the file they are in.
+/// What the History page shows: the newest tasks that fit, and how many fit.
 #[derive(Debug, Default)]
-struct Kept {
-    records: Vec<Record>,
-    file: Option<PathBuf>,
+pub struct Shown {
+    pub tasks: Vec<Kept>,
+    /// How many tasks fit, shown or not.
+    pub fitting: usize,
 }
 
-/// The history. Pages read and clear it through a shared reference, like Dendri's memory.
-#[derive(Debug, Default)]
-pub struct Activity(RefCell<Kept>);
+/// What was asked for last and the answer, until something changes.
+#[derive(Debug)]
+struct Last {
+    revision: u64,
+    words: String,
+    most: usize,
+    shown: Rc<Shown>,
+}
+
+/// The history. Pages read and change it through a shared reference, like Dendri's memory.
+pub struct Activity {
+    tasks: Tasks,
+    last: RefCell<Option<Last>>,
+}
 
 impl Activity {
-    /// Reads the history in `file`. A line that cannot be read is passed over.
-    pub fn open(file: &Path) -> Self {
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    tracing::warn!(%error, "could not read the history");
-                }
-                String::new()
-            }
-        };
-        let mut unreadable = 0;
-        let mut records: Vec<Record> = Vec::new();
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            match serde_json::from_str(line) {
-                Ok(record) => records.push(record),
-                Err(_) => unreadable += 1,
-            }
+    pub fn new(archive: Archive) -> Self {
+        Self {
+            tasks: Tasks::new(archive),
+            last: RefCell::default(),
         }
-        if unreadable > 0 {
-            tracing::warn!(unreadable, "some of the history could not be read");
-        }
-        Self(RefCell::new(Kept {
-            records,
-            file: Some(file.to_path_buf()),
-        }))
     }
 
-    /// The newest `most` tasks, newest first.
-    pub fn newest(&self, most: usize) -> Vec<Record> {
-        let kept = self.0.borrow();
-        kept.records.iter().rev().take(most).cloned().collect()
+    /** The newest `most` tasks that hold every word of `words`. A page asks for
+    this on every frame, so the archive is read only when something changed. */
+    pub fn shown(&self, words: &str, most: usize) -> Rc<Shown> {
+        let revision = self.tasks.revision();
+        let mut last = self.last.borrow_mut();
+        if let Some(last) = last
+            .as_ref()
+            .filter(|last| last.revision == revision && last.most == most && last.words == words)
+        {
+            return Rc::clone(&last.shown);
+        }
+        let shown = Rc::new(self.read(words, most).unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the history");
+            Shown::default()
+        }));
+        *last = Some(Last {
+            revision,
+            words: words.to_owned(),
+            most,
+            shown: Rc::clone(&shown),
+        });
+        shown
+    }
+
+    fn read(&self, words: &str, most: usize) -> Result<Shown, ArchiveError> {
+        let wanted = Wanted {
+            words: words.to_owned(),
+            ..Wanted::default()
+        };
+        Ok(Shown {
+            tasks: self.tasks.newest(&wanted, most)?,
+            fitting: self.tasks.count(words)?,
+        })
     }
 
     /// How many tasks are kept.
     pub fn len(&self) -> usize {
-        self.0.borrow().records.len()
+        self.tasks.count("").unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not count the tasks in the history");
+            0
+        })
     }
 
-    /// Adds a task at the end of the file.
-    pub fn add(&self, record: Record) -> io::Result<()> {
-        let mut kept = self.0.borrow_mut();
-        kept.records.push(record);
-        if kept.records.len() > MOST_KEPT + SLACK {
-            let extra = kept.records.len() - MOST_KEPT;
-            kept.records.drain(..extra);
-            return kept.rewrite();
-        }
-        let Some(file) = &kept.file else {
-            return Ok(());
-        };
-        let Some(newest) = kept.records.last() else {
-            return Ok(());
-        };
-        let mut line = serde_json::to_string(newest)?;
-        line.push('\n');
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(file)?
-            .write_all(line.as_bytes())
+    pub fn add(&self, record: &Record) -> Result<(), ArchiveError> {
+        self.tasks.add(record)
     }
 
-    /// Forgets every task, here and on disk.
-    pub fn clear(&self) -> io::Result<()> {
-        let mut kept = self.0.borrow_mut();
-        kept.records.clear();
-        match kept.file.as_deref().map(std::fs::remove_file) {
-            Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+    pub fn delete(&self, id: i64) -> Result<(), ArchiveError> {
+        self.tasks.delete(id)
     }
-}
 
-impl Kept {
-    /// Writes every record to a new file, then puts it in place, so a crash never loses the old one.
-    fn rewrite(&self) -> io::Result<()> {
-        let Some(file) = &self.file else {
-            return Ok(());
+    /// Forgets every task.
+    pub fn clear(&self) -> Result<(), ArchiveError> {
+        self.tasks.clear()
+    }
+
+    /// How many tasks `keep_for` leaves no room for.
+    pub fn too_old(&self, keep_for: KeepFor, now: i64) -> usize {
+        let Some(since) = keep_for.since(now) else {
+            return 0;
         };
-        let mut text = String::new();
-        for record in &self.records {
-            text.push_str(&serde_json::to_string(record)?);
-            text.push('\n');
+        self.tasks.count_before(since).unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not count older tasks");
+            0
+        })
+    }
+
+    /// Deletes the tasks `keep_for` leaves no room for.
+    pub fn tidy(&self, keep_for: KeepFor, now: i64) -> Result<(), ArchiveError> {
+        if let Some(since) = keep_for.since(now) {
+            let deleted = self.tasks.delete_before(since)?;
+            if deleted > 0 {
+                tracing::info!(deleted, "deleted older tasks from the history");
+            }
         }
-        let fresh = file.with_extension("new");
-        std::fs::write(&fresh, text)?;
-        std::fs::rename(&fresh, file)
+        Ok(())
     }
 }
 
@@ -274,12 +268,6 @@ mod tests {
         }
     }
 
-    fn file(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("dendri-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("the folder is made");
-        folder.join("history.jsonl")
-    }
-
     #[test]
     fn a_finished_run_becomes_a_record_without_its_secrets() {
         let mut conversation = Conversation::default();
@@ -300,7 +288,7 @@ mod tests {
             });
         }
         assert_eq!(
-            Record::of(
+            record_of(
                 &conversation,
                 "save it",
                 Source::Asked,
@@ -312,7 +300,7 @@ mod tests {
             "a run that has not ended has no record"
         );
         conversation.finish(Ok("Saved.".into()));
-        let record = Record::of(
+        let record = record_of(
             &conversation,
             "save it",
             Source::Workflow,
@@ -330,41 +318,51 @@ mod tests {
         assert_eq!(record.actions[2].problem.as_deref(), Some("Declined"));
     }
 
-    #[test]
-    fn history_lasts_across_starts_and_passes_over_a_damaged_line() {
-        let file = file("history-lasts");
-        let activity = Activity::open(&file);
-        assert_eq!(activity.len(), 0);
-        activity.add(record(1, "one")).expect("the task is kept");
-        activity.add(record(2, "two")).expect("the task is kept");
-        let mut text = std::fs::read_to_string(&file).expect("the file is there");
-        text.push_str("{\"at\": 3, cut short\n");
-        std::fs::write(&file, text).expect("the file is damaged");
+    fn activity() -> Activity {
+        Activity::new(Archive::in_memory().expect("an archive"))
+    }
 
-        let again = Activity::open(&file);
-        let newest = again.newest(10);
-        assert_eq!(newest.len(), 2);
-        assert_eq!(newest[0].asked.as_deref(), Some("two"));
-        assert_eq!(again.newest(1).len(), 1);
-        again.clear().expect("the history is cleared");
-        assert_eq!(again.len(), 0);
-        assert!(!file.exists());
-        again.clear().expect("clearing it twice is fine");
-        std::fs::remove_dir_all(file.parent().expect("a folder")).expect("the folder is removed");
+    fn asked(shown: &Shown) -> Vec<&str> {
+        shown
+            .tasks
+            .iter()
+            .filter_map(|kept| kept.task.asked.as_deref())
+            .collect()
     }
 
     #[test]
-    fn the_oldest_tasks_make_room() {
-        let file = file("history-room");
-        let activity = Activity::open(&file);
-        for at in 0..(MOST_KEPT + SLACK + 1) as i64 {
-            activity.add(record(at, "again")).expect("the task is kept");
+    fn the_page_sees_each_change_at_once() {
+        let activity = activity();
+        assert_eq!(activity.len(), 0);
+        for (at, name) in [(1, "open the map"), (2, "open Excel"), (3, "play jazz")] {
+            activity.add(&record(at, name)).expect("kept");
         }
-        assert_eq!(activity.len(), MOST_KEPT);
-        let again = Activity::open(&file);
-        assert_eq!(again.len(), MOST_KEPT);
-        assert_eq!(again.newest(1)[0].at, (MOST_KEPT + SLACK) as i64);
-        std::fs::remove_dir_all(file.parent().expect("a folder")).expect("the folder is removed");
+        let shown = activity.shown("open", 1);
+        assert_eq!(asked(&shown), ["open Excel"]);
+        assert_eq!((shown.fitting, activity.len()), (2, 3));
+        assert!(Rc::ptr_eq(&shown, &activity.shown("open", 1)));
+        activity.delete(shown.tasks[0].id).expect("deleted");
+        assert_eq!(asked(&activity.shown("open", 1)), ["open the map"]);
+        activity.clear().expect("cleared");
+        assert_eq!(activity.len(), 0);
+    }
+
+    #[test]
+    fn older_tasks_go_only_when_the_user_chose_so() {
+        const DAY: i64 = 24 * 60 * 60;
+        let now = 1_000 * DAY;
+        let activity = activity();
+        for (age, name) in [(400, "old"), (40, "newer"), (31, "a month"), (0, "now")] {
+            activity.add(&record(now - age * DAY, name)).expect("kept");
+        }
+        activity.tidy(KeepFor::Always, now).expect("nothing to do");
+        assert_eq!(activity.len(), 4);
+        assert_eq!(activity.too_old(KeepFor::Always, now), 0);
+        assert_eq!(activity.too_old(KeepFor::Month, now), 2);
+        activity.tidy(KeepFor::Year, now).expect("tidied");
+        assert_eq!(activity.len(), 3);
+        activity.tidy(KeepFor::Month, now).expect("tidied");
+        assert_eq!(asked(&activity.shown("", 9)), ["now", "a month"]);
     }
 
     #[test]

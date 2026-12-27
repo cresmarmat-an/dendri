@@ -32,6 +32,7 @@ pub fn text(page: &PageContext<'_>) -> String {
         checks.push(checkup::hearing(page.hearing));
         checks.extend(checkup::screens());
         checks.push(checkup::tools(page.bridge_error));
+        checks.push(checkup::saved_data(page.saved));
         checks
     });
     checks.retain(|check| !looks_secret(&check.detail));

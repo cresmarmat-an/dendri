@@ -315,9 +315,9 @@ summed up by your model into one short running summary, asked for in the backgro
 so no request waits on it, with no tools at all and quick thinking; until that summary exists, or
 if asking fails, they go as a digest of clipped lines that say how long ago each was. Either way
 requests stay fast and inside every program's limit however long you talk, and the new request
-always comes last and wins over anything older. The conversation is saved in `conversation.json` in Dendri's data
-folder, stays on this computer and goes only to the program answering the request. Turn it off
-with **Remember the conversation**. Facts Dendri should keep for good are memory notes, which
+always comes last and wins over anything older. The conversation is kept in Dendri's
+database on this computer, without anything that looks like a password, key or code, and goes only
+to the program answering the request. Turn it off with **Remember the conversation**. Facts Dendri should keep for good are memory notes, which
 Start fresh leaves alone.
 
 Every shortcut can be changed in Settings, General. If another app, or a copy of Dendri
@@ -359,14 +359,12 @@ paste wherever you need help.
 The longer you use Dendri, the better it knows how you work. When you tell it something lasting,
 such as the folder you keep invoices in or the browser you prefer, the model saves a one-line
 note. Before each request, the notes that fit it go along with it, so you don't have to say it
-again. Notes are kept in `memory.json` in Dendri's data folder on your computer; the ones that fit
-a request go to the AI you chose, with that request.
+again. There is no limit to how many notes it keeps, and a request never carries more than about
+1,500 characters of them. The ones that fit a request go to the AI you chose, with that request.
 
 A note never holds a password, key, code, card or account number, or what you said word for
-word; any note that looks like one is refused. Settings, Memory lists every note for you to edit
-or delete, has **Forget everything**, and has a switch to stop learning. The running conversation
-is a separate file, `conversation.json`, kept so follow-ups make sense; **Remember the
-conversation** in Settings, General turns that off and **Start fresh** deletes it.
+word; any note that looks like one is refused. Settings, Memory lists every note for you to
+search, edit or delete, has **Forget everything**, and has a switch to stop learning.
 
 ## Privacy
 
@@ -377,9 +375,23 @@ Privacy lists both, and [PRIVACY.md](PRIVACY.md) has every detail, file by file.
 ## History
 
 Settings, History shows every task: what you asked, each thing Dendri clicked, typed and ran for
-it, and how it ended, grouped by day. **Ask again** puts a request back in the box. It is kept in
-`history.jsonl` in Dendri's data folder, the newest 500 tasks, without any text that looks like a
-password, key or code. You can clear it or turn it off there.
+it, and how it ended, grouped by day. Search it by any word, and use **Ask again** to put a request
+back in the box. Text that looks like a password, key or code is left out. Tasks stay until you
+delete them, or for 1 year, 3 months or 1 month if you choose so; you can delete one, clear them all
+or turn the history off.
+
+Dendri can look there too. Ask "what was that file last month?" and it searches the history and its
+notes, and only the parts that fit your question go to your AI, at most about 4,000 characters. A
+switch on the same page turns that off.
+
+## Where it is kept
+
+The conversation, the notes and the history are in one SQLite database, `dendri.db`, in Dendri's
+data folder on your computer. Every word in it is indexed, so finding something from years ago takes
+no longer than finding something from today. Each change is written whole or not at all, also when
+the power goes out in the middle, and what you delete is overwritten in the file. The first start
+after an update from 0.1.1 or earlier copies `conversation.json` and `memory.json` into it and keeps
+the old files in the `backup` folder for 30 days.
 
 ## Reporting a problem
 

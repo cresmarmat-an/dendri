@@ -12,6 +12,7 @@ Dendri needs an AI model to work, and you choose which one in Settings > Models.
 - a list of the controls in the window you are using (their names and positions), read from Windows UI Automation;
 - the recent conversation, and an older part summed up in a few lines;
 - the memory notes that fit the request;
+- when you ask about something from before, the parts of earlier tasks and notes that fit your question, at most about 4,000 characters. Turn this off with Let Dendri look things up here in Settings > History;
 - text you selected and asked about, and the contents of files you dropped on Dendri;
 - the results of actions it took, such as the output of a terminal command.
 
@@ -36,9 +37,11 @@ If you turn on the wake phrase, the microphone stays open while it is on, and a 
 ## What Dendri keeps on your PC
 
 - **Settings** in `settings.toml`, in `%APPDATA%\Cresmar\Dendri\config`, including any workflows you save and when they run.
-- **The conversation** in `conversation.json`, in `%LOCALAPPDATA%\Cresmar\Dendri\data`. Start fresh in Settings > General deletes it, and you can turn off Remember the conversation.
-- **Memory notes** in `memory.json` in the same folder: short notes about how you like things done. Dendri refuses to keep passwords, keys, codes, card or account numbers, screenshots or what you said word for word. Settings > Memory lets you see, edit or delete every note, forget everything, or stop learning.
-- **History** in `history.jsonl` in the same folder: what you asked, what Dendri did for it step by step, when, and how it ended. Text that looks like a password, key or code is left out. Settings > History lets you read it, clear it or turn it off.
+- **Your saved data** in one database, `dendri.db`, in `%LOCALAPPDATA%\Cresmar\Dendri\data`. The next three are in it. What you delete is overwritten in the file, not only hidden.
+- **The conversation**, so follow-ups make sense. Text that looks like a password, key or code is used while Dendri is open and never written down. Start fresh in Settings > General deletes the conversation, and you can turn off Remember the conversation.
+- **Memory notes**: short notes about how you like things done. Dendri refuses to keep passwords, keys, codes, card or account numbers, screenshots or what you said word for word. Settings > Memory lets you search, edit or delete every note, forget everything, or stop learning.
+- **History**: what you asked, what Dendri did for it step by step, when, and how it ended. Text that looks like a password, key or code is left out. It stays until you delete it, unless you choose 1 year, 3 months or 1 month. Settings > History lets you search it, delete one task or all of them, or turn it off.
+- **A backup from an earlier version**, in the `backup` folder beside it. Dendri 0.1.1 and earlier kept the conversation and the notes in `conversation.json` and `memory.json`. Dendri copies them into the database and keeps the old files for 30 days. Start fresh deletes the first at once, and changing, deleting or forgetting notes deletes the second.
 - **Reminders** in `reminders.json` in the same folder, until they are done or you delete them.
 - **Logs** in `%LOCALAPPDATA%\Cresmar\Dendri\data\logs` (`dendri.log` and the one from the run before). They record what Dendri did, timings and errors, and, while the wake phrase is on, up to the first 60 characters of what it heard when checking for the phrase. Logs stay on your PC; they are shared only if you send them to someone yourself.
 - **API keys** in Windows Credential Manager, protected by your Windows account. Dendri does not write them to any file.

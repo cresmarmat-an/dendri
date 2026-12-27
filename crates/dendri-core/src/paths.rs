@@ -94,24 +94,29 @@ impl AppPaths {
         self.data_dir.join("bridge.json")
     }
 
-    /// What Dendri has learned about the user. Stays on this computer.
-    pub fn memory_file(&self) -> PathBuf {
+    /// The notes, the conversation and the history, in one database. Stays on this computer.
+    pub fn archive_file(&self) -> PathBuf {
+        self.data_dir.join("dendri.db")
+    }
+
+    /// Where 0.1.1 and earlier kept what Dendri learned about the user.
+    pub fn earlier_memory_file(&self) -> PathBuf {
         self.data_dir.join("memory.json")
+    }
+
+    /// Where 0.1.1 and earlier kept the running conversation.
+    pub fn earlier_conversation_file(&self) -> PathBuf {
+        self.data_dir.join("conversation.json")
+    }
+
+    /// Where files from earlier versions wait for a while after they were taken over.
+    pub fn backup_dir(&self) -> PathBuf {
+        self.data_dir.join("backup")
     }
 
     /// The model lists each provider last reported, shown while they are asked again.
     pub fn models_cache_file(&self) -> PathBuf {
         self.data_dir.join("models.json")
-    }
-
-    /// The running conversation with Dendri. Stays on this computer until the user starts fresh.
-    pub fn conversation_file(&self) -> PathBuf {
-        self.data_dir.join("conversation.json")
-    }
-
-    /// What Dendri was asked and did, one task a line. Stays on this computer.
-    pub fn activity_file(&self) -> PathBuf {
-        self.data_dir.join("history.jsonl")
     }
 
     /// The user's reminders. Stays on this computer.

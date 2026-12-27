@@ -52,6 +52,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     checks.push(checkup::hearing(page.hearing));
     checks.extend(cached(ui, "diagnostics-screen", checkup::screens));
     checks.push(checkup::tools(page.bridge_error));
+    checks.push(checkup::saved_data(page.saved));
     let mic = mic_check(ui);
 
     widgets::card(ui, look, |ui| {

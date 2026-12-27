@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
+use anyhow::Context as _;
 use chrono::{NaiveDateTime, TimeDelta};
 use dendri_agent::plans::{reminders::ReminderError, Reminder};
 use dendri_agent::{
@@ -22,7 +23,7 @@ use dendri_desktop::when;
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
-use crate::activity::{Activity, ActivitySettings, Record, Source};
+use crate::activity::{record_of, Activity, ActivitySettings, Source};
 use crate::agenda::{Agenda, Due, Next, Presence};
 use crate::alerts::{AlertAnswer, AlertSettings, Alerts};
 use crate::attachments::{self, Attachment};
@@ -37,6 +38,7 @@ use crate::page::{Command, PageContext};
 use crate::picker::Choice;
 use crate::pointer_layer::{LayerView, PointerLayer};
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
+use crate::saved_data::SavedData;
 use crate::services::{RunSpec, Services};
 use crate::settings_window::SettingsWindow;
 use crate::start_guard::StartGuard;
@@ -109,6 +111,8 @@ pub struct DendriApp {
     summarizing: bool,
     /// Every task and what Dendri did for it, for Settings, History.
     activity: Activity,
+    /// The file the notes, the conversation and the history are in.
+    saved: SavedData,
     /// The request of the run that is going, as the user put it.
     asked: String,
     /// What started the run that is going, and when.
@@ -214,8 +218,12 @@ impl DendriApp {
             dendri_desktop::speech::prepare_hearing();
         }
         hotkeys.apply(&shortcuts(&ui_settings));
+        let saved = SavedData::open(&paths).context("could not make room for saved data")?;
+        let kept: ActivitySettings = settings.get();
         let services = Services::start(
             paths.clone(),
+            &saved.archive,
+            kept.look_up,
             agent.clone(),
             paced(&control, &ui_settings),
             notifier.clone(),
@@ -225,8 +233,11 @@ impl DendriApp {
             "services started"
         );
         let dock = Dock::new(&ui_settings);
-        let history = History::open(&paths.conversation_file());
-        let activity = Activity::open(&paths.activity_file());
+        let history = History::new(saved.archive.clone());
+        let activity = Activity::new(saved.archive.clone());
+        if let Err(error) = activity.tidy(kept.keep_for, when::seconds_now()) {
+            tracing::warn!(%error, "could not delete older tasks from the history");
+        }
         let hearing = HearingDownload::new(
             paths.data_dir().join(HEARING_DIR),
             dendri_voice::VoiceConfig::built_in()
@@ -258,6 +269,7 @@ impl DendriApp {
             hearing,
             summarizing: false,
             activity,
+            saved,
             asked: String::new(),
             run_source: Source::Asked,
             run_started: (SystemTime::now(), Instant::now()),
@@ -323,6 +335,9 @@ impl DendriApp {
         self.agent = self.settings.get();
         self.control = self.settings.get();
         self.speech = self.settings.get();
+        self.services
+            .past
+            .allow(self.settings.get::<ActivitySettings>().look_up);
         if self.ui_settings.language != language {
             dendri_core::i18n::choose(&self.ui_settings.language);
             self.settings_window.forget_index();
@@ -610,14 +625,15 @@ impl DendriApp {
 
     /// Adds the run that just ended to the history, unless the user keeps none.
     fn keep_in_history(&mut self) {
-        if !self.settings.get::<ActivitySettings>().keep {
+        let kept: ActivitySettings = self.settings.get();
+        if !kept.keep {
             return;
         }
         let (at, since) = self.run_started;
         let at = at
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() as i64);
-        let record = Record::of(
+        let record = record_of(
             &self.conversation,
             &self.asked,
             self.run_source,
@@ -625,7 +641,14 @@ impl DendriApp {
             at,
             since.elapsed(),
         );
-        if let Some(Err(error)) = record.map(|record| self.activity.add(record)) {
+        let Some(record) = record else {
+            return;
+        };
+        let added = self
+            .activity
+            .add(&record)
+            .and_then(|()| self.activity.tidy(kept.keep_for, when::seconds_now()));
+        if let Err(error) = added {
             tracing::warn!(%error, "could not add to the history");
         }
     }
@@ -1503,6 +1526,7 @@ impl eframe::App for DendriApp {
                 memory: &self.services.memory,
                 history: &self.history,
                 activity: &self.activity,
+                saved: &self.saved,
                 reminders: &self.services.reminders,
                 hearing: &self.hearing,
                 commands: &mut self.commands,

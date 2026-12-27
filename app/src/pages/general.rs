@@ -118,6 +118,10 @@ fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) 
         page.update::<AgentSettings>(|settings| settings.remember_conversation = on);
     }
     let exchanges = page.history.exchanges();
+    if agent.remember_conversation && !on && exchanges > 0 {
+        // Off keeps no more of it; whether the rest goes too is the user's to say.
+        set_scratch(ui, CONFIRM_FRESH, true);
+    }
     let held = match exchanges {
         0 => t("Nothing yet.").to_owned(),
         1 => t("Dendri holds 1 exchange.").to_owned(),
@@ -129,7 +133,7 @@ fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) 
         look,
         "Start fresh",
         tr!(
-            "Forgets the whole conversation, here and on disk. Memory notes stay. {}",
+            "Forgets the whole conversation, here and on disk. Memory notes and the history stay. {}",
             held
         ),
         |ui| {
@@ -154,7 +158,10 @@ fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) 
     ui.horizontal(|ui| {
         if widgets::pill_button(ui, look, "Start fresh", Some("trash"), Tone::Danger).clicked() {
             set_scratch(ui, CONFIRM_FRESH, false);
-            page.history.clear();
+            if let Err(error) = page.history.clear() {
+                tracing::warn!(%error, "could not delete the conversation");
+                *page.notice = Some(tr!("The conversation could not be deleted: {}", error));
+            }
         }
         if widgets::pill_button(ui, look, "Keep it", Some("close"), Tone::Ghost).clicked() {
             set_scratch(ui, CONFIRM_FRESH, false);

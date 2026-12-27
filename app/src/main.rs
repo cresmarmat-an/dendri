@@ -32,6 +32,7 @@ mod picker;
 mod pointer_layer;
 mod prompt_bar;
 mod report;
+mod saved_data;
 mod services;
 mod settings_search;
 mod settings_window;
@@ -243,8 +244,9 @@ fn is_new_install(paths: &AppPaths) -> bool {
     ![
         paths.settings_file(),
         paths.models_cache_file(),
-        paths.conversation_file(),
-        paths.memory_file(),
+        paths.archive_file(),
+        paths.earlier_conversation_file(),
+        paths.earlier_memory_file(),
     ]
     .iter()
     .any(|file| file.exists())

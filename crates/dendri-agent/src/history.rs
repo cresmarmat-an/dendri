@@ -16,16 +16,22 @@
     always comes last and wins, so a week-old remark cannot steer a fresh
     command.
 
-    The conversation is kept in one file on this computer and goes nowhere
-    but to the program answering the request. Starting fresh deletes it.
-    Facts worth keeping for good belong in `memory`, not here.
+    The conversation is kept in the archive on this computer and goes nowhere
+    but to the program answering the request. Starting fresh deletes it. Text
+    that looks like a password, key or code is used while Dendri is open and
+    never written down. Facts worth keeping for good belong in `memory`, and
+    everything Dendri did in the archive's tasks, not here.
 */
 
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::{Connection, OptionalExtension};
+
 use serde::{Deserialize, Serialize};
+
+use crate::archive::{Archive, ArchiveError};
+use crate::memory::looks_secret;
 
 /// Most exchanges sent whole with each request.
 const WHOLE_TURNS: usize = 6;
@@ -41,6 +47,8 @@ const SAY_AGE_AFTER: u64 = 30 * 60;
 const SUMMARY_CHARS: usize = 1_200;
 /// Most characters of folded exchanges kept whole while they wait to be summed up.
 const PENDING_CHARS: usize = 40_000;
+/// What is written down in place of text that looks like a secret.
+const LEFT_OUT: &str = "(left out because it looked like a password, key or code)";
 /// What the model is asked to do with older exchanges.
 const SUMMARY_TASK: &str = "You keep a short running summary of an earlier conversation between a user and Dendri, an assistant that works on their computer. Update the summary with the newer exchanges below. Keep what a later request may refer back to: names, files, folders, apps, websites, decisions, the user's preferences and anything left unfinished. Drop small talk and step by step detail. Write plain sentences in the third person, at most 120 words, with no heading and no preamble. Reply with the summary only, and do not use any tool.";
 
@@ -101,10 +109,63 @@ impl HistoryFile {
         self.folded = self.folded.max(self.digest.len() as u64);
     }
 
+    /// The conversation as it is written down: without anything that looks like a secret.
+    fn to_keep(&self) -> Self {
+        let mut kept = self.clone();
+        let turns = kept
+            .turns
+            .iter_mut()
+            .chain(kept.pending.iter_mut().map(|pending| &mut pending.turn));
+        for turn in turns {
+            leave_out_secret(&mut turn.asked);
+            leave_out_secret(&mut turn.replied);
+        }
+        for line in &mut kept.digest {
+            leave_out_secret(&mut line.text);
+        }
+        kept.summary = kept.summary.filter(|summary| !looks_secret(&summary.text));
+        kept
+    }
+
     /// The highest folded exchange the summary covers, or 0 without one.
     fn summarized_through(&self) -> u64 {
         self.summary.as_ref().map_or(0, |summary| summary.through)
     }
+}
+
+fn leave_out_secret(text: &mut String) {
+    if looks_secret(text) {
+        LEFT_OUT.clone_into(text);
+    }
+}
+
+/// Copies the conversation of an earlier version into the archive; false when it cannot be read.
+pub(crate) fn take_in(connection: &Connection, text: &str) -> Result<bool, ArchiveError> {
+    let Ok(mut file) = serde_json::from_str::<HistoryFile>(text) else {
+        return Ok(false);
+    };
+    file.number_old_lines();
+    if load(connection)?.is_none() {
+        store(connection, &file)?;
+    }
+    Ok(true)
+}
+
+fn load(connection: &Connection) -> Result<Option<HistoryFile>, ArchiveError> {
+    let state: Option<String> = connection
+        .prepare_cached("SELECT state FROM conversation")?
+        .query_row([], |row| row.get(0))
+        .optional()?;
+    Ok(state
+        .map(|state| serde_json::from_str(&state))
+        .transpose()?)
+}
+
+fn store(connection: &Connection, file: &HistoryFile) -> Result<(), ArchiveError> {
+    connection
+        .prepare_cached("INSERT OR REPLACE INTO conversation (id, state) VALUES (1, ?1)")?
+        .execute([serde_json::to_string(&file.to_keep())?])?;
+    Ok(())
 }
 
 /**
@@ -120,57 +181,26 @@ pub struct SummaryJob {
 }
 
 struct State {
-    /// Empty for a conversation that is never saved, as in tests.
-    path: PathBuf,
+    archive: Archive,
     file: HistoryFile,
     /// Counts Start fresh, so a summary of a forgotten conversation is dropped.
     conversation: u64,
 }
 
-/// The conversation so far. Clones share one store.
+/// The conversation so far. Clones share it.
 #[derive(Clone)]
 pub struct History(Arc<Mutex<State>>);
 
 impl History {
-    /**
-        Opens the conversation saved at `path`. A missing file starts empty. A
-        file that does not parse is moved aside, so the next save cannot
-        overwrite what is in it.
-    */
-    pub fn open(path: &Path) -> Self {
-        let file = match std::fs::read_to_string(path) {
-            Ok(text) => match serde_json::from_str::<HistoryFile>(&text) {
-                Ok(mut file) => {
-                    file.number_old_lines();
-                    file
-                }
-                Err(error) => {
-                    let aside = path.with_extension("unreadable.json");
-                    tracing::warn!(%error, aside = %aside.display(), "conversation file is damaged; starting fresh");
-                    if let Err(error) = std::fs::rename(path, &aside) {
-                        tracing::warn!(%error, "could not move the damaged conversation file aside");
-                    }
-                    HistoryFile::default()
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HistoryFile::default(),
-            Err(error) => {
-                tracing::warn!(%error, "could not read the conversation; starting empty");
-                HistoryFile::default()
-            }
-        };
+    /// The conversation kept in `archive`, or an empty one.
+    pub fn new(archive: Archive) -> Self {
+        let file = archive.read(load).unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the conversation; starting empty");
+            None
+        });
         Self(Arc::new(Mutex::new(State {
-            path: path.to_owned(),
-            file,
-            conversation: 0,
-        })))
-    }
-
-    /// A conversation that lives only in this process, for tests.
-    pub fn in_memory() -> Self {
-        Self(Arc::new(Mutex::new(State {
-            path: PathBuf::new(),
-            file: HistoryFile::default(),
+            archive,
+            file: file.unwrap_or_default(),
             conversation: 0,
         })))
     }
@@ -198,22 +228,17 @@ impl History {
         state.save();
     }
 
-    /// Forgets the whole conversation and deletes its file.
-    pub fn clear(&self) {
+    /// Forgets the whole conversation, here and in the archive.
+    pub fn clear(&self) -> Result<(), ArchiveError> {
         let mut state = self.state();
+        state.archive.delete(|connection| {
+            connection.execute("DELETE FROM conversation", [])?;
+            Ok(())
+        })?;
+        state.archive.earlier().forget_conversation();
         state.file = HistoryFile::default();
         state.conversation += 1;
-        if state.path.as_os_str().is_empty() {
-            return;
-        }
-        match std::fs::remove_file(&state.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(%error, "could not delete the conversation file; emptying it");
-                state.save();
-            }
-        }
+        Ok(())
     }
 
     /// How many exchanges the conversation holds, whole or folded.
@@ -342,24 +367,11 @@ impl History {
 }
 
 impl State {
-    /// Writes the conversation through a temporary file, so a crash mid-save leaves the old one.
     fn save(&self) {
-        if self.path.as_os_str().is_empty() {
-            return;
-        }
-        let text = match serde_json::to_string_pretty(&self.file) {
-            Ok(text) => text,
-            Err(error) => {
-                tracing::warn!(%error, "could not save the conversation");
-                return;
-            }
-        };
-        let temporary = self.path.with_extension("tmp");
-        let saved =
-            std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, &self.path));
+        let saved = self
+            .archive
+            .delete(|connection| store(connection, &self.file));
         if let Err(error) = saved {
-            // The rename failed, so the temporary copy is only clutter.
-            let _ = std::fs::remove_file(&temporary);
             tracing::warn!(%error, "could not save the conversation");
         }
     }
@@ -460,7 +472,13 @@ fn ago(now: u64, at: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::test_support::Folder;
+    use crate::archive::EarlierFiles;
     use std::time::Duration;
+
+    fn history() -> History {
+        History::new(Archive::in_memory().expect("an archive"))
+    }
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
@@ -468,14 +486,14 @@ mod tests {
 
     #[test]
     fn a_first_request_goes_out_unchanged() {
-        let history = History::in_memory();
+        let history = history();
         assert_eq!(history.with_context("Open Notepad", at(0)), "Open Notepad");
         assert!(history.is_empty());
     }
 
     #[test]
     fn a_follow_up_carries_the_earlier_turns_in_order_and_the_request_last() {
-        let history = History::in_memory();
+        let history = history();
         history.remember("Open Notepad", "Notepad is open.", at(0));
         history.remember("Type hello", "Typed it.", at(10));
         let prompt = history.with_context("Now save it", at(20));
@@ -489,7 +507,7 @@ mod tests {
 
     #[test]
     fn older_turns_fold_into_a_dated_digest_and_the_newest_stay_whole() {
-        let history = History::in_memory();
+        let history = history();
         for index in 0..10u64 {
             history.remember(
                 &format!("ask {index}"),
@@ -511,7 +529,7 @@ mod tests {
 
     #[test]
     fn long_exchanges_are_folded_early_but_the_newest_always_goes_whole() {
-        let history = History::in_memory();
+        let history = history();
         let long = "word ".repeat(WHOLE_CHARS / 5);
         history.remember(&long, "ok", at(0));
         history.remember(&long, "ok", at(1));
@@ -539,38 +557,47 @@ mod tests {
 
     #[test]
     fn the_conversation_survives_a_restart_and_starting_fresh_deletes_it() {
-        let folder = std::env::temp_dir().join(format!("dendri-history-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("conversation.json");
-        let history = History::open(&path);
-        history.remember("Open Notepad", "Done.", at(0));
-        let reopened = History::open(&path);
+        let folder = Folder::new("history");
+        let open = || {
+            let file = folder.file("dendri.db");
+            History::new(Archive::open(&file, &EarlierFiles::none()).expect("the archive opens"))
+        };
+        open().remember("Open Notepad", "Done.", at(0));
+        let reopened = open();
         assert!(reopened
             .with_context("next", at(5))
             .contains("User: Open Notepad"));
-        reopened.clear();
+        assert!(folder.holds("Open Notepad"));
+        reopened.clear().expect("deleted");
         assert!(reopened.is_empty());
-        assert!(!path.exists());
-        assert!(History::open(&path).is_empty());
-        let _ = std::fs::remove_dir_all(&folder);
+        assert!(!folder.holds("Open Notepad"));
+        assert!(open().is_empty());
     }
 
     #[test]
-    fn a_damaged_file_is_set_aside_instead_of_overwritten() {
-        let folder =
-            std::env::temp_dir().join(format!("dendri-history-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("conversation.json");
-        std::fs::write(&path, "not json").unwrap();
-        let history = History::open(&path);
-        assert!(history.is_empty());
-        assert!(path.with_extension("unreadable.json").exists());
-        let _ = std::fs::remove_dir_all(&folder);
+    fn secrets_are_used_while_dendri_is_open_and_never_written_down() {
+        let folder = Folder::new("history-secret");
+        let file = folder.file("dendri.db");
+        let open = || {
+            History::new(Archive::open(&file, &EarlierFiles::none()).expect("the archive opens"))
+        };
+        let history = open();
+        let secret = "log in with password hunter2";
+        history.remember(secret, "You are in.", at(0));
+        assert!(history.with_context("next", at(5)).contains(secret));
+        for index in 0..10 {
+            history.remember(&format!("ask {index}"), "ok", at(index));
+        }
+        let job = history.summary_job().expect("some are folded");
+        history.apply_summary(&job, "The password is hunter2.", at(20));
+        assert!(!folder.holds("hunter2"));
+        let after = open().with_context("next", at(30));
+        assert!(after.contains("User: ask 9") && !after.contains("hunter2"));
     }
 
     /// A conversation with ten exchanges, the oldest four of them folded.
     fn folded_history() -> History {
-        let history = History::in_memory();
+        let history = history();
         for index in 0..10u64 {
             history.remember(
                 &format!("ask {index}"),
@@ -639,7 +666,7 @@ mod tests {
     fn a_summary_asked_before_starting_fresh_is_dropped() {
         let history = folded_history();
         let job = history.summary_job().unwrap();
-        history.clear();
+        history.clear().expect("deleted");
         history.apply_summary(&job, "Old things.", at(700));
         assert!(history.is_empty());
         assert_eq!(history.with_context("next", at(800)), "next");

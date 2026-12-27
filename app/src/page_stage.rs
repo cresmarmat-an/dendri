@@ -15,6 +15,7 @@ use crate::events::ListingStep;
 use crate::hearing_download::HearingDownload;
 use crate::look::Look;
 use crate::page::{Command, PageContext};
+use crate::saved_data::SavedData;
 use crate::software_render::SoftwareRenderer;
 use crate::state::{ModelCatalog, ProviderTest};
 use crate::workflows::{parts, Workflow, WorkflowSettings};
@@ -30,6 +31,7 @@ pub struct Stage {
     pub reminders: dendri_agent::plans::Reminders,
     history: dendri_agent::History,
     pub activity: Activity,
+    pub saved: SavedData,
     hearing: HearingDownload,
     provider_test: Option<ProviderTest>,
     pub commands: Vec<Command>,
@@ -41,6 +43,7 @@ impl Stage {
     pub fn new(name: &str, shade: Shade) -> Self {
         let folder =
             std::env::temp_dir().join(format!("dendri-stage-{name}-{}", std::process::id()));
+        let saved = SavedData::for_tests();
         Self {
             paths: AppPaths::at(
                 Path::new(
@@ -52,10 +55,11 @@ impl Stage {
             settings: SettingsStore::load(&folder.join("settings.toml"))
                 .expect("settings start empty"),
             catalog: ModelCatalog::default(),
-            memory: dendri_agent::Memory::in_memory(),
+            memory: dendri_agent::Memory::new(saved.archive.clone()),
             reminders: dendri_agent::plans::Reminders::default(),
-            history: dendri_agent::History::in_memory(),
-            activity: Activity::default(),
+            history: dendri_agent::History::new(saved.archive.clone()),
+            activity: Activity::new(saved.archive.clone()),
+            saved,
             hearing: HearingDownload::new(std::env::temp_dir(), None),
             provider_test: None,
             commands: Vec::new(),
@@ -167,7 +171,7 @@ impl Stage {
         ];
         for (ago, asked, source, ended, took) in records {
             self.activity
-                .add(Record {
+                .add(&Record {
                     at: now - ago,
                     took,
                     source,
@@ -197,6 +201,7 @@ impl Stage {
             memory: &self.memory,
             history: &self.history,
             activity: &self.activity,
+            saved: &self.saved,
             reminders: &self.reminders,
             hearing: &self.hearing,
             bridge_error: None,

@@ -15,6 +15,7 @@ use crate::drawing::{Board, Surface};
 use crate::files::Handed;
 use crate::mark::Locate;
 use crate::memory::Memory;
+use crate::past::Past;
 use crate::plans::{PlannedTasks, Reminders};
 use crate::provider::Glimpse;
 use crate::settings::{ControlMode, ControlSettings, AUTOMATION_ONLY_APPS};
@@ -107,6 +108,8 @@ pub struct ToolContext {
     pub reminders: Reminders,
     /// Tasks for later, on their way to the app.
     pub planned: PlannedTasks,
+    /// Earlier tasks, for the `search_past` tool.
+    pub past: Past,
     /// The run the current call belongs to; long tools stop when it is cancelled.
     pub run: tokio_util::sync::CancellationToken,
 }

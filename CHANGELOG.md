@@ -13,6 +13,8 @@
 - Workflows run by themselves on a schedule, such as "every Friday at 5, sort my Downloads". Dendri asks before each run unless you say not to; then it waits until you have left the computer alone for a minute. You can also write a workflow yourself.
 - Windows notifications when a long task ends or Dendri needs your yes while you are in another app, in Settings, General.
 - Settings, History shows every task, each thing Dendri did for it and how it ended. It stays on your computer, leaves out anything that looks like a password, key or code, and can be cleared or turned off.
+- Dendri remembers for good and finds it again. The conversation, your notes and the history are in one database on your computer with every word indexed, so notes and tasks no longer make room for newer ones. Ask "what was that file last month?" and Dendri looks it up; only the parts that fit your question go to your AI. Settings, History and Settings, Memory have a search, History deletes single tasks and keeps them always, for 1 year, 3 months or 1 month, and turning a switch off asks whether to delete what is there. What you delete is overwritten in the file. What 0.1.1 kept is copied over on the first start, with a backup for 30 days.
+- The conversation is saved without anything that looks like a password, key or code.
 - Settings, About has **Report a problem**: a report to copy, and the page on GitHub to paste it in. You can read it first, and Dendri sends nothing itself.
 - The icon fills its square: Dendri reaches from the top edge to the bottom one, without the shadow on the ground, at every size in the taskbar, Start, windows and the Store. Dendri on the screen keeps its shadow.
 - The tick shows on buttons such as **Yes** again, where only a gap was.

@@ -48,6 +48,11 @@ pub fn day(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// The time now in seconds since 1970.
+pub fn seconds_now() -> i64 {
+    Local::now().timestamp()
+}
+
 /// The time now, as the user's clock has it.
 pub fn now() -> NaiveDateTime {
     Local::now().naive_local()

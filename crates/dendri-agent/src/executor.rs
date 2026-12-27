@@ -12,6 +12,7 @@ use crate::drawing::Board;
 use crate::files::Handed;
 use crate::mark::MarkStage;
 use crate::memory::Memory;
+use crate::past::Past;
 use crate::plans::{PlannedTasks, Reminders};
 use crate::provider::RunEvent;
 use crate::settings::{ActionRule, ControlSettings};
@@ -45,6 +46,7 @@ pub struct Stores {
     pub handed: Handed,
     pub reminders: Reminders,
     pub planned: PlannedTasks,
+    pub past: Past,
 }
 
 struct Job {
@@ -462,6 +464,7 @@ fn tool_thread(
         handed: stores.handed,
         reminders: stores.reminders,
         planned: stores.planned,
+        past: stores.past,
         run: stopped_token(),
     };
     while let Some(message) = receiver.blocking_recv() {

@@ -1,13 +1,15 @@
 // Every task Dendri worked on: what was asked, each thing it did, and how it ended.
-use chrono::Local;
+use dendri_agent::archive::tasks::Kept;
+use dendri_agent::archive::ArchiveError;
 use dendri_core::i18n::t;
 use dendri_core::tr;
 use dendri_desktop::when;
 use egui::{RichText, Ui};
 
-use crate::activity::{ActivitySettings, Ended, Record, Source};
+use crate::activity::{ActivitySettings, Ended, KeepFor, Record, Source};
+use crate::checkup;
 use crate::look::{color, Look};
-use crate::page::{scratch, set_scratch, Command, Page, PageContext};
+use crate::page::{scratch, search_field, set_scratch, Command, Page, PageContext};
 use crate::widgets::{self, Tone};
 
 /// Tasks shown at first, and added by each "Show more".
@@ -18,6 +20,8 @@ const SHOWN_KEY: &str = "history.shown";
 const OPEN_KEY: &str = "history.open";
 /// Scratch key for the "really clear it?" step.
 const CONFIRM_KEY: &str = "history.confirm-clear";
+/// Scratch key for a shorter time that waits for a yes, with how many tasks it deletes.
+const SHORTER_KEY: &str = "history.shorter";
 /// What stands where a text was left out.
 const LEFT_OUT: &str = "Left out because it looked like a password, key or code.";
 
@@ -35,19 +39,11 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     let count = page.activity.len();
     widgets::card(ui, look, |ui| {
-        let mut keep = page.get::<ActivitySettings>().keep;
-        let before = keep;
-        widgets::setting_row(
-            ui,
-            look,
-            "Keep a history",
-            "What you asked and everything Dendri clicked, typed and ran for it. It stays on this computer, without anything that looks like a password, key or code.",
-            |ui| widgets::toggle(ui, look, &mut keep),
-        );
-        if keep != before {
-            page.update::<ActivitySettings>(|settings| settings.keep = keep);
-        }
+        choices(ui, page, count);
         clear(ui, page, count);
+        if let Some(problem) = &page.saved.problem {
+            widgets::caption(ui, look, checkup::not_lasting(problem));
+        }
     });
     // Tasks are the user's own words, not settings to search for.
     if !ui.is_visible() {
@@ -60,13 +56,115 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         });
         return;
     }
-    let shown = scratch::<usize>(ui, SHOWN_KEY).max(SHOWN);
-    let today = Local::now().date_naive();
+    ui.add_space(look.theme.spacing.loose);
+    let words = search_field(ui, look, "history.search", "Search your history");
+    tasks(ui, page, &words);
+}
+
+/// What is kept, for how long, and whether Dendri may look in it.
+fn choices(ui: &mut Ui, page: &mut PageContext<'_>, count: usize) {
+    let look = page.look;
+    let before: ActivitySettings = page.get();
+    let mut kept = before.clone();
+    widgets::setting_row(
+        ui,
+        look,
+        "Keep a history",
+        "What you asked and everything Dendri clicked, typed and ran for it. It stays on this computer, without anything that looks like a password, key or code.",
+        |ui| widgets::toggle(ui, look, &mut kept.keep),
+    );
+    widgets::setting_row(
+        ui,
+        look,
+        "Let Dendri look things up here",
+        "Ask \"what was that file last month?\" and Dendri searches these tasks. Only the parts that fit your question go to your AI.",
+        |ui| widgets::toggle(ui, look, &mut kept.look_up),
+    );
+    widgets::setting_row(
+        ui,
+        look,
+        "Keep tasks for",
+        "Older ones are deleted when Dendri starts and after each task.",
+        |ui| widgets::segmented(ui, look, &mut kept.keep_for, &KeepFor::ALL),
+    );
+    if kept.keep_for != before.keep_for {
+        let too_old = page.activity.too_old(kept.keep_for, when::seconds_now());
+        set_scratch(
+            ui,
+            SHORTER_KEY,
+            (too_old > 0).then_some((kept.keep_for, too_old)),
+        );
+        if too_old > 0 {
+            // Nothing is deleted until the user says so below.
+            kept.keep_for = before.keep_for;
+        }
+    }
+    if before.keep && !kept.keep && count > 0 {
+        // Off keeps no more tasks; whether the ones here go too is the user's to say.
+        set_scratch(ui, CONFIRM_KEY, true);
+    }
+    if kept != before {
+        page.update::<ActivitySettings>(|settings| *settings = kept);
+    }
+    shorter(ui, page);
+}
+
+/// Asks before a shorter time deletes tasks that are kept now.
+fn shorter(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    let Some((keep_for, too_old)) = scratch::<Option<(KeepFor, usize)>>(ui, SHORTER_KEY) else {
+        return;
+    };
+    widgets::caption(
+        ui,
+        look,
+        match too_old {
+            1 => t("This deletes 1 older task. It cannot be undone.").to_owned(),
+            many => tr!("This deletes {} older tasks. It cannot be undone.", many),
+        },
+    );
+    ui.horizontal(|ui| {
+        if widgets::pill_button(ui, look, "Delete older tasks", Some("trash"), Tone::Danger)
+            .clicked()
+        {
+            set_scratch(ui, SHORTER_KEY, None::<(KeepFor, usize)>);
+            page.update::<ActivitySettings>(|settings| settings.keep_for = keep_for);
+            let deleted = page.activity.tidy(keep_for, when::seconds_now());
+            report(page, deleted);
+        }
+        if widgets::pill_button(ui, look, "Keep them", Some("close"), Tone::Ghost).clicked() {
+            set_scratch(ui, SHORTER_KEY, None::<(KeepFor, usize)>);
+        }
+    });
+}
+
+/// Tells the user when tasks could not be deleted.
+fn report(page: &mut PageContext<'_>, deleted: Result<(), ArchiveError>) {
+    if let Err(error) = deleted {
+        tracing::warn!(%error, "could not delete from the history");
+        *page.notice = Some(tr!("The history could not be deleted: {}", error));
+    }
+}
+
+/// The tasks that hold `words`, the newest first, a day at a time.
+fn tasks(ui: &mut Ui, page: &mut PageContext<'_>, words: &str) {
+    let look = page.look;
+    let most = scratch::<usize>(ui, SHOWN_KEY).max(SHOWN);
+    let shown = page.activity.shown(words, most);
+    if !words.trim().is_empty() {
+        ui.add_space(look.theme.spacing.tight);
+        let found = match shown.fitting {
+            0 => t("Nothing fits that.").to_owned(),
+            1 => t("1 task fits.").to_owned(),
+            many => tr!("{} tasks fit.", many),
+        };
+        widgets::caption(ui, look, found);
+    }
+    let today = when::today();
     let mut day_shown = None;
-    let records = page.activity.newest(shown);
-    let newest = records.first().map_or(0, |record| record.at);
-    for record in records {
-        let Some(at) = when::local(record.at) else {
+    let newest = shown.tasks.first().map(|kept| kept.id);
+    for kept in &shown.tasks {
+        let Some(at) = when::local(kept.task.at) else {
             continue;
         };
         let day = at.date_naive();
@@ -77,29 +175,24 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         }
         ui.add_space(look.theme.spacing.normal);
         widgets::card(ui, look, |ui| {
-            task(
-                ui,
-                page,
-                &record,
-                &when::clock(at.time()),
-                record.at == newest,
-            );
+            task(ui, page, kept, &when::clock(at.time()), newest);
         });
     }
-    if count > shown {
+    if shown.fitting > most {
         ui.add_space(look.theme.spacing.normal);
         if widgets::pill_button(ui, look, "Show more", Some("chevron"), Tone::Raised).clicked() {
-            set_scratch(ui, SHOWN_KEY, shown + SHOWN);
+            set_scratch(ui, SHOWN_KEY, most + SHOWN);
         }
     }
 }
 
 /// One task: its heading, and what Dendri did while it is open.
-fn task(ui: &mut Ui, page: &mut PageContext<'_>, record: &Record, time: &str, newest: bool) {
+fn task(ui: &mut Ui, page: &mut PageContext<'_>, kept: &Kept, time: &str, newest: Option<i64>) {
     let look = page.look;
+    let record = &kept.task;
     let opened: Option<Option<i64>> = scratch(ui, OPEN_KEY);
-    let is_open = opened.map_or(newest, |open| open == Some(record.at));
-    let key = format!("history.{}", record.at);
+    let is_open = opened.unwrap_or(newest) == Some(kept.id);
+    let key = format!("history.{}", kept.id);
     let title = record
         .asked
         .as_deref()
@@ -115,10 +208,10 @@ fn task(ui: &mut Ui, page: &mut PageContext<'_>, record: &Record, time: &str, ne
             open: is_open,
         },
         |_| {},
-        |ui| details(ui, page, record),
+        |ui| details(ui, page, kept),
     );
     if flip {
-        set_scratch(ui, OPEN_KEY, Some((!is_open).then_some(record.at)));
+        set_scratch(ui, OPEN_KEY, Some((!is_open).then_some(kept.id)));
     }
 }
 
@@ -148,8 +241,9 @@ fn summary(record: &Record, time: &str) -> String {
     parts.join(" \u{00B7} ")
 }
 
-fn details(ui: &mut Ui, page: &mut PageContext<'_>, record: &Record) {
+fn details(ui: &mut Ui, page: &mut PageContext<'_>, kept: &Kept) {
     let look = page.look;
+    let record = &kept.task;
     if let Some(asked) = record.asked.as_deref().filter(|text| text.contains('\n')) {
         ui.label(RichText::new(asked).color(look.ink()));
         ui.add_space(look.theme.spacing.tight);
@@ -167,16 +261,19 @@ fn details(ui: &mut Ui, page: &mut PageContext<'_>, record: &Record) {
     answer(ui, look, record);
     ui.add_space(look.theme.spacing.tight);
     widgets::caption(ui, look, tr!("Model: {}", record.model));
-    let Some(asked) = &record.asked else {
-        return;
-    };
     ui.add_space(look.theme.spacing.tight);
     ui.horizontal_wrapped(|ui| {
-        if widgets::pill_button(ui, look, "Ask again", Some("send"), Tone::Raised).clicked() {
-            page.command(Command::Draft(asked.clone()));
+        if let Some(asked) = &record.asked {
+            if widgets::pill_button(ui, look, "Ask again", Some("send"), Tone::Raised).clicked() {
+                page.command(Command::Draft(asked.clone()));
+            }
+            if widgets::pill_button(ui, look, "Copy", Some("copy"), Tone::Ghost).clicked() {
+                ui.ctx().copy_text(as_text(record));
+            }
         }
-        if widgets::pill_button(ui, look, "Copy", Some("copy"), Tone::Ghost).clicked() {
-            ui.ctx().copy_text(as_text(record));
+        if widgets::pill_button(ui, look, "Delete", Some("trash"), Tone::Ghost).clicked() {
+            let deleted = page.activity.delete(kept.id);
+            report(page, deleted);
         }
     });
 }
@@ -247,10 +344,8 @@ fn clear(ui: &mut Ui, page: &mut PageContext<'_>, count: usize) {
     ui.horizontal(|ui| {
         if widgets::pill_button(ui, look, "Clear it", Some("trash"), Tone::Danger).clicked() {
             set_scratch(ui, CONFIRM_KEY, false);
-            if let Err(error) = page.activity.clear() {
-                tracing::warn!(%error, "could not delete the history");
-                *page.notice = Some(tr!("The history could not be deleted: {}", error));
-            }
+            let cleared = page.activity.clear();
+            report(page, cleared);
         }
         if widgets::pill_button(ui, look, "Keep it", Some("close"), Tone::Ghost).clicked() {
             set_scratch(ui, CONFIRM_KEY, false);

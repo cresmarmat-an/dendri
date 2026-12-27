@@ -1,17 +1,22 @@
 /*!
-    What Dendri has learned about the user: every note, editable and deletable,
-    a button to forget everything, and a switch to stop learning altogether.
+    What Dendri has learned about the user: every note, searchable, editable and
+    deletable, a button to forget everything, and a switch to stop learning altogether.
 */
 use dendri_agent::memory::{Note, MAX_NOTE_CHARS};
 use dendri_core::i18n::t;
 use dendri_core::tr;
 use egui::{TextEdit, Ui};
 
-use crate::page::{scratch, set_scratch, Page, PageContext};
+use crate::checkup;
+use crate::page::{scratch, search_field, set_scratch, Page, PageContext};
 use crate::widgets::{self, Tone};
 
 /// Scratch key for the "really forget everything?" step.
 const CONFIRM_CLEAR: &str = "memory.confirm-clear";
+/// Notes shown at first, and added by each "Show more".
+const SHOWN: usize = 50;
+/// Scratch key for how many notes to show.
+const SHOWN_KEY: &str = "memory.shown";
 const ROW_BUTTON: f32 = 28.0;
 
 pub fn register() -> Page {
@@ -27,8 +32,10 @@ pub fn register() -> Page {
 fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     let memory = page.memory;
+    let count = memory.count();
     widgets::card(ui, look, |ui| {
-        let mut enabled = memory.enabled();
+        let before = memory.enabled();
+        let mut enabled = before;
         widgets::setting_row(
             ui,
             look,
@@ -36,24 +43,32 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             "Dendri keeps short notes about how you like things done, on this computer only, and uses the ones that fit each request.",
             |ui| widgets::toggle(ui, look, &mut enabled),
         );
-        if enabled != memory.enabled() {
+        if enabled != before {
             if let Err(error) = memory.set_enabled(enabled) {
                 *page.notice = Some(error.to_string());
             }
+            // Off learns nothing more; whether the notes go too is the user's to say.
+            set_scratch(ui, CONFIRM_CLEAR, !enabled && count > 0);
         }
         widgets::caption(
             ui,
             look,
             "Never kept: passwords, keys, codes, card or account numbers, screenshots, or what you said word for word.",
         );
+        if let Some(problem) = &page.saved.problem {
+            widgets::caption(ui, look, checkup::not_lasting(problem));
+        }
+        if count > 0 {
+            ui.add_space(look.theme.spacing.normal);
+            clear_all(ui, page);
+        }
     });
 
     ui.add_space(look.theme.spacing.loose);
-    let notes = memory.notes();
     widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, tr!("What Dendri remembers ({})", notes.len()));
+        widgets::heading(ui, look, tr!("What Dendri remembers ({})", count));
         ui.add_space(look.theme.spacing.tight);
-        if notes.is_empty() {
+        if count == 0 {
             widgets::caption(
                 ui,
                 look,
@@ -61,12 +76,30 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             );
             return;
         }
-        for note in &notes {
-            note_row(ui, page, note);
-        }
-        ui.add_space(look.theme.spacing.normal);
-        clear_all(ui, page);
+        notes(ui, page);
     });
+}
+
+/// The notes that fit the search, the newest first, a screenful at a time.
+fn notes(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    let wanted = search_field(ui, look, "memory.search", "Search your notes");
+    ui.add_space(look.theme.spacing.normal);
+    let shown = scratch::<usize>(ui, SHOWN_KEY).max(SHOWN);
+    // One more than shown tells whether there are more.
+    let mut notes = page.memory.newest(&wanted, shown + 1);
+    let more = notes.len() > shown;
+    notes.truncate(shown);
+    if notes.is_empty() {
+        widgets::caption(ui, look, "Nothing fits that.");
+    }
+    for note in &notes {
+        note_row(ui, page, note);
+    }
+    if more && widgets::pill_button(ui, look, "Show more", Some("chevron"), Tone::Raised).clicked()
+    {
+        set_scratch(ui, SHOWN_KEY, shown + SHOWN);
+    }
 }
 
 /// One note as an editable line, with save and delete buttons.

@@ -9,6 +9,7 @@
 */
 
 pub mod api;
+pub mod archive;
 pub mod bridge;
 mod cli;
 pub mod drawing;
@@ -21,6 +22,7 @@ pub mod keys;
 pub mod mark;
 mod mcp_config;
 pub mod memory;
+pub mod past;
 pub mod plans;
 pub mod profiles;
 mod prompt;

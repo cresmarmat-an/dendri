@@ -8,6 +8,7 @@ use dendri_agent::ProviderStatus;
 use dendri_core::{i18n::t, tr};
 
 use crate::hearing_download::{HearingDownload, HearingState};
+use crate::saved_data::SavedData;
 use crate::state::ModelCatalog;
 
 /// How one check came out.
@@ -62,6 +63,33 @@ pub fn tools(bridge_error: Option<&str>) -> Check {
         },
         detail: bridge_error.unwrap_or(t("Ready")).to_owned(),
     }
+}
+
+/// Whether what Dendri keeps for good can be read and written, and how big it is.
+pub fn saved_data(saved: &SavedData) -> Check {
+    let (verdict, detail) = match (&saved.problem, saved.archive.size()) {
+        (None, Ok(bytes)) => (Verdict::Good, megabytes(bytes)),
+        (None, Err(error)) => (Verdict::Bad, error.to_string()),
+        (Some(problem), _) => (Verdict::Bad, not_lasting(problem)),
+    };
+    Check {
+        group: "Saved data",
+        name: t("Notes, conversation and history").into(),
+        verdict,
+        detail,
+    }
+}
+
+/// What the user hears when `problem` kept the saved data from opening.
+pub fn not_lasting(problem: &str) -> String {
+    tr!(
+        "Dendri could not open its saved data, so nothing new is kept once it closes: {}",
+        problem
+    )
+}
+
+fn megabytes(bytes: u64) -> String {
+    tr!("{} MB", format!("{:.1}", bytes as f64 / 1_048_576.0))
 }
 
 /// Whether Dendri's own voice and hearing are beside the program.
