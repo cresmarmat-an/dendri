@@ -12,7 +12,7 @@ Dendri needs an AI model to work, and you choose which one in Settings > Models.
 - a list of the controls in the window you are using (their names and positions), read from Windows UI Automation;
 - the recent conversation, and an older part summed up in a few lines;
 - the memory notes that fit the request;
-- text you selected and asked about, and the contents of files you dropped on Dendri or asked it to read;
+- text you selected and asked about, and the contents of files you dropped on Dendri;
 - the results of actions it took, such as the output of a terminal command.
 
 Where this goes depends on your choice:
@@ -35,7 +35,7 @@ If you turn on the wake phrase, the microphone stays open while it is on, and a 
 
 ## What Dendri keeps on your PC
 
-- **Settings** in `settings.toml`, in `%APPDATA%\Cresmar\Dendri\config`, including any workflows you choose to save.
+- **Settings** in `settings.toml`, in `%APPDATA%\Cresmar\Dendri\config`, including any workflows you save and when they run.
 - **The conversation** in `conversation.json`, in `%LOCALAPPDATA%\Cresmar\Dendri\data`. Start fresh in Settings > General deletes it, and you can turn off Remember the conversation.
 - **Memory notes** in `memory.json` in the same folder: short notes about how you like things done. Dendri refuses to keep passwords, keys, codes, card or account numbers, screenshots or what you said word for word. Settings > Memory lets you see, edit or delete every note, forget everything, or stop learning.
 - **History** in `history.jsonl` in the same folder: what you asked, what Dendri did for it step by step, when, and how it ended. Text that looks like a password, key or code is left out. Settings > History lets you read it, clear it or turn it off.

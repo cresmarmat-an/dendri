@@ -12,8 +12,10 @@ use dendri_desktop::{
 use serde_json::{json, Value};
 
 use crate::drawing::{Board, Surface};
+use crate::files::Handed;
 use crate::mark::Locate;
 use crate::memory::Memory;
+use crate::plans::{PlannedTasks, Reminders};
 use crate::provider::Glimpse;
 use crate::settings::{ControlMode, ControlSettings, AUTOMATION_ONLY_APPS};
 use crate::AgentError;
@@ -100,6 +102,11 @@ pub struct ToolContext {
     pub memory: Memory,
     /// What Dendri has drawn on the screen for the user.
     pub board: Board,
+    /// Files the user handed over, the only ones tools open.
+    pub handed: Handed,
+    pub reminders: Reminders,
+    /// Tasks for later, on their way to the app.
+    pub planned: PlannedTasks,
     /// The run the current call belongs to; long tools stop when it is cancelled.
     pub run: tokio_util::sync::CancellationToken,
 }

@@ -12,6 +12,7 @@ use egui::Ui;
 
 use crate::look::Look;
 use crate::state::ModelCatalog;
+use crate::task::Task;
 
 mod catalog {
     include!(concat!(env!("OUT_DIR"), "/pages.rs"));
@@ -39,8 +40,8 @@ pub enum Command {
     CancelHearing,
     /// Delete the larger recognizer, so Dendri hears with the built-in one again.
     RemoveHearing,
-    /// Sends a saved workflow's request, its blanks filled in.
-    RunWorkflow(String),
+    /// Runs a saved workflow, its blanks filled in.
+    RunWorkflow(Box<Task>),
     /// Tries a key profile with this key, without saving either.
     TestProvider(Box<(dendri_agent::ByokProfile, String)>),
     /// Clears the last test's result, such as when the form changes.
@@ -68,6 +69,7 @@ pub struct PageContext<'a> {
     pub memory: &'a dendri_agent::Memory,
     /// The running conversation, which Start fresh clears.
     pub history: &'a dendri_agent::History,
+    pub reminders: &'a dendri_agent::plans::Reminders,
     /// Every task Dendri worked on.
     pub activity: &'a crate::activity::Activity,
     /// The larger recognizer and its download.

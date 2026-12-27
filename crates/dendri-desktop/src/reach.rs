@@ -150,6 +150,12 @@ impl Reach {
     pub fn is_password(&self, at: Option<(i32, i32)>) -> bool {
         self.imp.is_password(at)
     }
+
+    /// The selected text where the keyboard is, up to `longest` characters, if the app says.
+    #[cfg(windows)]
+    pub fn selected_text(&self, longest: usize) -> Option<String> {
+        self.imp.selected_text(longest)
+    }
 }
 
 #[cfg(windows)]
@@ -175,13 +181,13 @@ pub(crate) mod imp {
         CUIAutomation, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_LeafNode,
         IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationElement3,
         IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationScrollPattern,
-        IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
-        ScrollAmount, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement,
-        ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
-        UIA_DataItemControlTypeId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
-        UIA_ListItemControlTypeId, UIA_ScrollPatternId, UIA_SelectionItemPatternId,
-        UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID,
-        UIA_E_TIMEOUT,
+        IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern,
+        IUIAutomationValuePattern, ScrollAmount, ScrollAmount_LargeDecrement,
+        ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement,
+        ScrollAmount_SmallIncrement, UIA_DataItemControlTypeId, UIA_ExpandCollapsePatternId,
+        UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_ScrollPatternId,
+        UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+        UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_CONTROLTYPE_ID, UIA_E_TIMEOUT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         ChildWindowFromPointEx, GetClassLongW, GetClassNameW, GetTopWindow, GetWindow,
@@ -290,6 +296,25 @@ pub(crate) mod imp {
             element.is_some_and(|element| {
                 unsafe { element.CurrentIsPassword() }.is_ok_and(|flag| flag.as_bool())
             })
+        }
+
+        /// The selected text where the keyboard is, up to `longest` characters, if the app says.
+        pub fn selected_text(&self, longest: usize) -> Option<String> {
+            let automation = self.automation.as_ref()?;
+            let longest = i32::try_from(longest).unwrap_or(i32::MAX);
+            // SAFETY: COM calls on objects this thread holds.
+            unsafe {
+                let element = automation.GetFocusedElement().ok()?;
+                let pattern: IUIAutomationTextPattern =
+                    element.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+                let ranges = pattern.GetSelection().ok()?;
+                let count = ranges.Length().ok()?;
+                let parts: Vec<String> = (0..count)
+                    .filter_map(|index| ranges.GetElement(index).ok()?.GetText(longest).ok())
+                    .map(|text| text.to_string())
+                    .collect();
+                Some(parts.join("\n"))
+            }
         }
 
         pub fn controls(&self) -> (String, Vec<Control>) {

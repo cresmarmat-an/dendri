@@ -502,6 +502,23 @@ fn galley(ui: &Ui, text: &str, size: f32, ink: Color32) -> std::sync::Arc<egui::
         .layout_no_wrap(text.to_owned(), FontId::proportional(size), ink)
 }
 
+/// How big `pill_button` draws a pill that says `shown`.
+pub fn pill_size(ui: &Ui, look: &Look, shown: &str, icon_id: Option<&str>) -> Vec2 {
+    let size = look.theme.type_scale.body;
+    let height = (size * 2.5).round();
+    let text = galley(ui, shown, size, look.ink());
+    let width = text.size().x + pill_icon_space(look, icon_id, height) + height * 0.9;
+    Vec2::new(width, height)
+}
+
+fn pill_icon_space(look: &Look, icon_id: Option<&str>, height: f32) -> f32 {
+    if icon_id.is_some() {
+        height * 0.55 + look.theme.spacing.tight
+    } else {
+        0.0
+    }
+}
+
 /// A pill button with a label and an optional leading icon.
 pub fn pill_button<'a>(
     ui: &mut Ui,
@@ -510,17 +527,14 @@ pub fn pill_button<'a>(
     icon_id: Option<&str>,
     tone: Tone,
 ) -> Response {
+    let label = label.into();
+    let wanted = pill_size(ui, look, label.shown(), icon_id);
+    let height = wanted.y;
     let size = look.theme.type_scale.body;
+    let icon_space = pill_icon_space(look, icon_id, height);
     let (_, _, ink) = tone_colors(look, tone, 0.0);
-    let text = galley(ui, label.into().shown(), size, ink);
-    let height = (size * 2.5).round();
-    let icon_space = if icon_id.is_some() {
-        height * 0.55 + look.theme.spacing.tight
-    } else {
-        0.0
-    };
-    let width = text.size().x + icon_space + height * 0.9;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let text = galley(ui, label.shown(), size, ink);
+    let (rect, response) = ui.allocate_exact_size(wanted, Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
         return response;

@@ -14,7 +14,8 @@ pub fn uses_24_hours() -> bool {
 
 #[cfg(windows)]
 mod imp {
-    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME, LOCALE_NAME_USER_DEFAULT};
+    use windows::core::PCWSTR;
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
 
     use crate::registry::{read, Hive};
 
@@ -36,9 +37,10 @@ mod imp {
 
     pub fn uses_24_hours() -> bool {
         let mut answer = [0_u16; ANSWER];
-        // SAFETY: the name is a constant and the buffer's length goes with it.
-        let length =
-            unsafe { GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME, Some(&mut answer)) };
+        // No name means the user's own region settings.
+        let users_own = PCWSTR::null();
+        // SAFETY: a null name is allowed, and the buffer's length goes with it.
+        let length = unsafe { GetLocaleInfoEx(users_own, LOCALE_ITIME, Some(&mut answer)) };
         length > 0 && answer[0] == u16::from(b'1')
     }
 }

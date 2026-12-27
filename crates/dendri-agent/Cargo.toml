@@ -13,6 +13,7 @@ toml.workspace = true
 getrandom.workspace = true
 async-trait.workspace = true
 base64.workspace = true
+chrono.workspace = true
 dendri-core.workspace = true
 dendri-desktop.workspace = true
 image.workspace = true
@@ -24,6 +25,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+quick-xml.workspace = true
+zip.workspace = true
+# Gives `zip` its decompressor.
+flate2.workspace = true
 which.workspace = true
 
 # Windows uses its own TLS stack and certificate store, so no C crypto library is built there.

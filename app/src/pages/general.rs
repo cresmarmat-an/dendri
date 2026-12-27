@@ -6,6 +6,7 @@ use dendri_desktop::speech::Recognizer;
 use dendri_desktop::startup;
 use egui::{Slider, TextEdit, Ui};
 
+use crate::alerts::AlertSettings;
 use crate::hotkeys::HotkeyAction;
 use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
 use crate::ui_settings::{DockSide, UiSettings, HANDS_FREE_PAUSE_RANGE, KEEP_LISTENING_RANGE};
@@ -16,48 +17,19 @@ const STARTUP_SCRATCH: &str = "general.startup";
 /// Why the last change to starting at sign-in did not work.
 const STARTUP_PROBLEM_SCRATCH: &str = "general.startup.problem";
 
-/// A shortcut's row in this page.
-struct ShortcutField {
-    title: &'static str,
-    detail: &'static str,
+/// Where a shortcut is kept while it is typed.
+fn shortcut_scratch(action: HotkeyAction) -> String {
+    format!("general.shortcut.{action:?}")
 }
 
-/// In the same order as the three shortcuts in `UiSettings`.
-const SHORTCUTS: [ShortcutField; 3] = [
-    ShortcutField {
-        title: "Open the prompt bar",
-        detail: "",
-    },
-    ShortcutField {
-        title: "Stop Dendri",
-        detail: "Ends the current task, even while Dendri is clicking.",
-    },
-    ShortcutField {
-        title: "Talk to Dendri",
-        detail: "Hold it down and speak; let go to finish.",
-    },
-];
-const SHORTCUT_SCRATCH: [&str; 3] = ["general.summon", "general.stop", "general.voice"];
 /// Where the wake phrase is kept while it is typed, so the microphone is not reset on every key.
 const WAKE_SCRATCH: &str = "general.wake";
 
 /// Saves `combo` for `action`, clears what was typed for it, and asks for the shortcuts to be set up again.
 fn use_shortcut(ui: &Ui, page: &mut PageContext<'_>, action: HotkeyAction, combo: &str) {
-    let index = match action {
-        HotkeyAction::Summon => 0,
-        HotkeyAction::Stop => 1,
-        HotkeyAction::Voice => 2,
-    };
-    set_scratch(ui, SHORTCUT_SCRATCH[index], combo.to_owned());
+    set_scratch(ui, &shortcut_scratch(action), combo.to_owned());
     let combo = combo.to_owned();
-    page.update::<UiSettings>(move |settings| {
-        let slot = match action {
-            HotkeyAction::Summon => &mut settings.summon_hotkey,
-            HotkeyAction::Stop => &mut settings.stop_hotkey,
-            HotkeyAction::Voice => &mut settings.voice_hotkey,
-        };
-        *slot = combo;
-    });
+    page.update::<UiSettings>(move |settings| action.set_combo(settings, combo));
     page.command(Command::ApplyHotkeys);
 }
 
@@ -218,38 +190,30 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 "These work from any app. Write them like Ctrl+Alt+Space.",
             );
             ui.add_space(look.theme.spacing.normal);
-            let mut typed = [
-                ui_settings.summon_hotkey.clone(),
-                ui_settings.stop_hotkey.clone(),
-                ui_settings.voice_hotkey.clone(),
-            ];
-            for (index, (field, shortcut)) in SHORTCUTS.iter().zip(typed.iter_mut()).enumerate() {
-                let key = SHORTCUT_SCRATCH[index];
-                let kept: String = scratch(ui, key);
+            let mut typed = HotkeyAction::ALL.map(|action| action.combo(&ui_settings).to_owned());
+            for (action, shortcut) in HotkeyAction::ALL.into_iter().zip(typed.iter_mut()) {
+                let key = shortcut_scratch(action);
+                let kept: String = scratch(ui, &key);
                 if !kept.is_empty() {
                     *shortcut = kept;
                 }
-                widgets::setting_row(ui, look, field.title, field.detail, |ui| {
+                let (title, detail) = action.row();
+                widgets::setting_row(ui, look, title, detail, |ui| {
                     widgets::text_field(
                         ui,
                         look,
                         TextEdit::singleline(shortcut).desired_width(180.0),
                     )
                 });
-                set_scratch(ui, key, shortcut.clone());
+                set_scratch(ui, &key, shortcut.clone());
             }
-            let current = [
-                &ui_settings.summon_hotkey,
-                &ui_settings.stop_hotkey,
-                &ui_settings.voice_hotkey,
-            ];
-            let changed = typed
+            let changed = HotkeyAction::ALL
                 .iter()
-                .zip(current)
-                .any(|(typed, saved)| typed != saved);
+                .zip(&typed)
+                .any(|(action, typed)| action.combo(&ui_settings) != typed);
             if changed {
                 ui.add_space(look.theme.spacing.tight);
-                if widgets::pill_button(ui, look, "Use these shortcuts", Some("check"), Tone::Dark)
+                if widgets::pill_button(ui, look, "Use these shortcuts", Some("tick"), Tone::Dark)
                     .clicked()
                 {
                     match typed
@@ -258,11 +222,10 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                         .find_map(Result::err)
                     {
                         None => {
-                            let [summon, stop, voice] = typed.map(|text| text.trim().to_owned());
                             page.update::<UiSettings>(|settings| {
-                                settings.summon_hotkey = summon;
-                                settings.stop_hotkey = stop;
-                                settings.voice_hotkey = voice;
+                                for (action, combo) in HotkeyAction::ALL.into_iter().zip(&typed) {
+                                    action.set_combo(settings, combo.trim().to_owned());
+                                }
                             });
                             page.command(Command::ApplyHotkeys);
                         }
@@ -352,7 +315,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                     continue;
                 };
                 let label = tr!("Use {} instead", free);
-                if widgets::pill_button(ui, look, &label, Some("check"), Tone::Dark).clicked() {
+                if widgets::pill_button(ui, look, &label, Some("tick"), Tone::Dark).clicked() {
                     use_shortcut(ui, page, action, free);
                 }
             }
@@ -438,7 +401,46 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         },
     );
 
+    notifications(ui, page);
     start_at_sign_in(ui, page);
+}
+
+/// Which of Dendri's news Windows shows in the corner of the screen.
+fn notifications(ui: &mut Ui, page: &mut PageContext<'_>) {
+    let look = page.look;
+    let mut alerts: AlertSettings = page.get();
+    let before = alerts.clone();
+    ui.add_space(look.theme.spacing.loose);
+    fold_card(
+        ui,
+        page,
+        "general.notifications",
+        "Notifications",
+        "",
+        true,
+        |ui, _page| {
+            widgets::setting_row(
+                ui,
+                look,
+                "When a long task ends",
+                tr!(
+                    "For tasks that took {} seconds or more, while you are in another app.",
+                    alerts.long_task_secs
+                ),
+                |ui| widgets::toggle(ui, look, &mut alerts.finished),
+            );
+            widgets::setting_row(
+                ui,
+                look,
+                "When Dendri needs your yes",
+                "Reminders and scheduled tasks always show.",
+                |ui| widgets::toggle(ui, look, &mut alerts.asks),
+            );
+        },
+    );
+    if alerts != before {
+        page.update::<AlertSettings>(|stored| *stored = alerts);
+    }
 }
 
 /** Whether a spoken conversation goes on without the key, and how long Dendri

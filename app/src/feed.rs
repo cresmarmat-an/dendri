@@ -5,13 +5,18 @@
     notices. Every step and note stays in the log instead of piling up here.
 */
 
+use dendri_agent::plans::Reminder;
 use dendri_agent::ControlMode;
 use dendri_core::{i18n::t, tr};
+use dendri_desktop::when;
 use egui::{
     Align, Color32, FontId, Id, Layout, Pos2, Rect, RichText, ScrollArea, Sense, TextureHandle,
     TextureOptions, Ui, Vec2,
 };
 
+use crate::agenda::Due;
+use crate::alerts::AlertAnswer;
+use crate::attachments;
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
 use crate::narrator::SpeechSettings;
@@ -26,6 +31,10 @@ const SAID_HEIGHT: f32 = 220.0;
 /// Width of the live view of the screen.
 const GLIMPSE_WIDTH: f32 = 220.0;
 const LINE_ICON: f32 = 16.0;
+/// Size of the button that takes back what was attached.
+const REMOVE_SIZE: f32 = 20.0;
+/// Attached files named one by one; the rest are counted.
+const ATTACHED_SHOWN: usize = 4;
 
 /// What the feed shows this frame.
 pub struct FeedView<'a> {
@@ -43,12 +52,20 @@ pub struct FeedView<'a> {
     pub setup_problem: Option<&'a str>,
     /// Decides which answers are only spoken, so their bubble stays hidden.
     pub speech: &'a SpeechSettings,
+    /// Reminders ringing now.
+    pub reminders: &'a [Reminder],
+    /// Scheduled tasks waiting for a yes.
+    pub tasks: &'a [Due],
+    /// The feed is stacked above the row, so its last bubble is the nearest to it.
+    pub above: bool,
 }
 
-/// What the feed keeps between frames: the uploaded picture of the screen.
+/// What the feed keeps between frames.
 #[derive(Default)]
 pub struct FeedMemory {
     glimpse: Option<(u64, TextureHandle)>,
+    /// The run whose answer was copied, so its button says so.
+    copied: Option<u64>,
 }
 
 impl FeedMemory {
@@ -66,7 +83,12 @@ impl FeedMemory {
             width: ui.available_width() * BUBBLE_SHARE,
         };
         let conversation = view.conversation;
+        // What the next request is about sits right beside the text field.
+        if !view.above {
+            feed.attachments(ui, actions);
+        }
         feed.items(ui);
+        self.copy_button(ui, &mut feed);
         // Dendri itself shows that it is thinking, so the feed draws no dots for it.
         if conversation.is_running() {
             // Words typed while Dendri works, so the user sees they reached it.
@@ -120,6 +142,30 @@ impl FeedMemory {
         }
         if let Some(approval) = &conversation.approval {
             feed.ask(ui, &approval.request.summary, actions);
+        }
+        feed.due(ui, actions);
+        if view.above {
+            feed.attachments(ui, actions);
+        }
+    }
+
+    /// Copies the answer about selected text, ready to paste back where the text came from.
+    fn copy_button(&mut self, ui: &mut Ui, feed: &mut Feed<'_, '_>) {
+        let conversation = feed.view.conversation;
+        if !conversation.offers_copy || conversation.is_running() || conversation.error.is_some() {
+            return;
+        }
+        let Some((_, text)) = latest_words(conversation) else {
+            return;
+        };
+        let button = if self.copied == Some(conversation.run) {
+            ("Copied", "tick", Tone::Raised)
+        } else {
+            ("Copy", "copy", Tone::Accent)
+        };
+        if feed.choices(ui, &[button]).is_some() {
+            ui.ctx().copy_text(text.trim().to_owned());
+            self.copied = Some(conversation.run);
         }
     }
 
@@ -382,9 +428,113 @@ impl Feed<'_, '_> {
             );
         });
         self.hits.push(bubble.response.rect);
-        if let Some(allowed) = self.pills(ui, Some(("Yes", "check")), ("No", "close")) {
+        if let Some(allowed) = self.pills(ui, Some(("Yes", "tick")), ("No", "close")) {
             actions.push(PromptAction::Answer(allowed));
         }
+    }
+
+    /// What goes with the next request, and one-click requests that fit it.
+    fn attachments(&mut self, ui: &mut Ui, actions: &mut Vec<PromptAction>) {
+        let attached = &self.view.conversation.attachments;
+        if attached.is_empty() {
+            return;
+        }
+        let look = self.view.look;
+        ui.add_space(look.theme.spacing.normal);
+        let appear = self.appear(ui, ("attached", attached.len()));
+        let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = look.theme.spacing.tight;
+                let remove =
+                    widgets::icon_button(ui, look, "close", REMOVE_SIZE, Tone::Ghost, false)
+                        .on_hover_text(t("Remove"))
+                        .clicked();
+                ui.vertical(|ui| {
+                    for attachment in attached.iter().take(ATTACHED_SHOWN) {
+                        let label = attachment.label();
+                        icon_line(ui, look, attachment.icon(), look.accent(), 0.0, &label);
+                    }
+                    if attached.len() > ATTACHED_SHOWN {
+                        let more = attached.len() - ATTACHED_SHOWN;
+                        widgets::caption(ui, look, tr!("and {} more", more));
+                    }
+                });
+                remove
+            })
+            .inner
+        });
+        self.hits.push(bubble.response.rect);
+        if bubble.inner {
+            actions.push(PromptAction::Detach);
+        }
+        let suggestions = attachments::suggestions(attached);
+        let buttons: Vec<(&str, &str, Tone)> = suggestions
+            .iter()
+            .map(|suggestion| (suggestion.label, suggestion.icon, Tone::Raised))
+            .collect();
+        if let Some(chosen) = self.choices(ui, &buttons) {
+            actions.push(PromptAction::Suggested(&suggestions[chosen]));
+        }
+    }
+
+    /// Reminders that ring and scheduled tasks whose time has come.
+    fn due(&mut self, ui: &mut Ui, actions: &mut Vec<PromptAction>) {
+        let today = when::today();
+        for reminder in self.view.reminders {
+            let title = tr!("Reminder, {}", when::moment(reminder.next, today));
+            let answer = self.question(
+                ui,
+                ("reminder", reminder.id),
+                (&title, "bell", &reminder.text),
+                [("Done", "tick"), ("In 10 minutes", "clock")],
+            );
+            if let Some(done) = answer {
+                actions.push(PromptAction::Answered(if done {
+                    AlertAnswer::ReminderDone(reminder.id)
+                } else {
+                    AlertAnswer::ReminderLater(reminder.id)
+                }));
+            }
+        }
+        for task in self.view.tasks {
+            let title = tr!("Time for this, {}", when::moment(task.at, today));
+            let answer = self.question(
+                ui,
+                ("task", task.id),
+                (&title, "clock", &task.task),
+                [("Start", "send"), ("Not now", "close")],
+            );
+            if let Some(start) = answer {
+                actions.push(PromptAction::Answered(if start {
+                    AlertAnswer::StartTask(task.id)
+                } else {
+                    AlertAnswer::SkipTask(task.id)
+                }));
+            }
+        }
+    }
+
+    /// A small title over what it is about, with two answers under it.
+    fn question(
+        &mut self,
+        ui: &mut Ui,
+        key: (&str, u64),
+        (title, icon_id, text): (&str, &str, &str),
+        [yes, no]: [(&str, &str); 2],
+    ) -> Option<bool> {
+        let look = self.view.look;
+        ui.add_space(look.theme.spacing.normal);
+        let appear = self.appear(ui, key);
+        let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
+            icon_line(ui, look, icon_id, look.accent(), 1.0, title);
+            ui.add(
+                egui::Label::new(RichText::new(text).color(look.ink()).strong())
+                    .wrap()
+                    .halign(Align::LEFT),
+            );
+        });
+        self.hits.push(bubble.response.rect);
+        self.pills(ui, Some(yes), no)
     }
 
     /** Two small pills under a bubble, the first in the accent tone, read from
@@ -395,38 +545,67 @@ impl Feed<'_, '_> {
         first: Option<(&str, &str)>,
         second: (&str, &str),
     ) -> Option<bool> {
+        let mut buttons = Vec::with_capacity(2);
+        if let Some((label, icon_id)) = first {
+            buttons.push((label, icon_id, Tone::Accent));
+        }
+        buttons.push((second.0, second.1, Tone::Raised));
+        let last = buttons.len() - 1;
+        self.choices(ui, &buttons).map(|chosen| chosen != last)
+    }
+
+    /** Pills under a bubble, on Dendri's side, read left to right, in as many
+    rows as they need. Returns the one clicked. */
+    fn choices(&mut self, ui: &mut Ui, buttons: &[(&str, &str, Tone)]) -> Option<usize> {
         let look = self.view.look;
-        ui.add_space(look.theme.spacing.tight);
+        let gap = ui.spacing().item_spacing.x;
+        let widths: Vec<f32> = buttons
+            .iter()
+            .map(|(label, icon_id, _)| widgets::pill_size(ui, look, t(label), Some(icon_id)).x)
+            .collect();
         let right = ui.layout().horizontal_align() == Align::Max;
-        let direction = if right {
-            Layout::right_to_left(Align::Center)
-        } else {
-            Layout::left_to_right(Align::Center)
-        };
         let mut answer = None;
-        let size = Vec2::new(ui.available_width(), 0.0);
-        ui.allocate_ui_with_layout(size, direction, |ui| {
-            /* Facing right, the row fills from the right, so the second pill goes
-            first to keep the first pill on the left as it reads. */
-            let mut add = |ui: &mut Ui, which: bool| {
-                let (label, icon_id, tone) = match (which, first) {
-                    (true, Some((label, icon_id))) => (label, icon_id, Tone::Accent),
-                    (true, None) => return,
-                    (false, _) => (second.0, second.1, Tone::Raised),
-                };
-                let pill = widgets::pill_button(ui, look, label, Some(icon_id), tone);
-                self.hits.push(pill.rect);
-                if pill.clicked() {
-                    answer = Some(which);
-                }
+        for row in rows(&widths, gap, ui.available_width()) {
+            ui.add_space(look.theme.spacing.tight);
+            // Facing right, the row fills from the right, so the last one goes first.
+            let (direction, order): (Layout, Vec<usize>) = if right {
+                (Layout::right_to_left(Align::Center), row.rev().collect())
+            } else {
+                (Layout::left_to_right(Align::Center), row.collect())
             };
-            let order = if right { [false, true] } else { [true, false] };
-            for which in order {
-                add(ui, which);
-            }
-        });
+            let size = Vec2::new(ui.available_width(), 0.0);
+            ui.allocate_ui_with_layout(size, direction, |ui| {
+                for index in order {
+                    let (label, icon_id, tone) = buttons[index];
+                    let pill = widgets::pill_button(ui, look, label, Some(icon_id), tone);
+                    self.hits.push(pill.rect);
+                    if pill.clicked() {
+                        answer = Some(index);
+                    }
+                }
+            });
+        }
         answer
     }
+}
+
+/// Splits things `widths` wide into rows no wider than `room`, each with at least one.
+fn rows(widths: &[f32], gap: f32, room: f32) -> Vec<std::ops::Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (index, width) in widths.iter().enumerate() {
+        if index > start && used + gap + width > room {
+            rows.push(start..index);
+            start = index;
+            used = 0.0;
+        }
+        used += if index > start { gap + width } else { *width };
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    rows
 }
 
 /// Dendri's newest words in this run and where they sit in the feed, if it said anything.
@@ -499,6 +678,121 @@ fn live_words(draft: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attachments::Attachment;
+    use crate::page_stage::{self, Stage};
+    use chrono::NaiveDate;
+    use dendri_agent::plans::Timing;
+    use dendri_core::Shade;
+    use dendri_desktop::selection::Selection;
+
+    /// A finished answer about selected text, files waiting, a reminder and a scheduled task.
+    fn busy_day() -> (Conversation, Vec<Reminder>, Vec<Due>) {
+        let at = NaiveDate::from_ymd_opt(2027, 1, 4)
+            .and_then(|date| date.and_hms_opt(15, 0, 0))
+            .expect("a real time");
+        let conversation = Conversation {
+            attachments: vec![Attachment::Selected(Selection {
+                text: "The quarterly numbers came in later than planned, which moved the whole review to the week after next.".into(),
+                program: "chrome".into(),
+            })],
+            feed: vec![FeedItem::Said("The review moved because the numbers were late.".into())],
+            offers_copy: true,
+            ..Conversation::default()
+        };
+        let reminder = Reminder {
+            id: 1,
+            text: "Call Mom".into(),
+            timing: Timing::once(at),
+            next: at,
+        };
+        let task = Due::asked(2, "Sort my Downloads folder by type", at);
+        (conversation, vec![reminder], vec![task])
+    }
+
+    fn draw(
+        ui: &mut Ui,
+        look: &Look,
+        (conversation, reminders, tasks): &(Conversation, Vec<Reminder>, Vec<Due>),
+    ) -> Vec<Rect> {
+        let mut hits = Vec::new();
+        let view = FeedView {
+            look,
+            conversation,
+            mode: ControlMode::Ask,
+            stop_keys: "Esc twice",
+            voice_hotkey: "Ctrl+Alt+V",
+            show_glimpse: false,
+            needs_model: false,
+            setup_problem: None,
+            speech: &SpeechSettings::default(),
+            reminders,
+            tasks,
+            above: false,
+        };
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            FeedMemory::default().show(ui, &view, &mut hits, &mut Vec::new());
+        });
+        hits
+    }
+
+    /// The feed's share of the narrowest prompt bar.
+    const SIZE: Vec2 = Vec2::new(420.0, 560.0);
+
+    #[test]
+    fn everything_in_a_full_feed_stays_inside_the_bar() {
+        let day = busy_day();
+        for language in dendri_core::i18n::languages() {
+            let mut stage = Stage::new("feed-fits", Shade::Light);
+            dendri_core::i18n::in_language(language.code, || {
+                stage.run(SIZE, |ui, page| {
+                    let hits = draw(ui, page.look, &day);
+                    assert!(hits.len() > 8, "bubbles and their buttons");
+                    for hit in hits {
+                        assert!(
+                            hit.left() >= -0.5 && hit.right() <= SIZE.x + 0.5,
+                            "{hit:?} in {}",
+                            language.code
+                        );
+                    }
+                });
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "writes pictures for a person to check"]
+    fn draw_a_full_feed_for_a_look() {
+        let Some(out) = page_stage::picture_folder() else {
+            return;
+        };
+        if !page_stage::wanted("feed") {
+            return;
+        }
+        let day = busy_day();
+        for (shade, language) in [
+            (Shade::Light, "en"),
+            (Shade::Dark, "en"),
+            (Shade::Light, "fil"),
+        ] {
+            let mut stage = Stage::new("feed-look", shade);
+            let picture = dendri_core::i18n::in_language(language, || {
+                stage.picture(SIZE, 1.5, |ui, page| {
+                    draw(ui, page.look, &day);
+                })
+            });
+            picture
+                .save(out.join(format!("feed-{shade:?}-{language}.png")))
+                .expect("the picture is written");
+        }
+    }
+
+    #[test]
+    fn rows_hold_what_fits_and_never_nothing() {
+        assert!(rows(&[], 4.0, 100.0).is_empty());
+        assert_eq!(rows(&[40.0, 40.0, 40.0], 4.0, 100.0), vec![0..2, 2..3]);
+        assert_eq!(rows(&[300.0, 40.0], 4.0, 100.0), vec![0..1, 1..2]);
+        assert_eq!(rows(&[48.0, 48.0], 4.0, 100.0), vec![0..2]);
+    }
 
     #[test]
     fn live_words_show_whole_until_they_run_long() {

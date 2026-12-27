@@ -114,6 +114,11 @@ impl AppPaths {
         self.data_dir.join("history.jsonl")
     }
 
+    /// The user's reminders. Stays on this computer.
+    pub fn reminders_file(&self) -> PathBuf {
+        self.data_dir.join("reminders.json")
+    }
+
     /// Scratch folder for files handed to provider CLIs, such as MCP configs.
     pub fn runtime_dir(&self) -> PathBuf {
         self.data_dir.join("runtime")

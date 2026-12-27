@@ -6,8 +6,14 @@
 - A welcome on the first start: pick a look and a language, connect your AI, and choose **Ask me first** or **Full control**. New installs ask first until you choose; if you already use Dendri, nothing changes. Settings, About shows it again.
 - A dark look, in Settings, Appearance: Light, Dark, or Auto to follow Windows. `theme-dark.toml` changes its colors, like `theme.toml` does for both.
 - Settings, Privacy lists what goes to your AI, what stays on this computer and how to clear it, and `PRIVACY.md` has every detail. The README and Settings used to say the conversation is never kept and never leaves; it is kept so follow-ups work, and recent parts go to your AI with each request.
+- Ask about selected text: select it in any app, press `Ctrl+Alt+A`, and explain, shorten, fix or translate it with a click, or say what you want. **Copy** takes the answer. Password boxes, password managers and private windows are left alone.
+- Drop files on Dendri to have them read, summed up or renamed: text, pictures, PDF, Word, Excel and PowerPoint. Dendri opens only what you dropped, and a rename never replaces another file.
+- Reminders: "remind me at 3 to call Mom", once or again and again, in English and Filipino, without the model. They ring with a bubble, a notification and Dendri's voice, and wait for Done or In 10 minutes. Settings, Reminders lists them.
+- Workflows run by themselves on a schedule, such as "every Friday at 5, sort my Downloads". Dendri asks before each run unless you say not to; then it waits until you have left the computer alone for a minute. You can also write a workflow yourself.
+- Windows notifications when a long task ends or Dendri needs your yes while you are in another app, in Settings, General.
 - Settings, History shows every task, each thing Dendri did for it and how it ended. It stays on your computer, leaves out anything that looks like a password, key or code, and can be cleared or turned off.
 - Settings, About has **Report a problem**: a report to copy, and the page on GitHub to paste it in. You can read it first, and Dendri sends nothing itself.
+- The tick shows on buttons such as **Yes** again, where only a gap was.
 - The page list in Settings scrolls on small screens instead of running past the bottom.
 - Google Gemini API keys work past the first action: Dendri now sends back the signed thoughts Gemini attaches to each tool call, which it asks for.
 

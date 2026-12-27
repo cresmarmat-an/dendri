@@ -4,8 +4,11 @@ use async_trait::async_trait;
 use dendri_agent::{
     Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, SummaryJob, UsageReading,
 };
+use dendri_desktop::selection::{NoSelection, Selection};
 use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
+
+use crate::alerts::AlertAnswer;
 
 /// Where asking one provider for its models stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +66,10 @@ pub enum UiEvent {
         id: u32,
         pressed: bool,
     },
+    /// The user pressed something on one of Dendri's notifications.
+    AlertAnswered(AlertAnswer),
+    /// The text selected in the app in use, or why there is none.
+    Selected(Result<Selection, NoSelection>),
     /// Esc went down twice in quick succession while a run was going.
     EscapeTwice,
     /// Voice from one listening session, numbered so a late word from an old one is ignored.

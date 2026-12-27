@@ -61,6 +61,10 @@ const KEPT: &[Fact] = &[
         detail: "What you asked and what Dendri did for it. Read it, clear it or turn it off in History.",
     },
     Fact {
+        title: "Reminders",
+        detail: "Until they are done or you delete them in Reminders.",
+    },
+    Fact {
         title: "Settings and workflows",
         detail: "Your choices on these pages and the tasks you saved.",
     },
@@ -74,7 +78,7 @@ const KEPT: &[Fact] = &[
     },
     Fact {
         title: "Not kept",
-        detail: "Screenshots and sound from your microphone are never saved.",
+        detail: "Screenshots, text you select and sound from your microphone are never saved.",
     },
 ];
 

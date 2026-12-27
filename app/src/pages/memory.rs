@@ -85,7 +85,7 @@ fn note_row(ui: &mut Ui, page: &mut PageContext<'_>, note: &Note) {
             .on_hover_text(t("Forget this"));
         let changed = text != note.text;
         let save = changed
-            && widgets::icon_button(ui, look, "check", ROW_BUTTON, Tone::Accent, false)
+            && widgets::icon_button(ui, look, "tick", ROW_BUTTON, Tone::Accent, false)
                 .on_hover_text(t("Save"))
                 .clicked();
         let width = ui.available_width();

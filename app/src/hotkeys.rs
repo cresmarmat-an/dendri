@@ -3,6 +3,7 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{Error as HotkeyError, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::events::{Notifier, UiEvent};
+use crate::ui_settings::UiSettings;
 
 /// What a global shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,9 +12,52 @@ pub enum HotkeyAction {
     Stop,
     /// Held to talk: pressing starts listening, letting go ends it.
     Voice,
+    /// Asks about the text selected in whatever app is in use.
+    Selection,
 }
 
 impl HotkeyAction {
+    /// Every action, in the order Settings lists them.
+    pub const ALL: [Self; 4] = [Self::Summon, Self::Stop, Self::Voice, Self::Selection];
+
+    /// The setting that holds its shortcut.
+    pub fn combo(self, settings: &UiSettings) -> &str {
+        match self {
+            Self::Summon => &settings.summon_hotkey,
+            Self::Stop => &settings.stop_hotkey,
+            Self::Voice => &settings.voice_hotkey,
+            Self::Selection => &settings.selection_hotkey,
+        }
+    }
+
+    pub fn set_combo(self, settings: &mut UiSettings, combo: String) {
+        *match self {
+            Self::Summon => &mut settings.summon_hotkey,
+            Self::Stop => &mut settings.stop_hotkey,
+            Self::Voice => &mut settings.voice_hotkey,
+            Self::Selection => &mut settings.selection_hotkey,
+        } = combo;
+    }
+
+    /// Its name and explanation in Settings.
+    pub fn row(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Summon => ("Open the prompt bar", ""),
+            Self::Stop => (
+                "Stop Dendri",
+                "Ends the current task, even while Dendri is clicking.",
+            ),
+            Self::Voice => (
+                "Talk to Dendri",
+                "Hold it down and speak; let go to finish.",
+            ),
+            Self::Selection => (
+                "Ask about selected text",
+                "Select text in any app and press it, then say what to do with the text.",
+            ),
+        }
+    }
+
     /// Shortcuts offered in turn when the chosen one is taken.
     fn alternatives(self) -> &'static [&'static str] {
         match self {
@@ -25,6 +69,7 @@ impl HotkeyAction {
             ],
             Self::Stop => &["Ctrl+Alt+End", "Ctrl+Alt+Pause", "Ctrl+Alt+F10"],
             Self::Voice => &["Ctrl+Alt+M", "Ctrl+Shift+Alt+V", "Ctrl+Alt+F8"],
+            Self::Selection => &["Ctrl+Alt+Q", "Ctrl+Shift+Alt+A", "Ctrl+Alt+F7"],
         }
     }
 
@@ -33,6 +78,7 @@ impl HotkeyAction {
             Self::Summon => "Open Dendri",
             Self::Stop => "Stop",
             Self::Voice => "Talk",
+            Self::Selection => "Ask about selected text",
         }
     }
 }
@@ -175,25 +221,28 @@ mod tests {
 
     #[test]
     fn default_shortcuts_parse() {
-        let defaults = crate::ui_settings::UiSettings::default();
-        assert!(parse(&defaults.summon_hotkey).is_ok());
-        assert!(parse(&defaults.stop_hotkey).is_ok());
-        assert!(parse(&defaults.voice_hotkey).is_ok());
+        let defaults = UiSettings::default();
+        for action in HotkeyAction::ALL {
+            assert!(parse(action.combo(&defaults)).is_ok(), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn each_action_changes_only_its_own_shortcut() {
+        for action in HotkeyAction::ALL {
+            let mut settings = UiSettings::default();
+            action.set_combo(&mut settings, "Ctrl+Alt+F1".into());
+            for other in HotkeyAction::ALL {
+                assert_eq!(other.combo(&settings) == "Ctrl+Alt+F1", other == action);
+            }
+        }
     }
 
     #[test]
     fn every_alternative_parses_and_differs_from_the_defaults() {
-        let defaults = crate::ui_settings::UiSettings::default();
-        let used = [
-            defaults.summon_hotkey,
-            defaults.stop_hotkey,
-            defaults.voice_hotkey,
-        ];
-        for action in [
-            HotkeyAction::Summon,
-            HotkeyAction::Stop,
-            HotkeyAction::Voice,
-        ] {
+        let defaults = UiSettings::default();
+        let used = HotkeyAction::ALL.map(|action| action.combo(&defaults).to_owned());
+        for action in HotkeyAction::ALL {
             for candidate in action.alternatives() {
                 assert!(parse(candidate).is_ok(), "{candidate}");
                 assert!(!used.iter().any(|text| text == candidate), "{candidate}");

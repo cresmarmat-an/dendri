@@ -187,6 +187,26 @@ arrow", "clear the drawings" or `Esc` twice to take them off. Anything not kept 
 few seconds, or as soon as the window under it moves, closes or scrolls. Settings, Control sets
 how long, and the colors used when you name none. Drawings are never in the model's screenshots.
 
+## Selected text and files
+
+Select text in any app and press `Ctrl+Alt+A`. It shows beside the prompt bar with one-click
+requests: explain it, make it shorter, fix the writing or translate it. You can also type or say
+your own, and **Copy** takes the answer. Password boxes, password managers and private browser
+windows are left alone.
+
+Drop files or a folder on Dendri, or on its prompt bar, and say what to do: "summarize this",
+"which of these is the newest contract", "rename these by what is in them". Dendri reads text,
+pictures, PDF, Word, Excel and PowerPoint files. It opens only what you dropped, and a rename
+never replaces a file that is already there.
+
+## Reminders
+
+"Remind me at 3 to call Mom", "remind me every Friday at 5 to water the plants", "paalalahanan mo
+ako bukas ng 8 ng umaga na magbayad ng kuryente": Dendri sets these at once, without the model.
+When the time comes it says so, shows a bubble and a Windows notification, and waits for **Done**
+or **In 10 minutes**. One that came due while Dendri was closed rings when it starts. Settings,
+Reminders lists them all, with a line to write one yourself.
+
 ## Voice
 
 Hold `Ctrl+Alt+V`, or tap the mic in the prompt bar, and talk. Dendri understands you with its
@@ -296,7 +316,7 @@ folder, stays on this computer and goes only to the program answering the reques
 with **Remember the conversation**. Facts Dendri should keep for good are memory notes, which
 Start fresh leaves alone.
 
-All three shortcuts can be changed in Settings, General. If another app, or a copy of Dendri
+Every shortcut can be changed in Settings, General. If another app, or a copy of Dendri
 that is still running, already owns one, Settings says which and offers a free shortcut you can
 switch to with one click. Only one Dendri runs at a time: opening it again brings the running
 one forward.
@@ -308,7 +328,19 @@ it. The two requests are compared word by word: what they share stays, and what 
 blank, so "send hi to John on Messenger" and "send hello to Maria on Messenger" become "send [1]
 to [2] on Messenger". Settings, Workflows lists what you saved: fill in the blanks and press
 **Run**, and the model gets the request with the steps that worked last time. Say no to an offer
-and it is not offered again.
+and it is not offered again. You can also write one yourself on the same page.
+
+A workflow can run by itself: say "every Friday at 5, sort my Downloads", or write the time on its
+card. Dendri asks before each run unless you turn off **Ask me first** for it. Then it starts once
+you have left the computer alone for a minute, and never behind a locked screen. If it finds no
+such moment within ten minutes, or Dendri was closed at that time, it asks instead. Dendri has to be open for
+any of this, and every run is in Settings, History.
+
+## Notifications
+
+When you are in another app, Windows shows a notification when a task that took 20 seconds or more
+ends, and when Dendri waits for your yes. A click on it opens the prompt bar. Settings, General
+turns either one off.
 
 ## Diagnostics
 

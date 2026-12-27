@@ -7,7 +7,10 @@
 */
 
 mod activity;
+mod agenda;
+mod alerts;
 mod app;
+mod attachments;
 mod checkup;
 mod dock;
 mod drawing_layer;
@@ -37,11 +40,11 @@ mod shared_rows;
 mod software_render;
 mod start_guard;
 mod state;
+mod task;
 mod ui_settings;
 mod usage;
 mod voice;
 mod welcome;
-mod when;
 mod widgets;
 mod workflows;
 

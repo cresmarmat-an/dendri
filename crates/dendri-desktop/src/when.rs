@@ -5,7 +5,9 @@
 
 use std::sync::OnceLock;
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday};
+use chrono::{
+    DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Weekday,
+};
 use dendri_core::i18n::t;
 use dendri_core::tr;
 
@@ -46,10 +48,24 @@ pub fn day(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// The time now, as the user's clock has it.
+pub fn now() -> NaiveDateTime {
+    Local::now().naive_local()
+}
+
+pub fn today() -> NaiveDate {
+    now().date()
+}
+
+/// A day and time together, such as "Tomorrow at 3:00 PM".
+pub fn moment(at: NaiveDateTime, today: NaiveDate) -> String {
+    tr!("{} at {}", day(at.date(), today), clock(at.time()))
+}
+
 /// The time the way the user's clock shows it, such as "3:05 PM" or "15:05".
 pub fn clock(time: NaiveTime) -> String {
     static LONG_DAY: OnceLock<bool> = OnceLock::new();
-    let long_day = *LONG_DAY.get_or_init(dendri_desktop::this_system::uses_24_hours);
+    let long_day = *LONG_DAY.get_or_init(crate::this_system::uses_24_hours);
     clock_on(time, long_day)
 }
 

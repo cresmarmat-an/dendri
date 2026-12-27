@@ -11,6 +11,7 @@ use dendri_desktop::speech::VoiceProblem;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use crate::attachments::Attachment;
 use crate::events::ListingStep;
 use crate::usage::Reported;
 
@@ -340,6 +341,8 @@ pub struct ShownMark {
 #[derive(Default)]
 pub struct Conversation {
     pub draft: String,
+    /// Selected text or files that go with the next request.
+    pub attachments: Vec<Attachment>,
     pub cancel: Option<CancellationToken>,
     /// Everything Dendri said this run, for runs whose provider only returns the end.
     pub reply: String,
@@ -372,6 +375,8 @@ pub struct Conversation {
     pub added: Vec<String>,
     /// A finished task Dendri offers to save as a workflow, until the user answers.
     pub workflow_offer: Option<crate::workflows::Workflow>,
+    /// The run works on text the user selected, so its answer can be copied with a click.
+    pub offers_copy: bool,
 }
 
 impl Conversation {
@@ -391,6 +396,7 @@ impl Conversation {
         self.marks.clear();
         self.added.clear();
         self.workflow_offer = None;
+        self.offers_copy = false;
         self.run += 1;
         self.cancel = Some(cancel);
     }
@@ -636,6 +642,7 @@ mod tests {
             ApprovalRequest {
                 tool: "click".into(),
                 summary: "Click".into(),
+                spoken: "Click".into(),
             },
             reply,
         );

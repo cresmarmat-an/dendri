@@ -127,6 +127,8 @@ pub struct UiSettings {
     pub escape_twice_ms: u64,
     /// Shortcut held down to talk to Dendri; letting go ends listening.
     pub voice_hotkey: String,
+    /// Shortcut that asks about the text selected in whatever app is in use.
+    pub selection_hotkey: String,
     /// Sends what was said as soon as listening ends, instead of leaving it to edit.
     pub voice_sends: bool,
     /// Which recognizer turns what is said into words.
@@ -228,6 +230,7 @@ impl Default for UiSettings {
             escape_twice_stops: true,
             escape_twice_ms: 450,
             voice_hotkey: "Ctrl+Alt+V".into(),
+            selection_hotkey: "Ctrl+Alt+A".into(),
             voice_sends: true,
             voice_recognizer: Recognizer::Dendri,
             act_while_talking: true,

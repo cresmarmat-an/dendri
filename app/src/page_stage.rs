@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use dendri_agent::plans::said;
 use dendri_core::{AppPaths, SettingsStore, Shade};
+use dendri_desktop::when;
 use egui::{Pos2, Rect, Ui, Vec2};
 
 use crate::activity::{Action, Activity, Ended, Record, Source};
@@ -15,6 +17,7 @@ use crate::look::Look;
 use crate::page::{Command, PageContext};
 use crate::software_render::SoftwareRenderer;
 use crate::state::{ModelCatalog, ProviderTest};
+use crate::workflows::{parts, Workflow, WorkflowSettings};
 
 /// A page's surroundings, with settings in a folder of their own.
 pub struct Stage {
@@ -24,6 +27,7 @@ pub struct Stage {
     pub settings: SettingsStore,
     catalog: ModelCatalog,
     memory: dendri_agent::Memory,
+    pub reminders: dendri_agent::plans::Reminders,
     history: dendri_agent::History,
     pub activity: Activity,
     hearing: HearingDownload,
@@ -49,6 +53,7 @@ impl Stage {
                 .expect("settings start empty"),
             catalog: ModelCatalog::default(),
             memory: dendri_agent::Memory::in_memory(),
+            reminders: dendri_agent::plans::Reminders::default(),
             history: dendri_agent::History::in_memory(),
             activity: Activity::default(),
             hearing: HearingDownload::new(std::env::temp_dir(), None),
@@ -192,6 +197,7 @@ impl Stage {
             memory: &self.memory,
             history: &self.history,
             activity: &self.activity,
+            reminders: &self.reminders,
             hearing: &self.hearing,
             bridge_error: None,
             provider_test: self.provider_test.as_ref(),
@@ -214,6 +220,36 @@ impl Stage {
         draw: impl FnMut(&mut Ui, &mut PageContext<'_>),
     ) -> image::RgbaImage {
         self.frames(3, true, size, scale, draw)
+    }
+
+    /// Reminders and workflows of every kind, so their pages have something to show.
+    pub fn fill_plans(&mut self) {
+        let now = when::now();
+        for words in [
+            "remind me tomorrow at 3 pm to call Mom",
+            "remind me every weekday at 9 am to send the daily report",
+        ] {
+            let said = said::reminder(words, now).expect("a clear reminder");
+            self.reminders
+                .add(&said.text, said.timing, now)
+                .expect("a new reminder");
+        }
+        self.settings
+            .update(|workflows: &mut WorkflowSettings| {
+                let friday = said::time("every Friday at 5 pm", now).expect("a clear time");
+                let sort = Workflow::written("Sort my Downloads folder by type");
+                workflows.plan(sort, friday, true, now);
+                workflows.saved.push(Workflow {
+                    name: "Send a message".into(),
+                    parts: parts(
+                        "send hi to John on Messenger",
+                        "send good morning to Maria on Messenger",
+                    ),
+                    steps: vec!["Open Messenger".into()],
+                    schedule: None,
+                });
+            })
+            .expect("workflows can be stored");
     }
 
     fn frames(

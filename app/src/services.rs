@@ -11,10 +11,12 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use dendri_agent::bridge::{write_mcp_config, BridgeCommand, BridgeServer, SERVER_NAME};
 use dendri_agent::drawing::Board;
+use dendri_agent::files::Handed;
+use dendri_agent::plans::{PlannedTasks, Reminders};
 use dendri_agent::quick::{self, Quick};
 use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
-    ProviderContext, ProviderStatus, RunEvent, RunRequest,
+    ProviderContext, ProviderStatus, RunEvent, RunRequest, Stores,
 };
 use dendri_core::AppPaths;
 use tokio::runtime::Runtime;
@@ -55,6 +57,11 @@ pub struct Services {
     program_starts: Arc<tokio::sync::Semaphore>,
     /// Notes about the user, shared with the `remember` tool and the Memory page.
     pub memory: Memory,
+    /// Files handed over with the request, the only ones tools open.
+    pub handed: Handed,
+    pub reminders: Reminders,
+    /// Tasks the model put on a schedule, for the app to keep.
+    pub planned: PlannedTasks,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed to start.
     pub bridge_error: Option<String>,
 }
@@ -74,13 +81,21 @@ impl Services {
             .context("could not start the async runtime")?;
         let approval = Arc::new(UiApproval::new(notifier.clone()));
         let memory = Memory::open(&paths.memory_file());
+        let handed = Handed::default();
+        let reminders = Reminders::open(&paths.reminders_file());
+        let planned = PlannedTasks::default();
         let executor = Executor::start(
             dendri_agent::tools(),
             approval,
             control,
-            memory.clone(),
-            // Only Windows has a layer that clicks pass through without blanking it.
-            Board::new(cfg!(windows)),
+            Stores {
+                memory: memory.clone(),
+                // Only Windows has a layer that clicks pass through without blanking it.
+                board: Board::new(cfg!(windows)),
+                handed: handed.clone(),
+                reminders: reminders.clone(),
+                planned: planned.clone(),
+            },
         )
         .context("could not get keyboard and mouse access")?;
         let (bridge, bridge_error) = match runtime
@@ -127,6 +142,9 @@ impl Services {
             generation: 0,
             program_starts: Arc::new(tokio::sync::Semaphore::new(1)),
             memory,
+            handed,
+            reminders,
+            planned,
             bridge_error,
         })
     }
@@ -288,6 +306,16 @@ impl Services {
         self.runtime.spawn(async move {
             download.run(http, cancel).await;
             notifier.send(UiEvent::HearingChanged);
+        });
+    }
+
+    /** Takes the text selected in the app in use, away from the interface's
+    thread because it may wait for the shortcut to be let go. */
+    pub fn take_selection(&self, shielded: bool) {
+        let notifier = self.notifier.clone();
+        self.runtime.spawn_blocking(move || {
+            let selected = dendri_desktop::selection::selected(shielded);
+            notifier.send(UiEvent::Selected(selected));
         });
     }
 

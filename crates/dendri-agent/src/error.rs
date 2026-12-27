@@ -54,6 +54,10 @@ pub enum AgentError {
     NoScreenshot,
     #[error("stopped")]
     Cancelled,
+    #[error("{0}")]
+    File(String),
+    #[error("{0}")]
+    Plan(String),
     #[error("{0} cannot answer a question without its tools")]
     CannotAnswer(String),
     #[error("{0}")]

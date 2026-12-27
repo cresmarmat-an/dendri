@@ -4,12 +4,14 @@
     opens the prompt bar on click and can be dragged to either side.
 */
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use dendri_agent::ControlMode;
 use dendri_mascot::{Mood, Point, Pose};
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
 
+use crate::attachments;
 use crate::look::{color, Look};
 use crate::paint;
 use crate::state::{Conversation, Outcome};
@@ -43,11 +45,13 @@ const MIC_BADGE_INSET: f32 = 0.2;
 /// How far down the window the mic badge's center sits.
 const MIC_BADGE_DOWN: f32 = 0.8;
 
-/// What a click on Dendri asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the user did to Dendri.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DockAction {
     TogglePrompt,
     OpenSettings,
+    /// Dropped files on it.
+    Attach(Vec<PathBuf>),
 }
 
 /// A new resting place after the user dragged Dendri.
@@ -166,7 +170,14 @@ impl Dock {
             || view.conversation.approval.is_some()
             || voice.is_listening()
             || voice.is_understanding();
-        if response.hovered() || busy || view.speaking || view.prompt_open || self.grab.is_some() {
+        let offered = attachments::hovering(&ctx);
+        if response.hovered()
+            || offered
+            || busy
+            || view.speaking
+            || view.prompt_open
+            || self.grab.is_some()
+        {
             self.last_used = Instant::now();
         }
         let peek_after = view.settings.peek_after_secs;
@@ -179,7 +190,10 @@ impl Dock {
         );
 
         let mut action = None;
-        if response.clicked() {
+        let dropped = attachments::dropped(&ctx);
+        if !dropped.is_empty() {
+            action = Some(DockAction::Attach(dropped));
+        } else if response.clicked() {
             action = Some(DockAction::TogglePrompt);
         } else if response.secondary_clicked() {
             action = Some(DockAction::OpenSettings);
@@ -202,6 +216,7 @@ impl Dock {
             .outcome
             .is_some_and(|(_, at)| at.elapsed().as_secs_f32() < OUTCOME_SECONDS);
         let lively = busy
+            || offered
             || view.speaking
             || response.hovered()
             || self.grab.is_some()
@@ -307,7 +322,12 @@ impl Dock {
             view.conversation.mulling,
             look.theme.motion.fast,
         );
-        let mood = mood_for(view);
+        // Files held over Dendri get its attentive look, so the user sees it will take them.
+        let mood = if attachments::hovering(ctx) {
+            Mood::Hearing
+        } else {
+            mood_for(view)
+        };
         if mood != self.mood {
             self.previous = self.mood;
             self.mood = mood;

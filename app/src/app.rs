@@ -4,20 +4,28 @@
     turns user actions into runs.
 */
 
-use dendri_core::tr;
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
+use chrono::{NaiveDateTime, TimeDelta};
+use dendri_agent::plans::{reminders::ReminderError, Reminder};
 use dendri_agent::{
     AgentSettings, ControlSettings, History, ProviderStatus, RunEvent, Usage, UsageReading,
     UsageSource, UsageState,
 };
+use dendri_core::i18n::{in_language, t, ENGLISH};
+use dendri_core::tr;
 use dendri_core::{AppPaths, SettingsStore, Theme};
 use dendri_desktop::speech::{Heard, Recognizer};
+use dendri_desktop::when;
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
 use crate::activity::{Activity, ActivitySettings, Record, Source};
+use crate::agenda::{Agenda, Due, Next, Presence};
+use crate::alerts::{AlertAnswer, AlertSettings, Alerts};
+use crate::attachments::{self, Attachment};
 use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::drawing_layer::{DrawingLayer, DrawingView};
 use crate::events::{Notifier, UiEvent};
@@ -35,11 +43,12 @@ use crate::start_guard::StartGuard;
 use crate::state::{
     Conversation, ModelCatalog, Outcome, ProviderTest, Step, StepState, VoiceState,
 };
+use crate::task::Task;
 use crate::ui_settings::{Setup, UiSettings, POINTER_SPEED_RANGE};
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
 use crate::welcome::WelcomeWindow;
-use crate::workflows::WorkflowSettings;
+use crate::workflows::{Workflow, WorkflowSettings};
 use dendri_desktop::mouse_watch::MouseWatch;
 
 /// How long Dendri's recognizer stays loaded unused when the wake phrase is off.
@@ -67,6 +76,10 @@ const WARM_CHECK: Duration = Duration::from_secs(30);
 const USAGE_WHILE_SHOWN: Duration = Duration::from_secs(60);
 /// How often the chosen program's usage limits are checked otherwise, so Dendri can warn.
 const USAGE_IN_BACKGROUND: Duration = Duration::from_secs(10 * 60);
+/// How often the clock is checked for reminders and scheduled tasks.
+const CLOCK_EVERY: Duration = Duration::from_secs(1);
+/// How long a reminder waits when the user asks for it later.
+const SNOOZE: TimeDelta = TimeDelta::minutes(10);
 /// How soon after a run its program's usage limits are checked, once the run has been counted.
 const USAGE_AFTER_RUN: Duration = Duration::from_secs(3);
 
@@ -103,8 +116,17 @@ pub struct DendriApp {
     run_started: (SystemTime, Instant),
     /// Tasks that finished well this session, compared to offer saving one as a workflow.
     recent_tasks: crate::workflows::Recent,
-    /// The run going now is a saved workflow, so it is not offered again.
-    running_workflow: bool,
+    /// Saved workflows and their schedules.
+    workflows: WorkflowSettings,
+    /// Scheduled workflows that came due.
+    agenda: Agenda,
+    /// Reminders ringing now.
+    ringing: Vec<Reminder>,
+    /// When the clock was last checked for reminders and schedules.
+    clock_checked: Option<Instant>,
+    alerts: Alerts,
+    /// None of Dendri's windows has the keyboard, so news needs a notification.
+    away: bool,
     dock: Dock,
     prompt: PromptBar,
     pointer: PointerLayer,
@@ -212,6 +234,9 @@ impl DendriApp {
                 .and_then(|config| config.hearing.larger),
         );
         dendri_desktop::speech::use_larger_hearing(hearing.ready_dir());
+        let alerts = Alerts::new(paths.data_dir(), notifier.clone());
+        let workflows: WorkflowSettings = settings.get();
+        services.planned.publish(workflows.in_words(when::today()));
         let catalog = ModelCatalog::with_cache(paths.models_cache_file());
         let mut app = Self {
             paths,
@@ -237,7 +262,12 @@ impl DendriApp {
             run_source: Source::Asked,
             run_started: (SystemTime::now(), Instant::now()),
             recent_tasks: crate::workflows::Recent::default(),
-            running_workflow: false,
+            workflows,
+            agenda: Agenda::default(),
+            ringing: Vec::new(),
+            clock_checked: None,
+            alerts,
+            away: false,
             dock,
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
@@ -292,6 +322,7 @@ impl DendriApp {
         self.agent = self.settings.get();
         self.control = self.settings.get();
         self.speech = self.settings.get();
+        self.reload_workflows();
         if self.look.reduce_motion != self.ui_settings.reduce_motion {
             self.look.reduce_motion = self.ui_settings.reduce_motion;
         }
@@ -349,7 +380,10 @@ impl DendriApp {
                 self.summarize_older();
             }
             UiEvent::Approval { request, reply } => {
-                self.announce(&narrator::spoken_question(&request.summary));
+                self.announce(&narrator::spoken_question(&request.spoken));
+                if self.away && self.settings.get::<AlertSettings>().asks {
+                    self.alerts.asks(&request.summary);
+                }
                 self.conversation.ask(request, reply);
                 self.prompt.show_bar();
                 self.dock.wake();
@@ -366,8 +400,23 @@ impl DendriApp {
                 (Some(HotkeyAction::Stop), true) => self.stop_run(),
                 (Some(HotkeyAction::Voice), true) => self.listen(Talk::Held),
                 (Some(HotkeyAction::Voice), false) => self.voice.finish(&mut self.conversation),
+                (Some(HotkeyAction::Selection), true) => {
+                    self.services.take_selection(self.control.privacy_shield);
+                }
                 _ => {}
             },
+            UiEvent::AlertAnswered(answer) => self.answered(answer),
+            UiEvent::Selected(selected) => {
+                match selected {
+                    Ok(selection) => {
+                        self.conversation.attachments = vec![Attachment::Selected(selection)];
+                        self.conversation.error = None;
+                    }
+                    Err(nothing) => self.conversation.error = Some(nothing.message()),
+                }
+                self.prompt.show_bar();
+                self.dock.wake();
+            }
             UiEvent::EscapeTwice => self.stop_run(),
             UiEvent::Heard { session, heard } => self.heard(session, heard),
             UiEvent::Woke { watch, result } => {
@@ -500,6 +549,7 @@ impl DendriApp {
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
         self.keep_in_history();
+        self.tell_finished();
         self.check_usage_after_run();
         // Listening only for a stop ends with the run, unless the user is talking now.
         if self.conversation.overhearing && !self.conversation.talking {
@@ -535,6 +585,25 @@ impl DendriApp {
         }
     }
 
+    /// Shows a notification when a long task ends while the user is in another app.
+    fn tell_finished(&self) {
+        let took = self.run_started.1.elapsed();
+        if !self.away || !self.settings.get::<AlertSettings>().tells_of(took) {
+            return;
+        }
+        match self.conversation.outcome {
+            Some((Outcome::Finished, _)) => {
+                self.alerts.finished(true, &self.conversation.reply);
+            }
+            Some((Outcome::Failed, _)) => {
+                let problem = self.conversation.error.as_deref().unwrap_or_default();
+                self.alerts.finished(false, t(problem));
+            }
+            // The user stopped it themselves, or it never ran.
+            Some((Outcome::Stopped, _)) | None => {}
+        }
+    }
+
     /// Adds the run that just ended to the history, unless the user keeps none.
     fn keep_in_history(&mut self) {
         if !self.settings.get::<ActivitySettings>().keep {
@@ -560,13 +629,11 @@ impl DendriApp {
     /** Offers to save the task that just finished when the same tools did an
     earlier task too. Failed, stopped and workflow runs are not counted. */
     fn offer_workflow(&mut self) {
-        let workflow_run = std::mem::take(&mut self.running_workflow);
         let finished = matches!(self.conversation.outcome, Some((Outcome::Finished, _)));
-        if workflow_run || !finished || self.conversation.error.is_some() {
+        if self.run_source != Source::Asked || !finished || self.conversation.error.is_some() {
             return;
         }
-        let settings: WorkflowSettings = self.settings.get();
-        if !settings.offer {
+        if !self.workflows.offer {
             return;
         }
         let steps: Vec<&Step> = self
@@ -579,7 +646,7 @@ impl DendriApp {
             tools: steps.iter().map(|step| step.tool.clone()).collect(),
             steps: steps.iter().map(|step| step.label().to_owned()).collect(),
         };
-        self.conversation.workflow_offer = self.recent_tasks.add(task, &settings);
+        self.conversation.workflow_offer = self.recent_tasks.add(task, &self.workflows);
     }
 
     /// Saves the offered workflow, or remembers that the user does not want it.
@@ -594,6 +661,7 @@ impl DendriApp {
                 workflows.declined.push(offer.shape());
             }
         });
+        self.reload_workflows();
         if keep {
             self.conversation.reply =
                 "Saved. You can run it with new details in Settings, Workflows.".into();
@@ -681,19 +749,14 @@ impl DendriApp {
                     }
                     dendri_desktop::speech::use_larger_hearing(None);
                 }
-                Command::RunWorkflow(prompt) => {
+                Command::RunWorkflow(task) => {
                     if self.conversation.is_running() {
                         self.conversation.error =
                             Some("Dendri is busy. Run the workflow when it finishes.".into());
                     } else {
-                        self.conversation.draft = prompt;
-                        self.running_workflow = true;
-                        self.send();
-                        if !self.conversation.is_running() {
-                            self.running_workflow = false;
-                        }
-                        self.prompt.show_bar();
+                        self.start(*task);
                     }
+                    self.prompt.show_bar();
                 }
                 Command::TestProvider(test) => {
                     let (profile, key) = *test;
@@ -742,53 +805,79 @@ impl DendriApp {
         self.look.apply(ctx);
     }
 
-    /** Starts a run with the draft, whether it was typed or said. While a run
-    works, the draft goes to it instead, as words the user added. */
+    /** Starts a run with the draft and what is attached, whether it was typed or
+    said. While a run works, they go to it instead, as words the user added. */
     fn send(&mut self) {
-        let prompt = self.conversation.draft.trim().to_owned();
-        if prompt.is_empty() {
+        let words = self.conversation.draft.trim().to_owned();
+        if words.is_empty() {
             return;
         }
+        let attached = &self.conversation.attachments;
+        let task = Task {
+            prompt: attachments::with_request(&words, attached),
+            asked: attachments::in_short(&words, attached),
+            source: Source::Asked,
+        };
+        let files = attachments::paths(attached);
         if self.conversation.is_running() {
-            self.add_to_run(prompt);
+            self.services.handed.add(files);
+            self.add_to_run(task);
+            self.conversation.attachments.clear();
             return;
         }
+        let about_text = attached
+            .iter()
+            .any(|attachment| matches!(attachment, Attachment::Selected(_)));
+        // Files from the last request stay handed over, for "now rename them".
+        if !files.is_empty() {
+            self.services.handed.set(files);
+        }
+        if self.start(task) {
+            self.conversation.draft.clear();
+            self.conversation.attachments.clear();
+            self.conversation.offers_copy = about_text;
+        }
+    }
+
+    /// Starts a run with `task`, and returns whether it started.
+    fn start(&mut self, task: Task) -> bool {
         if self.agent.provider.is_empty() || self.agent.model.is_empty() {
             self.conversation.error = Some("Choose a model in Settings > Models first.".into());
-            return;
+            return false;
         }
-        let mut request = if self.agent.remember_conversation {
-            self.history.with_context(&prompt, SystemTime::now())
+        // A scheduled task stands alone; what was talked about last has no bearing on it.
+        let mut request = if self.agent.remember_conversation && task.source != Source::Schedule {
+            self.history.with_context(&task.prompt, SystemTime::now())
         } else {
-            prompt.clone()
+            task.prompt.clone()
         };
         if let Some(note) = self.services.board().note(Instant::now()) {
             request = format!("{note}\n\n{request}");
         }
+        let now = when::now();
         let spec = RunSpec {
             provider: self.agent.provider.clone(),
             model: self.agent.model.clone(),
-            prompt: request,
+            prompt: format!("(It is {}.)\n\n{request}", now.format("%A, %Y-%m-%d %H:%M")),
             mode: self.control.mode,
-            quick: dendri_agent::quick::parse(&prompt),
+            quick: dendri_agent::quick::parse(&task.prompt, now),
         };
         match self.services.run(spec) {
             Ok(cancel) => {
                 self.run_provider.clone_from(&self.agent.provider);
                 self.run_model.clone_from(&self.agent.model);
-                self.run_source = if self.running_workflow {
-                    Source::Workflow
-                } else {
-                    Source::Asked
-                };
+                self.run_source = task.source;
                 self.run_started = (SystemTime::now(), Instant::now());
                 self.narrator.begin(self.speech.speaks(), &self.speech);
-                self.asked = prompt;
+                self.asked = task.asked;
                 self.conversation.begin(cancel);
-                self.conversation.draft.clear();
                 self.watch_mouse();
+                true
             }
-            Err(error) => self.conversation.error = Some(error),
+            Err(error) => {
+                self.conversation.error = Some(error);
+                false
+            }
         }
     }
 
@@ -810,13 +899,13 @@ impl DendriApp {
 
     /** Hands typed words to the run under way with the model's next step. If
     the run ends before another step, they become the next request. */
-    fn add_to_run(&mut self, words: String) {
+    fn add_to_run(&mut self, task: Task) {
         tracing::info!(
-            characters = words.chars().count(),
+            characters = task.prompt.chars().count(),
             "typed words added to the run under way"
         );
-        self.services.hear_more(&words);
-        self.conversation.added.push(words);
+        self.services.hear_more(&task.prompt);
+        self.conversation.added.push(task.asked);
         self.conversation.draft.clear();
         self.typed_during_run = true;
     }
@@ -1101,6 +1190,121 @@ impl DendriApp {
         }
     }
 
+    /// Holds dropped files for the next request, with the bar open to say what to do with them.
+    fn attach(&mut self, files: Vec<PathBuf>) {
+        attachments::add_files(&mut self.conversation.attachments, files);
+        self.prompt.show_bar();
+        self.dock.wake();
+    }
+
+    fn reload_workflows(&mut self) {
+        self.workflows = self.settings.get();
+        self.agenda.keep_to(&self.workflows);
+        self.services
+            .planned
+            .publish(self.workflows.in_words(when::today()));
+    }
+
+    /** Looks at the clock once a second: rings reminders that are due and takes
+    up scheduled tasks. Dendri's own idle motion already wakes the app that often. */
+    fn check_clock(&mut self) {
+        if self
+            .clock_checked
+            .is_some_and(|checked| checked.elapsed() < CLOCK_EVERY)
+        {
+            return;
+        }
+        self.clock_checked = Some(Instant::now());
+        let now = when::now();
+        self.take_planned(now);
+        for reminder in self.services.reminders.start_ringing(now) {
+            self.alerts.reminder(reminder.id, &reminder.text);
+            let line = in_language(ENGLISH, || tr!("Reminder: {}", reminder.text));
+            self.announce(&line);
+            self.prompt.show_quietly();
+            self.dock.wake();
+        }
+        self.ringing = self.services.reminders.ringing();
+        let mut workflows = self.workflows.clone();
+        let news = Agenda::has_news(&workflows, now);
+        let free = !self.conversation.is_running() && self.conversation.draft.is_empty();
+        let next = self.agenda.look(&mut workflows, now, Presence::now, free);
+        if news {
+            self.update_settings(|stored: &mut WorkflowSettings| *stored = workflows);
+            self.reload_workflows();
+        }
+        for next in next {
+            match next {
+                Next::Ask(due) => {
+                    self.alerts.time_for(due.id, &due.task);
+                    self.prompt.show_quietly();
+                    self.dock.wake();
+                }
+                Next::Start(id) => self.start_scheduled(id),
+            }
+        }
+    }
+
+    /// Keeps the tasks the model was asked to schedule with the saved workflows.
+    fn take_planned(&mut self, now: NaiveDateTime) {
+        let planned = self.services.planned.take();
+        if planned.is_empty() {
+            return;
+        }
+        self.update_settings(|workflows: &mut WorkflowSettings| {
+            for task in planned {
+                let workflow = Workflow::written(&task.request);
+                workflows.plan(workflow, task.timing, task.ask_first, now);
+            }
+        });
+        self.reload_workflows();
+    }
+
+    fn start_scheduled(&mut self, id: u64) {
+        let Some(workflow) = self.workflows.scheduled(id) else {
+            return;
+        };
+        let task = workflow.task(&[], Source::Schedule);
+        self.spoken = false;
+        self.start(task);
+        self.prompt.show_quietly();
+    }
+
+    /// Carries out what the user pressed on a notification or its bubble.
+    fn answered(&mut self, answer: AlertAnswer) {
+        let reminders = self.services.reminders.clone();
+        let result = match answer {
+            AlertAnswer::Open => {
+                self.prompt.show_bar();
+                self.dock.wake();
+                Ok(())
+            }
+            AlertAnswer::ReminderDone(id) => reminders.done(id, when::now()),
+            AlertAnswer::ReminderLater(id) => reminders.snooze(id, SNOOZE, when::now()),
+            AlertAnswer::StartTask(id) => {
+                if self.conversation.is_running() {
+                    self.conversation.error =
+                        Some("Dendri is busy. Start this when it finishes.".into());
+                    self.prompt.show_bar();
+                } else {
+                    self.agenda.drop_task(id);
+                    self.start_scheduled(id);
+                }
+                Ok(())
+            }
+            AlertAnswer::SkipTask(id) => {
+                self.agenda.drop_task(id);
+                Ok(())
+            }
+        };
+        self.ringing = reminders.ringing();
+        match result {
+            // Answered in the bubble already, and then again on the notification.
+            Ok(()) | Err(ReminderError::Unknown(_)) => {}
+            Err(error) => self.conversation.error = Some(error.to_string()),
+        }
+    }
+
     fn handle_prompt(&mut self, actions: Vec<PromptAction>) {
         for action in actions {
             match action {
@@ -1133,6 +1337,19 @@ impl DendriApp {
                 }
                 PromptAction::DismissVoice => self.conversation.voice = VoiceState::Off,
                 PromptAction::KeepWorkflow(keep) => self.keep_workflow(keep),
+                PromptAction::Attach(files) => self.attach(files),
+                PromptAction::Detach => self.conversation.attachments.clear(),
+                PromptAction::Suggested(suggestion) => {
+                    self.conversation.draft = t(suggestion.words).to_owned();
+                    if suggestion.sends {
+                        self.spoken = false;
+                        self.send();
+                    } else {
+                        self.conversation.draft.push(' ');
+                        self.prompt.show_bar();
+                    }
+                }
+                PromptAction::Answered(answer) => self.answered(answer),
             }
         }
     }
@@ -1148,6 +1365,14 @@ impl eframe::App for DendriApp {
         if self.look.shade != self.ui_settings.look.shade(ctx.system_theme()) {
             self.reload_look(ctx);
         }
+        self.away = ctx.input(|input| {
+            !input
+                .raw
+                .viewports
+                .values()
+                .any(|window| window.focused == Some(true))
+        });
+        self.check_clock();
         self.watch_escape();
         self.narrate();
         self.converse();
@@ -1205,6 +1430,7 @@ impl eframe::App for DendriApp {
         match action {
             Some(DockAction::TogglePrompt) => self.prompt.toggle(),
             Some(DockAction::OpenSettings) => self.settings_window.show_window(),
+            Some(DockAction::Attach(files)) => self.attach(files),
             None => {}
         }
         if let Some(moved) = moved {
@@ -1212,6 +1438,7 @@ impl eframe::App for DendriApp {
         }
 
         let stop_keys = self.ui_settings.stop_keys();
+        let tasks: Vec<Due> = self.agenda.asking().cloned().collect();
         let prompt_view = PromptView {
             look: &self.look,
             conversation: &mut self.conversation,
@@ -1226,6 +1453,8 @@ impl eframe::App for DendriApp {
             side: self.ui_settings.dock_side,
             screen: self.dock.screen(),
             width: self.ui_settings.prompt_width,
+            reminders: &self.ringing,
+            tasks: &tasks,
         };
         let actions = self.prompt.show(&ctx, prompt_view);
         self.handle_prompt(actions);
@@ -1267,6 +1496,7 @@ impl eframe::App for DendriApp {
                 memory: &self.services.memory,
                 history: &self.history,
                 activity: &self.activity,
+                reminders: &self.services.reminders,
                 hearing: &self.hearing,
                 commands: &mut self.commands,
                 notice: &mut self.settings_notice,
@@ -1323,10 +1553,7 @@ fn paced(control: &ControlSettings, ui: &UiSettings) -> ControlSettings {
     }
 }
 
-fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); 3] {
-    [
-        (settings.summon_hotkey.as_str(), HotkeyAction::Summon),
-        (settings.stop_hotkey.as_str(), HotkeyAction::Stop),
-        (settings.voice_hotkey.as_str(), HotkeyAction::Voice),
-    ]
+/// Every shortcut in `settings` with what it does.
+fn shortcuts(settings: &UiSettings) -> [(&str, HotkeyAction); HotkeyAction::ALL.len()] {
+    HotkeyAction::ALL.map(|action| (action.combo(settings), action))
 }

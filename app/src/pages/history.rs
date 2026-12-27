@@ -2,12 +2,12 @@
 use chrono::Local;
 use dendri_core::i18n::t;
 use dendri_core::tr;
+use dendri_desktop::when;
 use egui::{RichText, Ui};
 
 use crate::activity::{ActivitySettings, Ended, Record, Source};
 use crate::look::{color, Look};
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
-use crate::when;
 use crate::widgets::{self, Tone};
 
 /// Tasks shown at first, and added by each "Show more".

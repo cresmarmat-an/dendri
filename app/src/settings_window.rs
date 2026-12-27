@@ -470,6 +470,7 @@ mod tests {
             let mut stage = Stage::new("fit", Shade::Light);
             stage.fill_catalog();
             stage.fill_history();
+            stage.fill_plans();
             let spacing = stage.look.theme.spacing.clone();
             for window in [MIN_SIZE.x, SIZE.x] {
                 let width = window - 2.0 * spacing.window_padding - NAV_WIDTH - spacing.loose;
@@ -523,6 +524,7 @@ mod tests {
             let mut stage = Stage::new("look", shade);
             stage.fill_catalog();
             stage.fill_history();
+            stage.fill_plans();
             for (number, entry) in page::all().iter().enumerate() {
                 if !page_stage::wanted(entry.id) {
                     continue;

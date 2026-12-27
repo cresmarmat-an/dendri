@@ -14,12 +14,14 @@ mod cli;
 pub mod drawing;
 mod error;
 pub mod executor;
+pub mod files;
 pub mod history;
 mod injection;
 pub mod keys;
 pub mod mark;
 mod mcp_config;
 pub mod memory;
+pub mod plans;
 pub mod profiles;
 mod prompt;
 pub mod provider;
@@ -39,7 +41,7 @@ mod tool_catalog {
 }
 
 pub use error::AgentError;
-pub use executor::{Approval, ApprovalRequest, Executor};
+pub use executor::{Approval, ApprovalRequest, Executor, Stores};
 pub use history::{History, SummaryJob};
 pub use mark::{Mark, MarkStage};
 pub use memory::Memory;

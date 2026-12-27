@@ -29,12 +29,16 @@ anyhow = "1.0.105"
 async-trait = "0.1"
 base64 = "0.23.1"
 # The user's own time zone and calendar.
-chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }
 directories = "6.0.0"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wgpu", "accesskit", "clipboard"] }
 egui = "0.38.1"
 enigo = "0.6.1"
 getrandom = "0.3"
+# Reads the text inside Word, Excel and PowerPoint files, which are zipped XML.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1.1"
+quick-xml = "0.41"
 global-hotkey = "0.11.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 keyring = "4.2.0"

@@ -3,8 +3,8 @@
     model takes seconds for every step, which is worth it for a task but not
     for "open Spotify" or "volume up". Only plain, whole requests count:
     opening an app the Start menu lists, changing the volume or brightness,
-    minimizing, maximizing or snapping the window in use, and switching to an
-    open app. Anything more, such as "open Spotify and play my liked songs"
+    minimizing, maximizing or snapping the window in use, switching to an
+    open app, and a reminder with a plain time. Anything more, such as "open Spotify and play my liked songs"
     or a website, goes to the model as before.
 
     The action still goes through the executor, so it asks first when the
@@ -12,9 +12,13 @@
     the bubbles like any other step.
 */
 
+use chrono::{Local, NaiveDateTime};
+use dendri_core::tr;
 use serde_json::json;
 
 use crate::executor::Executor;
+use crate::plans::said::{self, Said};
+use crate::plans::{timing, Repeat};
 use crate::tool::INTENT;
 use crate::AgentError;
 
@@ -31,6 +35,8 @@ pub enum Quick {
     },
     /// Take everything Dendri drew off the screen.
     EraseDrawings,
+    /// Set a reminder.
+    Remind(Said),
 }
 
 /// Whole requests that clear Dendri's drawings, in English and Filipino.
@@ -165,8 +171,11 @@ const MORE_THAN_AN_APP: &[&str] = &[
 /// The longest app name, in words, taken as a plain request.
 const MAX_NAME_WORDS: usize = 4;
 
-/// The quick action a request asks for, or none when it needs a model.
-pub fn parse(request: &str) -> Option<Quick> {
+/// The quick action a request asks for at the time `now`, or none when it needs a model.
+pub fn parse(request: &str, now: NaiveDateTime) -> Option<Quick> {
+    if let Some(said) = said::reminder(request, now) {
+        return Some(Quick::Remind(said));
+    }
     let mut text = request
         .trim()
         .trim_end_matches(['.', '!', '?', ','])
@@ -275,6 +284,7 @@ pub async fn carry_out(executor: &Executor, action: &Quick) -> Option<Result<Str
             percent,
             app,
         } => Some(change_system(executor, action, *percent, app.as_deref()).await),
+        Quick::Remind(said) => Some(remind(executor, said).await),
         Quick::EraseDrawings => Some(
             executor
                 .call("erase_drawing", json!({}))
@@ -308,6 +318,24 @@ async fn open_app(executor: &Executor, name: &str) -> Option<Result<String, Agen
     )
 }
 
+/// Sets a reminder through the tool, so it shows as a step like any other.
+async fn remind(executor: &Executor, said: &Said) -> Result<String, AgentError> {
+    let mut args = json!({
+        "text": said.text,
+        "at": said.timing.first.format(timing::AT_FORMAT).to_string(),
+    });
+    if let Repeat::Days(days) = &said.timing.repeat {
+        let days: Vec<String> = days.iter().map(ToString::to_string).collect();
+        args["repeat"] = json!(days);
+    }
+    executor.call("set_reminder", args).await?;
+    Ok(tr!(
+        "I'll remind you: {}. {}.",
+        said.text,
+        timing::in_words(&said.timing, Local::now().date_naive())
+    ))
+}
+
 /// Changes the computer through the `system` tool and says what changed.
 async fn change_system(
     executor: &Executor,
@@ -331,6 +359,11 @@ async fn change_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever the time, for requests that name none.
+    fn parse(request: &str) -> Option<Quick> {
+        super::parse(request, NaiveDateTime::default())
+    }
 
     fn open(name: &str) -> Option<Quick> {
         Some(Quick::OpenApp(name.to_owned()))

@@ -9,10 +9,13 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::drawing::Board;
+use crate::files::Handed;
 use crate::mark::MarkStage;
 use crate::memory::Memory;
+use crate::plans::{PlannedTasks, Reminders};
 use crate::provider::RunEvent;
 use crate::settings::{ActionRule, ControlSettings};
+use dendri_core::i18n;
 use dendri_desktop::controls::Controls;
 
 use crate::tool::{self, ToolContext, ToolKind, ToolOutput, ToolSpec};
@@ -22,13 +25,26 @@ use crate::AgentError;
 #[derive(Debug, Clone)]
 pub struct ApprovalRequest {
     pub tool: String,
+    /// What it does, in the language Dendri is shown in.
     pub summary: String,
+    /// The same in English, which Dendri's voice speaks.
+    pub spoken: String,
 }
 
 /// Asks the user whether an action may run. The app implements this with its prompt card.
 #[async_trait]
 pub trait Approval: Send + Sync {
     async fn approve(&self, request: ApprovalRequest) -> bool;
+}
+
+/// What tools read and change besides the screen, shared with the app.
+#[derive(Clone)]
+pub struct Stores {
+    pub memory: Memory,
+    pub board: Board,
+    pub handed: Handed,
+    pub reminders: Reminders,
+    pub planned: PlannedTasks,
 }
 
 struct Job {
@@ -99,8 +115,7 @@ impl Executor {
         tools: Vec<ToolSpec>,
         approval: Arc<dyn Approval>,
         control: ControlSettings,
-        memory: Memory,
-        board: Board,
+        stores: Stores,
     ) -> Result<Self, AgentError> {
         let (sender, receiver) = mpsc::unbounded_channel();
         let (ready_sender, ready_receiver) = std::sync::mpsc::channel();
@@ -110,7 +125,7 @@ impl Executor {
         let initial = control.clone();
         let events = broadcast::channel(EVENT_BACKLOG).0;
         let thread_events = events.clone();
-        let thread_board = board.clone();
+        let board = stores.board.clone();
         thread::Builder::new()
             .name("dendri-tools".into())
             .spawn(move || {
@@ -118,8 +133,7 @@ impl Executor {
                     thread_tools,
                     receiver,
                     initial,
-                    memory,
-                    thread_board,
+                    stores,
                     ready_sender,
                     thread_events,
                 )
@@ -380,6 +394,7 @@ impl Executor {
             let request = ApprovalRequest {
                 tool: tool.name.to_owned(),
                 summary: summary.clone(),
+                spoken: i18n::in_language(i18n::ENGLISH, || (tool.summarize)(&args)),
             };
             let approved = tokio::select! {
                 approved = self.approval.approve(request) => approved,
@@ -420,8 +435,7 @@ fn tool_thread(
     tools: Arc<HashMap<&'static str, ToolSpec>>,
     mut receiver: mpsc::UnboundedReceiver<Message>,
     control: ControlSettings,
-    memory: Memory,
-    board: Board,
+    stores: Stores,
     ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
     events: broadcast::Sender<RunEvent>,
 ) {
@@ -443,8 +457,11 @@ fn tool_thread(
         hand_at: None,
         notices: Vec::new(),
         glimpse: None,
-        memory,
-        board,
+        memory: stores.memory,
+        board: stores.board,
+        handed: stores.handed,
+        reminders: stores.reminders,
+        planned: stores.planned,
         run: stopped_token(),
     };
     while let Some(message) = receiver.blocking_recv() {

@@ -10,14 +10,22 @@
     through to whatever is underneath.
 */
 
+use std::path::PathBuf;
+
+use dendri_agent::plans::Reminder;
 use dendri_agent::{AgentSettings, ControlMode};
 use dendri_core::i18n::t;
 use dendri_core::tr;
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{
     Align, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect, ScrollArea, TextEdit, Ui,
     UiBuilder, Vec2, ViewportBuilder, ViewportCommand, ViewportId, WindowLevel,
 };
 
+use crate::agenda::Due;
+use crate::alerts::AlertAnswer;
+use crate::attachments::{self, Suggestion};
 use crate::feed::{FeedMemory, FeedView};
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
@@ -57,6 +65,14 @@ pub enum PromptAction {
     DismissVoice,
     /// Saves the offered workflow, or declines it for good.
     KeepWorkflow(bool),
+    /// Files were dropped on the bar.
+    Attach(Vec<PathBuf>),
+    /// Takes back what was attached.
+    Detach,
+    /// Sends this request with what is attached.
+    Suggested(&'static Suggestion),
+    /// Answers a reminder or a scheduled task.
+    Answered(AlertAnswer),
 }
 
 /// What the bar shows this frame.
@@ -79,6 +95,9 @@ pub struct PromptView<'a> {
     pub side: DockSide,
     pub screen: Vec2,
     pub width: f32,
+    /// Reminders ringing and scheduled tasks waiting for a yes.
+    pub reminders: &'a [Reminder],
+    pub tasks: &'a [Due],
 }
 
 #[derive(Default)]
@@ -89,6 +108,9 @@ pub struct PromptBar {
     /// The height the text field wanted last frame, which sets the row's height.
     field_height: f32,
     focus_pending: bool,
+    /** Whether the window took the keyboard as it opened. Kept while it is
+    open, because the windowing library remakes a window when this changes. */
+    opened_active: bool,
     passthrough: bool,
     feed: FeedMemory,
 }
@@ -120,8 +142,19 @@ impl PromptBar {
 
     /// Opens the bar and puts the cursor in the text field.
     pub fn show_bar(&mut self) {
-        self.open = true;
+        if !self.open {
+            self.open = true;
+            self.opened_active = true;
+        }
         self.focus_pending = true;
+    }
+
+    /// Opens the bar for news, without taking the keyboard from what the user is typing in.
+    pub fn show_quietly(&mut self) {
+        if !self.open {
+            self.open = true;
+            self.opened_active = false;
+        }
     }
 
     pub fn close(&mut self) {
@@ -145,6 +178,7 @@ impl PromptBar {
             .with_resizable(false)
             .with_has_shadow(false)
             .with_taskbar(false)
+            .with_active(self.opened_active)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_inner_size(placement.size)
             .with_position(placement.position);
@@ -155,6 +189,10 @@ impl PromptBar {
             }
             if ui.ctx().input(|input| input.viewport().close_requested()) {
                 actions.push(PromptAction::Close);
+            }
+            let dropped = attachments::dropped(ui.ctx());
+            if !dropped.is_empty() {
+                actions.push(PromptAction::Attach(dropped));
             }
             let content = Rect::from_min_size(Pos2::ZERO, placement.size).shrink(room);
             let mut hits = Vec::new();
@@ -252,6 +290,9 @@ impl PromptBar {
             needs_model: view.agent.provider.is_empty() || view.agent.model.is_empty(),
             setup_problem: view.setup_problem,
             speech: view.speech,
+            reminders: view.reminders,
+            tasks: view.tasks,
+            above,
         };
         let feed = &mut self.feed;
         let output = ui
@@ -402,6 +443,8 @@ fn row(
         }
         let hint_text = if listening {
             t("Listening")
+        } else if !view.conversation.attachments.is_empty() {
+            t("What should Dendri do with it?")
         } else {
             t("Ask Dendri to do something")
         };
@@ -414,6 +457,11 @@ fn row(
         wanted = field_wants;
         if focus {
             field.request_focus();
+            // Words put in the field for the user are there to be added to.
+            let end = CCursor::new(view.conversation.draft.chars().count());
+            let mut state = TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+            state.store(ui.ctx(), field.id);
         }
         let submitted = field.has_focus()
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));

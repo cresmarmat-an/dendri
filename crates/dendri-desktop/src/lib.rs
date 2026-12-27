@@ -18,16 +18,20 @@ mod input;
 pub mod launch;
 pub mod mic;
 pub mod mouse_watch;
+pub mod notify;
 // Only Windows plays sound so far.
 #[cfg(windows)]
 mod own;
+pub mod pdf;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod playback;
 mod pointer;
+pub mod presence;
 mod process;
 mod reach;
 #[cfg(windows)]
 mod registry;
+pub mod selection;
 mod shield;
 mod single_instance;
 pub mod speaker;
@@ -37,6 +41,7 @@ pub mod stretches;
 pub mod system;
 pub mod this_system;
 pub mod underlay;
+pub mod when;
 
 pub use alert::show_error;
 pub use capture::{capture, displays, encode, DisplayInfo, ImageFormat, Screenshot};
@@ -93,4 +98,8 @@ pub enum DesktopError {
     Launch(String),
     #[error("could not watch the keyboard: {0}")]
     Keyboard(String),
+    #[error("could not show a notification: {0}")]
+    Notify(String),
+    #[error("could not read the document: {0}")]
+    Document(String),
 }
