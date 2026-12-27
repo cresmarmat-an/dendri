@@ -1,4 +1,4 @@
-use dendri_core::SettingsSection;
+use dendri_core::{SettingsSection, Shade};
 use dendri_desktop::speech::Recognizer;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,44 @@ pub enum DockSide {
     Left,
     #[default]
     Right,
+}
+
+/// Which look Dendri's windows have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookChoice {
+    #[default]
+    Light,
+    Dark,
+    /// Whatever Windows uses for its apps.
+    System,
+}
+
+impl LookChoice {
+    /// The look to draw with, given the one the system uses, if it says.
+    pub fn shade(self, system: Option<egui::Theme>) -> Shade {
+        let dark = match self {
+            Self::Light => false,
+            Self::Dark => true,
+            Self::System => system == Some(egui::Theme::Dark),
+        };
+        if dark {
+            Shade::Dark
+        } else {
+            Shade::Light
+        }
+    }
+}
+
+/// Whether the welcome still has to be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Setup {
+    /// Set for a new install, until the user closes the welcome.
+    Pending,
+    /// Also what settings from before the welcome existed mean.
+    #[default]
+    Done,
 }
 
 /**
@@ -71,6 +109,7 @@ impl RendererChoice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
+    pub setup: Setup,
     pub dock_side: DockSide,
     /// Mascot's vertical position as a fraction of the screen height.
     pub dock_y: f32,
@@ -124,6 +163,9 @@ pub struct UiSettings {
     lower is slower and easier to follow, higher is quicker. */
     pub pointer_speed: f32,
     pub renderer: RendererChoice,
+    pub look: LookChoice,
+    /// Code of the language everything is shown in, such as "fil".
+    pub language: String,
     pub reduce_motion: bool,
     /** Folded parts of Settings the user opened or shut, by key: true is open.
     A part not listed starts the way its page sets. */
@@ -176,6 +218,7 @@ impl UiSettings {
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
+            setup: Setup::default(),
             dock_side: DockSide::Right,
             dock_y: 0.62,
             mascot_size: 84.0,
@@ -200,6 +243,8 @@ impl Default for UiSettings {
             ink: Ink::default(),
             pointer_speed: 1.0,
             renderer: RendererChoice::Wgpu,
+            look: LookChoice::default(),
+            language: dendri_core::i18n::ENGLISH.to_owned(),
             reduce_motion: false,
             folds: std::collections::BTreeMap::new(),
             prompt_width: 560.0,

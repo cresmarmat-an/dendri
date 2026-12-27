@@ -1,3 +1,4 @@
+use dendri_core::tr;
 use dendri_desktop::{Button, Key};
 use serde_json::{json, Value};
 
@@ -42,7 +43,7 @@ pub fn register() -> ToolSpec {
             } else {
                 ""
             };
-            format!("Fill the field at {} with \"{preview}{cut}\"", place(args))
+            tr!("Fill the field at {} with \"{}{}\"", place(args), preview, cut)
         },
         mark: Some(|context, args| {
             Ok(Mark::Click {

@@ -1,4 +1,5 @@
 // Draws anything over any app, for the user to see: shapes, lines, writing and pictures.
+use dendri_core::tr;
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -92,17 +93,17 @@ fn summarize(args: &Value) -> String {
     };
     let items = items(args);
     let [item] = items.as_slice() else {
-        return format!("Draw {} things on the screen", items.len());
+        return tr!("Draw {} things on the screen", items.len());
     };
     let shape = words(item, "shape")
         .unwrap_or_else(|| "something".to_owned())
         .replace('_', " ");
     match (words(item, "text"), shape.as_str()) {
-        (Some(text), "text") => format!("Write: {text}"),
-        (Some(text), _) => format!("Draw {shape}: {text}"),
+        (Some(text), "text") => tr!("Write: {}", text),
+        (Some(text), _) => tr!("Draw {}: {}", shape, text),
         (None, _) => match words(item, "color") {
-            Some(color) => format!("Draw {shape} in {color}"),
-            None => format!("Draw {shape}"),
+            Some(color) => tr!("Draw {} in {}", shape, color),
+            None => tr!("Draw {}", shape),
         },
     }
 }

@@ -6,6 +6,7 @@ use crate::tool::{
     ToolKind, ToolOutput, ToolSpec, CONTROL, REAL_POINTER,
 };
 use crate::AgentError;
+use dendri_core::tr;
 
 /// Most notches in one call, so one call cannot fling a page.
 const MAX_NOTCHES: i64 = 25;
@@ -29,8 +30,11 @@ pub fn register() -> ToolSpec {
         },
         summarize: |args| {
             let down = integer_or(args, "down", 0);
-            let direction = if down >= 0 { "down" } else { "up" };
-            format!("Scroll {direction} at {}", place(args))
+            if down >= 0 {
+                tr!("Scroll down at {}", place(args))
+            } else {
+                tr!("Scroll up at {}", place(args))
+            }
         },
         mark: Some(|context, args| {
             Ok(Mark::Scroll {

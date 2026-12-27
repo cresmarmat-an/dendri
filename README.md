@@ -54,6 +54,13 @@ the Store's access: the secrets `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIE
 `packaging/msix/identity.json`. Until then that step says what is missing and skips. The Store
 takes only a version higher than the last one, so every Store release needs a new version.
 
+### The first start
+
+The first time, a short welcome lets you pick a light or dark look and a language, connect an AI
+and choose how much Dendri may do on its own: **Ask me first**, which waits for your yes before
+each action, or **Full control**. Until you choose, a new install asks first. Settings, About shows
+the welcome again; an update never changes what you had.
+
 ### If Dendri does not start
 
 Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`
@@ -315,11 +322,20 @@ heard you. **Copy report** puts all of it on the clipboard to paste wherever you
 The longer you use Dendri, the better it knows how you work. When you tell it something lasting,
 such as the folder you keep invoices in or the browser you prefer, the model saves a one-line
 note. Before each request, the notes that fit it go along with it, so you don't have to say it
-again. Notes stay in `memory.json` in Dendri's data folder, on your computer only.
+again. Notes are kept in `memory.json` in Dendri's data folder on your computer; the ones that fit
+a request go to the AI you chose, with that request.
 
-Dendri never keeps passwords, keys, codes, card or account numbers, screenshots or the
-conversation itself; any note that looks like one is refused. Settings, Memory lists every note
-for you to edit or delete, has **Forget everything**, and has a switch to stop learning.
+A note never holds a password, key, code, card or account number, or what you said word for
+word; any note that looks like one is refused. Settings, Memory lists every note for you to edit
+or delete, has **Forget everything**, and has a switch to stop learning. The running conversation
+is a separate file, `conversation.json`, kept so follow-ups make sense; **Remember the
+conversation** in Settings, General turns that off and **Start fresh** deletes it.
+
+## Privacy
+
+Dendri has no account, no server of its own and no tracking. What it sends goes only to the AI
+you choose, when you ask for something, and what it keeps stays on your computer. Settings,
+Privacy lists both, and [PRIVACY.md](PRIVACY.md) has every detail, file by file.
 
 ## Building from source
 

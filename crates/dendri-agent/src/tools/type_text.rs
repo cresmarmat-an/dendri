@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::tool::{string, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
+use dendri_core::tr;
 
 /// Characters shown in the permission prompt before the text is cut.
 const PREVIEW_CHARS: usize = 60;
@@ -22,7 +23,7 @@ pub fn register() -> ToolSpec {
             let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
             let preview: String = text.chars().take(PREVIEW_CHARS).collect();
             let cut = if text.chars().count() > PREVIEW_CHARS { "..." } else { "" };
-            format!("Type \"{preview}{cut}\"")
+            tr!("Type \"{}{}\"", preview, cut)
         },
         mark: None,
         run,

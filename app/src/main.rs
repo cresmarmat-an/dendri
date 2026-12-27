@@ -19,13 +19,17 @@ mod look;
 mod narrator;
 mod overlay;
 mod page;
+#[cfg(test)]
+mod page_stage;
 mod paint;
+mod panel;
 mod picker;
 mod pointer_layer;
 mod prompt_bar;
 mod services;
 mod settings_search;
 mod settings_window;
+mod shared_rows;
 #[cfg(test)]
 mod software_render;
 mod start_guard;
@@ -33,6 +37,7 @@ mod state;
 mod ui_settings;
 mod usage;
 mod voice;
+mod welcome;
 mod widgets;
 mod workflows;
 
@@ -44,13 +49,15 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use dendri_agent::{ControlMode, ControlSettings};
 use dendri_core::{AppPaths, SettingsStore, Theme};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::{DendriApp, Startup};
 use crate::dock::Dock;
+use crate::look::Look;
 use crate::start_guard::{Pick, StartGuard};
-use crate::ui_settings::{RendererChoice, UiSettings};
+use crate::ui_settings::{RendererChoice, Setup, UiSettings};
 
 const LOG_FILE: &str = "dendri.log";
 /// The session before this one, kept when Dendri starts.
@@ -127,7 +134,8 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
         }
     };
 
-    let (settings, broken) = SettingsStore::load_or_recover(&paths.settings_file())
+    let new_install = is_new_install(&paths);
+    let (mut settings, broken) = SettingsStore::load_or_recover(&paths.settings_file())
         .context("could not read settings")?;
     if let Some(kept) = broken {
         tracing::warn!(
@@ -135,11 +143,19 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
             "the settings file was damaged; it was set aside and Dendri started with defaults"
         );
     }
-    let theme = Theme::load(&paths.theme_file()).unwrap_or_else(|error| {
-        tracing::warn!(%error, "theme file has a problem; using the built-in look");
-        Theme::built_in()
-    });
+    if new_install {
+        tracing::info!("first start on this computer; the welcome will show");
+        start_new_install(&mut settings).context("could not store the first settings")?;
+    }
     let mut ui_settings: UiSettings = settings.get();
+    dendri_core::i18n::choose(&ui_settings.language);
+    // Windows' own choice is known once there is a window; the app follows it then.
+    let shade = ui_settings.look.shade(None);
+    let theme =
+        Theme::load(shade, &paths.theme_file(), &paths.dark_theme_file()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "a theme file has a problem; using the built-in look");
+            Theme::built_in(shade)
+        });
     let died = StartGuard::died(paths.data_dir());
     let pick = start_guard::pick(ui_settings.renderer, forced_renderer(), &died);
     let renderer = match pick {
@@ -175,7 +191,7 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
     let mut startup = Startup {
         paths,
         settings,
-        theme,
+        look: Look::new(theme, shade, ui_settings.reduce_motion),
         started,
         start_guard,
     };
@@ -210,6 +226,28 @@ fn run(started: Instant) -> anyhow::Result<Ended> {
             renderer.name()
         )),
     }
+}
+
+/** Whether nobody has used Dendri here before. Any file an earlier version
+left counts as use, so an update never shows the welcome or changes how
+Dendri behaves. */
+fn is_new_install(paths: &AppPaths) -> bool {
+    ![
+        paths.settings_file(),
+        paths.models_cache_file(),
+        paths.conversation_file(),
+        paths.memory_file(),
+    ]
+    .iter()
+    .any(|file| file.exists())
+}
+
+/** A new user sees the welcome, and until they choose otherwise there Dendri
+asks before it acts. */
+fn start_new_install(settings: &mut SettingsStore) -> Result<(), dendri_core::SettingsError> {
+    settings.update::<UiSettings>(|ui| ui.setup = Setup::Pending)?;
+    settings.update::<ControlSettings>(|control| control.mode = ControlMode::Ask)?;
+    settings.save()
 }
 
 /// The renderer `DENDRI_RENDERER` asks for, if it names one.
@@ -406,17 +444,39 @@ fn start_logging(paths: &AppPaths) {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
-    use super::see_through_wgpu;
-    use eframe::egui_wgpu::WgpuSetup;
+    use super::*;
 
+    #[test]
+    fn only_a_new_install_gets_the_welcome_and_asks_first() {
+        let folder = std::env::temp_dir().join(format!("dendri-first-{}", std::process::id()));
+        let paths = AppPaths::at(&folder.join("config"), &folder.join("data"));
+        paths.ensure().expect("the folders are made");
+        assert!(is_new_install(&paths));
+        let mut settings = SettingsStore::load(&paths.settings_file()).expect("settings start");
+        start_new_install(&mut settings).expect("the first settings are stored");
+        assert_eq!(settings.get::<UiSettings>().setup, Setup::Pending);
+        assert_eq!(settings.get::<ControlSettings>().mode, ControlMode::Ask);
+        assert!(!is_new_install(&paths));
+
+        // Someone who used an earlier version keeps what they had.
+        std::fs::remove_file(paths.settings_file()).expect("the settings are removed");
+        std::fs::write(paths.models_cache_file(), "{}").expect("a model list is left");
+        assert!(!is_new_install(&paths));
+        let kept = SettingsStore::load(&paths.settings_file()).expect("settings start");
+        assert_eq!(kept.get::<UiSettings>().setup, Setup::Done);
+        assert_eq!(kept.get::<ControlSettings>().mode, ControlMode::Autonomous);
+        std::fs::remove_dir_all(&folder).expect("the folder is removed");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn wgpu_on_windows_uses_direct3d_12_alone() {
         if std::env::var_os("WGPU_BACKEND").is_some() {
             return;
         }
-        let WgpuSetup::CreateNew(setup) = see_through_wgpu().wgpu_setup else {
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = see_through_wgpu().wgpu_setup else {
             panic!("Dendri makes its own wgpu instance");
         };
         assert_eq!(

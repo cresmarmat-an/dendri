@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use crate::mark::{point_arg, Mark};
 use crate::tool::{control_schema, place, ToolContext, ToolKind, ToolOutput, ToolSpec, CONTROL};
 use crate::AgentError;
+use dendri_core::tr;
 
 pub fn register() -> ToolSpec {
     ToolSpec {
@@ -20,7 +21,7 @@ pub fn register() -> ToolSpec {
                 "required": []
             })
         },
-        summarize: |args| format!("Move the pointer to {}", place(args)),
+        summarize: |args| tr!("Move the pointer to {}", place(args)),
         mark: Some(|context, args| Ok(Mark::Point(point_arg("move_pointer", context, args)?))),
         run,
     }

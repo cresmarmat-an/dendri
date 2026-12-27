@@ -4,6 +4,7 @@
     no terminal command.
 */
 
+use dendri_core::tr;
 use serde_json::{json, Value};
 
 use crate::tool::{string, ToolContext, ToolKind, ToolOutput, ToolSpec};
@@ -25,7 +26,7 @@ pub fn register() -> ToolSpec {
         },
         summarize: |args| {
             let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
-            format!("Open {}", name.trim())
+            tr!("Open {}", name.trim())
         },
         mark: None,
         run,

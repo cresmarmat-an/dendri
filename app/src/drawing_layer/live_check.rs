@@ -176,8 +176,8 @@ fn drawings_land_on_their_pixels_and_leave_with_their_window() {
     let left = std::sync::Arc::<std::sync::Mutex<Vec<String>>>::default();
     let check = Check {
         look: Look {
-            theme: dendri_core::Theme::built_in(),
             reduce_motion: false,
+            ..Look::built_in(dendri_core::Shade::Light)
         },
         board: Board::new(true),
         drawings: DrawingLayer::default(),

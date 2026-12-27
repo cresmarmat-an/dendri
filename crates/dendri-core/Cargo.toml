@@ -14,6 +14,9 @@ thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+dendri-build.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx"] }
 

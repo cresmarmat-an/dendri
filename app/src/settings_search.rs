@@ -8,6 +8,7 @@
     for a moment so the eye finds it.
 */
 
+use dendri_core::i18n::Words;
 use egui::{Align, Id, Rect, Ui};
 
 /// How long a setting glows after a search result opened it, in seconds.
@@ -21,6 +22,8 @@ pub struct Entry {
     pub title: String,
     /// The explanation under the title, when it has one.
     pub detail: String,
+    /// The title and explanation as written in English, which finds them in any language.
+    pub english: String,
 }
 
 /// What is being recorded while a page is drawn for the index.
@@ -111,7 +114,9 @@ pub fn finish_recording(ui: &Ui) -> Vec<Entry> {
 
 /** Reports a heading or setting drawn at `rect`. Returns how strongly it
 should glow, 0 to 1, when a search result just opened it. */
-pub fn note(ui: &Ui, title: &str, detail: &str, rect: Rect) -> f32 {
+pub fn note(ui: &Ui, title: &Words<'_>, detail: &Words<'_>, rect: Rect) -> f32 {
+    let english = format!("{} {}", title.english(), detail.english());
+    let (title, detail) = (title.shown(), detail.shown());
     let probing = ui.data_mut(|data| {
         let probe = data.get_temp_mut_or_default::<Probe>(probe_id());
         let Some(wanted) = &probe.title else {
@@ -132,6 +137,7 @@ pub fn note(ui: &Ui, title: &str, detail: &str, rect: Rect) -> f32 {
                 page,
                 title: title.to_owned(),
                 detail: detail.to_owned(),
+                english,
             });
         }
     });
@@ -162,7 +168,7 @@ pub fn note(ui: &Ui, title: &str, detail: &str, rect: Rect) -> f32 {
 }
 
 /// Adds a caption to the heading recorded just before it, when that heading has none.
-pub fn note_caption(ui: &Ui, text: &str) {
+pub fn note_caption(ui: &Ui, text: &Words<'_>) {
     ui.data_mut(|data| {
         let recording = data.get_temp_mut_or_default::<Recording>(recording_id());
         if recording.page.is_none() {
@@ -170,7 +176,8 @@ pub fn note_caption(ui: &Ui, text: &str) {
         }
         if let Some(last) = recording.found.last_mut() {
             if last.detail.is_empty() {
-                last.detail = text.to_owned();
+                last.detail = text.shown().to_owned();
+                last.english.push_str(text.english());
             }
         }
     });
@@ -199,8 +206,9 @@ pub fn search<'a>(index: &'a [Entry], page_titles: &[&str], query: &str) -> Vec<
             let title = entry.title.to_lowercase();
             let page = page_titles.get(entry.page).copied().unwrap_or_default();
             let haystack = format!(
-                "{title} {} {}",
+                "{title} {} {} {}",
                 entry.detail.to_lowercase(),
+                entry.english.to_lowercase(),
                 page.to_lowercase()
             );
             if !words.iter().all(|word| haystack.contains(word)) {
@@ -238,6 +246,7 @@ mod tests {
             page,
             title: title.into(),
             detail: detail.into(),
+            english: format!("{title} {detail}"),
         }
     }
 
@@ -292,11 +301,16 @@ mod tests {
         let mut recorded = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             start_recording(ui, 3);
-            note(ui, "Voice", "", Rect::NOTHING);
-            note_caption(ui, "How Dendri sounds.");
-            note(ui, "Speed", "How fast it talks.", Rect::NOTHING);
+            note(ui, &"Voice".into(), &"".into(), Rect::NOTHING);
+            note_caption(ui, &"How Dendri sounds.".into());
+            note(
+                ui,
+                &"Speed".into(),
+                &"How fast it talks.".into(),
+                Rect::NOTHING,
+            );
             recorded = finish_recording(ui);
-            note(ui, "Not recorded", "", Rect::NOTHING);
+            note(ui, &"Not recorded".into(), &"".into(), Rect::NOTHING);
             assert!(finish_recording(ui).is_empty());
         });
         output.textures_delta.clear();

@@ -1,4 +1,6 @@
 // Tasks the user saved to run again with new details.
+use dendri_core::i18n::t;
+use dendri_core::tr;
 use egui::{RichText, TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Command, Page, PageContext};
@@ -40,7 +42,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 ui,
                 look,
                 "Tasks you said no to",
-                &format!(
+                tr!(
                     "{} kept out of the offers. Clear the list to be asked again.",
                     settings.declined.len()
                 ),
@@ -69,7 +71,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::text_field(
                 ui,
                 look,
-                TextEdit::singleline(&mut workflow.name).hint_text("Name"),
+                TextEdit::singleline(&mut workflow.name).hint_text(t("Name")),
             );
             ui.add_space(look.theme.spacing.tight);
             ui.label(RichText::new(workflow.shape()).color(look.ink_soft()));

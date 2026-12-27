@@ -3,6 +3,8 @@
     a button to forget everything, and a switch to stop learning altogether.
 */
 use dendri_agent::memory::{Note, MAX_NOTE_CHARS};
+use dendri_core::i18n::t;
+use dendri_core::tr;
 use egui::{TextEdit, Ui};
 
 use crate::page::{scratch, set_scratch, Page, PageContext};
@@ -49,11 +51,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     ui.add_space(look.theme.spacing.loose);
     let notes = memory.notes();
     widgets::card(ui, look, |ui| {
-        widgets::heading(
-            ui,
-            look,
-            &format!("What Dendri remembers ({})", notes.len()),
-        );
+        widgets::heading(ui, look, tr!("What Dendri remembers ({})", notes.len()));
         ui.add_space(look.theme.spacing.tight);
         if notes.is_empty() {
             widgets::caption(
@@ -84,11 +82,11 @@ fn note_row(ui: &mut Ui, page: &mut PageContext<'_>, note: &Note) {
     // Right to left: the buttons sit at the end and the note takes the rest.
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let delete = widgets::icon_button(ui, look, "trash", ROW_BUTTON, Tone::Ghost, false)
-            .on_hover_text("Forget this");
+            .on_hover_text(t("Forget this"));
         let changed = text != note.text;
         let save = changed
             && widgets::icon_button(ui, look, "check", ROW_BUTTON, Tone::Accent, false)
-                .on_hover_text("Save")
+                .on_hover_text(t("Save"))
                 .clicked();
         let width = ui.available_width();
         widgets::text_field(

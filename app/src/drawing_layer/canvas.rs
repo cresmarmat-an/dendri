@@ -531,7 +531,7 @@ mod tests {
     }
 
     fn defaults() -> Defaults {
-        let theme = dendri_core::Theme::built_in();
+        let theme = dendri_core::Theme::built_in(dendri_core::Shade::Light);
         Defaults {
             line: color(theme.palette.accent),
             note_ink: color(theme.palette.accent_ink),

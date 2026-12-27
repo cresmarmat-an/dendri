@@ -1,5 +1,7 @@
 // Shortcuts, where the mascot sits, and extra instructions for the model.
 use dendri_agent::AgentSettings;
+use dendri_core::i18n::t;
+use dendri_core::tr;
 use dendri_desktop::speech::Recognizer;
 use dendri_desktop::startup;
 use egui::{Slider, TextEdit, Ui};
@@ -64,10 +66,15 @@ the microphone stays open and where the words go. */
 fn hands_free(ui: &mut Ui, page: &mut PageContext<'_>, ui_settings: &UiSettings) {
     let look = page.look;
     let mut on = ui_settings.hands_free;
-    let detail = format!(
-        "Say \"{}\" and then what you need. The microphone stays on while this is on, and Dendri shows a mic badge the whole time. What you say after the phrase goes to Windows' online speech recognition, just like holding the shortcut.",
-        ui_settings.wake_phrase
-    );
+    let heard_by = t(match ui_settings.voice_recognizer {
+        Recognizer::Dendri => {
+            "What you say is made out on this computer by Dendri's own recognizer."
+        }
+        Recognizer::Windows => {
+            "What you say after the phrase goes to Windows' online speech recognition."
+        }
+    });
+    let detail = tr!("Say \"{}\" and then what you need. The microphone stays on while this is on, and Dendri shows a mic badge the whole time. {}", ui_settings.wake_phrase, heard_by);
     widgets::setting_row(ui, look, "Talk without a shortcut", &detail, |ui| {
         widgets::toggle(ui, look, &mut on)
     });
@@ -132,7 +139,7 @@ fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) 
         ui,
         look,
         "Remember the conversation",
-        "One conversation that lasts across restarts, so follow-ups like \"now save it\" make sense. Recent exchanges go with each request whole and older ones in brief. It stays on this computer.",
+        "One conversation that lasts across restarts, so follow-ups like \"now save it\" make sense. It is kept on this computer. Recent exchanges go to your AI with each request whole, and older ones in brief.",
         |ui| widgets::toggle(ui, look, &mut on),
     );
     if on != agent.remember_conversation {
@@ -140,16 +147,19 @@ fn conversation(ui: &mut Ui, page: &mut PageContext<'_>, agent: &AgentSettings) 
     }
     let exchanges = page.history.exchanges();
     let held = match exchanges {
-        0 => "Nothing yet.".to_owned(),
-        1 => "Dendri holds 1 exchange.".to_owned(),
-        many => format!("Dendri holds {many} exchanges."),
+        0 => t("Nothing yet.").to_owned(),
+        1 => t("Dendri holds 1 exchange.").to_owned(),
+        many => tr!("Dendri holds {} exchanges.", many),
     };
     let confirming: bool = scratch(ui, CONFIRM_FRESH);
     widgets::setting_row(
         ui,
         look,
         "Start fresh",
-        &format!("Forgets the whole conversation, here and on disk. Memory notes stay. {held}"),
+        tr!(
+            "Forgets the whole conversation, here and on disk. Memory notes stay. {}",
+            held
+        ),
         |ui| {
             let enabled = exchanges > 0 && !confirming;
             ui.add_enabled_ui(enabled, |ui| {
@@ -341,7 +351,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 else {
                     continue;
                 };
-                let label = format!("Use {free} instead");
+                let label = tr!("Use {} instead", free);
                 if widgets::pill_button(ui, look, &label, Some("check"), Tone::Dark).clicked() {
                     use_shortcut(ui, page, action, free);
                 }

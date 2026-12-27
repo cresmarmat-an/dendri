@@ -1,3 +1,4 @@
+use dendri_core::tr;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
@@ -534,7 +535,10 @@ impl Conversation {
         if reason.is_empty() {
             "The model finished without replying or doing anything. Check that its CLI is signed in, or try another model in Settings > Models.".into()
         } else {
-            format!("The model finished without replying. It reported: {reason}")
+            tr!(
+                "The model finished without replying. It reported: {}",
+                reason
+            )
         }
     }
 }

@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let root = std::env::args_os()
         .nth(1)
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let theme = Theme::built_in();
+    let theme = Theme::built_in(dendri_core::Shade::Light);
     for output in outputs::all() {
         let pixmap = raster::render(output.fill, output.width, output.height, &theme)?;
         write(

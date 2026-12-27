@@ -1,4 +1,5 @@
 // Draws a labeled box on the user's screen to show where Dendri is looking.
+use dendri_core::tr;
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -32,8 +33,8 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| match label(args).as_str() {
-            "" => format!("Point out {}", place(args)),
-            label => format!("Point out {label}"),
+            "" => tr!("Point out {}", place(args)),
+            label => tr!("Point out {}", label),
         },
         mark: None,
         run,

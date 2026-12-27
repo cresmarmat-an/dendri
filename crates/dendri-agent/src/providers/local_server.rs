@@ -4,6 +4,7 @@
     list their own models; Dendri runs the tool loop itself, as with a key.
 */
 
+use dendri_core::{i18n::t, tr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,16 +80,20 @@ impl Local {
 fn status_for(server: &LocalServer, models: Option<usize>) -> ProviderStatus {
     match models {
         None => ProviderStatus::Missing {
-            detail: format!("Not running at {}. {}", server.base_url, server.start_hint),
+            detail: tr!(
+                "Not running at {}. {}",
+                server.base_url,
+                t(&server.start_hint)
+            ),
         },
         Some(0) => ProviderStatus::NeedsSetup {
-            detail: format!("Running, with no models yet. {}", server.start_hint),
+            detail: tr!("Running, with no models yet. {}", t(&server.start_hint)),
         },
         Some(1) => ProviderStatus::Ready {
-            detail: "Running, 1 model".to_owned(),
+            detail: t("Running, 1 model").to_owned(),
         },
         Some(count) => ProviderStatus::Ready {
-            detail: format!("Running, {count} models"),
+            detail: tr!("Running, {} models", count),
         },
     }
 }
@@ -100,7 +105,7 @@ impl Provider for Local {
     }
 
     fn name(&self) -> String {
-        format!("{} (on this computer)", self.server.name)
+        tr!("{} (on this computer)", self.server.name)
     }
 
     fn help(&self) -> ProviderHelp {

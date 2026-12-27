@@ -1,7 +1,8 @@
-// Motion, mascot size, renderer and the theme file.
+// Language, light or dark, motion, mascot size, renderer and the theme files.
 use egui::{Slider, Ui};
 
 use crate::page::{fold_card, Command, Page, PageContext};
+use crate::shared_rows::{language_row, shade_row};
 use crate::ui_settings::{RendererChoice, UiSettings};
 use crate::widgets::{self, Tone};
 
@@ -29,6 +30,8 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         true,
         |ui, _page| {
             ui.add_space(look.theme.spacing.normal);
+            shade_row(ui, look, &mut settings);
+            language_row(ui, look, &mut settings);
             widgets::setting_row(
                 ui,
                 look,
@@ -82,7 +85,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::caption(
             ui,
             look,
-            "Every color, radius and timing comes from one theme file. Put your changes in this file; keys you leave out keep their defaults.",
+            "Every color, radius and timing comes from one theme file. Put your changes in this file; keys you leave out keep their defaults. A theme-dark.toml beside it changes the dark look alone.",
         );
             ui.add_space(look.theme.spacing.tight);
             let theme_file = page.paths.theme_file();

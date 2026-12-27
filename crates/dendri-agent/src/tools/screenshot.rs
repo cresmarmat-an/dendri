@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::tool::{integer_or, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
+use dendri_core::i18n::t;
 
 pub fn register() -> ToolSpec {
     ToolSpec {
@@ -16,7 +17,7 @@ pub fn register() -> ToolSpec {
                 }
             })
         },
-        summarize: |_| "Look at the screen".to_owned(),
+        summarize: |_| t("Look at the screen").to_owned(),
         mark: None,
         run,
     }

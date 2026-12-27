@@ -4,6 +4,7 @@
     turns user actions into runs.
 */
 
+use dendri_core::tr;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -23,19 +24,20 @@ use crate::hearing_download::HearingDownload;
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
 use crate::narrator::{self, Narrator, SpeechSettings};
-use crate::page::Command;
+use crate::page::{Command, PageContext};
 use crate::picker::Choice;
 use crate::pointer_layer::{LayerView, PointerLayer};
 use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::services::{RunSpec, Services};
-use crate::settings_window::{SettingsView, SettingsWindow};
+use crate::settings_window::SettingsWindow;
 use crate::start_guard::StartGuard;
 use crate::state::{
     Conversation, ModelCatalog, Outcome, ProviderTest, Step, StepState, VoiceState,
 };
-use crate::ui_settings::{UiSettings, POINTER_SPEED_RANGE};
+use crate::ui_settings::{Setup, UiSettings, POINTER_SPEED_RANGE};
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
+use crate::welcome::WelcomeWindow;
 use crate::workflows::WorkflowSettings;
 use dendri_desktop::mouse_watch::MouseWatch;
 
@@ -107,6 +109,9 @@ pub struct DendriApp {
     escape_failed: bool,
     notifier: Notifier,
     settings_window: SettingsWindow,
+    welcome: WelcomeWindow,
+    /// A message at the bottom of the settings window.
+    settings_notice: Option<String>,
     commands: Vec<Command>,
     changed_at: Option<Instant>,
     last_shield: Option<Instant>,
@@ -146,7 +151,7 @@ pub struct DendriApp {
 pub struct Startup {
     pub paths: AppPaths,
     pub settings: SettingsStore,
-    pub theme: Theme,
+    pub look: Look,
     /// When `main` began, for the startup timings in the log.
     pub started: Instant,
     /// Cleared once the first frame has been presented, so a driver crash before that falls back.
@@ -158,7 +163,7 @@ impl DendriApp {
         let Startup {
             paths,
             settings,
-            theme,
+            look,
             started,
             start_guard,
         } = startup;
@@ -167,7 +172,6 @@ impl DendriApp {
         let control: ControlSettings = settings.get();
         let speech: SpeechSettings = settings.get();
         dendri_desktop::show_own_windows_in_captures(control.include_own_ui_in_screenshots);
-        let look = Look::new(theme, ui_settings.reduce_motion);
         look.apply(ctx);
 
         let (notifier, events) = Notifier::new(ctx.clone());
@@ -230,6 +234,8 @@ impl DendriApp {
             escape_failed: false,
             notifier,
             settings_window: SettingsWindow::default(),
+            welcome: WelcomeWindow::default(),
+            settings_notice: None,
             commands: Vec::new(),
             changed_at: None,
             last_shield: None,
@@ -250,6 +256,9 @@ impl DendriApp {
             start_guard: Some(start_guard),
         };
         app.refresh_models();
+        if app.ui_settings.setup == Setup::Pending {
+            app.welcome.show_window();
+        }
         Ok(app)
     }
 
@@ -273,6 +282,7 @@ impl DendriApp {
         if self.look.reduce_motion != self.ui_settings.reduce_motion {
             self.look.reduce_motion = self.ui_settings.reduce_motion;
         }
+        dendri_core::i18n::choose(&self.ui_settings.language);
     }
 
     fn handle_event(&mut self, ctx: &egui::Context, event: UiEvent) {
@@ -658,6 +668,12 @@ impl DendriApp {
                     self.services.test_provider(profile, key);
                 }
                 Command::ForgetProviderTest => self.provider_test = ProviderTest::default(),
+                Command::OpenPage(id) => self.settings_window.show_page(id),
+                Command::OpenPrompt => {
+                    self.prompt.show_bar();
+                    self.dock.wake();
+                }
+                Command::ShowWelcome => self.welcome.show_window(),
                 Command::Quit => {
                     self.save_now();
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -667,11 +683,18 @@ impl DendriApp {
     }
 
     fn reload_look(&mut self, ctx: &egui::Context) {
-        match Theme::load(&self.paths.theme_file()) {
+        let shade = self.ui_settings.look.shade(ctx.system_theme());
+        let theme = Theme::load(
+            shade,
+            &self.paths.theme_file(),
+            &self.paths.dark_theme_file(),
+        );
+        self.look.shade = shade;
+        match theme {
             Ok(theme) => self.look.theme = theme,
             Err(error) => {
                 tracing::warn!(%error, "theme file has a problem; keeping the current look");
-                self.conversation.error = Some(format!("Theme file not loaded: {error}"));
+                self.conversation.error = Some(tr!("Theme file not loaded: {}", error));
             }
         }
         self.look.reduce_motion = self.ui_settings.reduce_motion;
@@ -1057,7 +1080,7 @@ impl DendriApp {
                     self.conversation.voice = VoiceState::Off;
                     if let Err(error) = dendri_desktop::launch::open(page) {
                         self.conversation.error =
-                            Some(format!("Windows settings did not open: {error}"));
+                            Some(tr!("Windows settings did not open: {}", error));
                     }
                 }
                 PromptAction::DismissVoice => self.conversation.voice = VoiceState::Off,
@@ -1073,6 +1096,10 @@ impl eframe::App for DendriApp {
             self.handle_event(ctx, event);
         }
         self.run_commands(ctx);
+        // The look follows the setting, and Windows when the setting says so.
+        if self.look.shade != self.ui_settings.look.shade(ctx.system_theme()) {
+            self.reload_look(ctx);
+        }
         self.watch_escape();
         self.narrate();
         self.converse();
@@ -1113,6 +1140,7 @@ impl eframe::App for DendriApp {
         let was_open = (
             self.prompt.open,
             self.settings_window.open,
+            self.welcome.open,
             self.pointer.open,
             self.drawings.is_open(),
         );
@@ -1178,8 +1206,8 @@ impl eframe::App for DendriApp {
             self.services.pointer_reached(call);
         }
 
-        if self.settings_window.open {
-            let settings_view = SettingsView {
+        if self.settings_window.open || self.welcome.open {
+            let mut page = PageContext {
                 look: &self.look,
                 settings: &mut self.settings,
                 catalog: &self.catalog,
@@ -1192,9 +1220,11 @@ impl eframe::App for DendriApp {
                 history: &self.history,
                 hearing: &self.hearing,
                 commands: &mut self.commands,
-                screen: self.dock.screen(),
+                notice: &mut self.settings_notice,
             };
-            self.settings_window.show(&ctx, settings_view);
+            let screen = self.dock.screen();
+            self.settings_window.show(&ctx, &mut page, screen);
+            self.welcome.show(&ctx, &mut page, screen);
             if self.settings.is_dirty() {
                 self.reload_sections();
             }
@@ -1203,6 +1233,7 @@ impl eframe::App for DendriApp {
         let now_open = (
             self.prompt.open,
             self.settings_window.open,
+            self.welcome.open,
             self.pointer.open,
             self.drawings.is_open(),
         );

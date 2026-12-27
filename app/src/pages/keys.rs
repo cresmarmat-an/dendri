@@ -5,6 +5,7 @@
     `provider_presets.toml` in dendri-agent, so a new one is a new entry there.
 */
 
+use dendri_core::i18n::t;
 use std::collections::BTreeMap;
 
 use dendri_agent::profiles::{presets, ProviderPreset};
@@ -156,7 +157,7 @@ fn saved_row(ui: &mut Ui, page: &PageContext<'_>, provider_id: &str, line: &str)
         widgets::status_dot(ui, tint, line);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             removed = widgets::icon_button(ui, look, "trash", 30.0, Tone::Ghost, false)
-                .on_hover_text("Remove it")
+                .on_hover_text(t("Remove it"))
                 .clicked();
         });
     });
@@ -291,7 +292,7 @@ fn any_api_form(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft) {
                 ui,
                 look,
                 TextEdit::multiline(&mut draft.headers)
-                    .hint_text("X-Org-Id: my-team")
+                    .hint_text(t("X-Org-Id: my-team"))
                     .desired_rows(2)
                     .desired_width(260.0),
             )
@@ -339,7 +340,7 @@ fn program_form(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft) {
                 ui,
                 look,
                 TextEdit::singleline(&mut draft.program)
-                    .hint_text("my-agent")
+                    .hint_text(t("my-agent"))
                     .desired_width(260.0),
             )
         },
@@ -354,7 +355,7 @@ fn program_form(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft) {
                 ui,
                 look,
                 TextEdit::multiline(&mut draft.args)
-                    .hint_text("--model\n{model}")
+                    .hint_text(t("--model\n{model}"))
                     .desired_rows(3)
                     .desired_width(260.0),
             )
@@ -385,7 +386,7 @@ fn program_form(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft) {
                 ui,
                 look,
                 TextEdit::multiline(&mut draft.models_args)
-                    .hint_text("models")
+                    .hint_text(t("models"))
                     .desired_rows(1)
                     .desired_width(260.0),
             )
@@ -413,7 +414,7 @@ fn program_form(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft) {
                     ui,
                     look,
                     TextEdit::singleline(&mut draft.text_pointer)
-                        .hint_text("/text")
+                        .hint_text(t("/text"))
                         .desired_width(260.0),
                 )
             },
@@ -545,7 +546,7 @@ fn test_result(ui: &mut Ui, page: &PageContext<'_>) {
     };
     ui.add_space(look.theme.spacing.tight);
     if test.running {
-        widgets::working(ui, look, &["Trying it\u{2026}"]);
+        widgets::working(ui, look, &[t("Trying it\u{2026}").to_owned()]);
         return;
     }
     match &test.result {

@@ -6,6 +6,7 @@
 */
 
 use dendri_agent::ControlMode;
+use dendri_core::{i18n::t, tr};
 use egui::{
     Align, Color32, FontId, Id, Layout, Pos2, Rect, RichText, ScrollArea, Sense, TextureHandle,
     TextureOptions, Ui, Vec2,
@@ -70,7 +71,7 @@ impl FeedMemory {
         if conversation.is_running() {
             // Words typed while Dendri works, so the user sees they reached it.
             if let Some(added) = conversation.added.last() {
-                feed.note(ui, "added", &format!("Added: {}", added.trim()));
+                feed.note(ui, "added", &tr!("Added: {}", added.trim()));
             }
             if view.show_glimpse {
                 self.live_view(ui, &mut feed);
@@ -80,10 +81,10 @@ impl FeedMemory {
             }
         }
         if let Some(problem) = view.setup_problem {
-            feed.problem(ui, "setup", problem);
+            feed.problem(ui, "setup", t(problem));
         }
         if let Some(error) = &conversation.error {
-            feed.problem(ui, "error", error);
+            feed.problem(ui, "error", t(error));
         }
         match &conversation.usage_notice {
             Some((warning, true)) => feed.problem(ui, "usage", warning),
@@ -99,10 +100,7 @@ impl FeedMemory {
             feed.note(
                 ui,
                 "workflow",
-                &format!(
-                    "That worked twice. Save \"{}\" as a workflow to run it again with new details?",
-                    offer.shape()
-                ),
+                &tr!("That worked twice. Save \"{}\" as a workflow to run it again with new details?", offer.shape()),
             );
             let answer = feed.pills(ui, Some(("Save workflow", "plus")), ("No thanks", "close"));
             if let Some(keep) = answer {
@@ -113,7 +111,7 @@ impl FeedMemory {
             feed.note(
                 ui,
                 "hint",
-                "Choose a model to start. Models live in Settings.",
+                t("Choose a model to start. Models live in Settings."),
             );
             // A lone pill takes the second place, so its click reads as false.
             if feed.pills(ui, None, ("Choose a model", "chip")) == Some(false) {
@@ -153,7 +151,7 @@ impl FeedMemory {
         let appear = feed.appear(ui, ("look", 0));
         let width = feed.width;
         let bubble = widgets::bubble(ui, look, BubbleTint::Plain, appear, width, |ui| {
-            icon_line(ui, look, "eye", look.accent(), 1.0, "What Dendri sees");
+            icon_line(ui, look, "eye", look.accent(), 1.0, t("What Dendri sees"));
             ui.add_space(look.theme.spacing.tight);
             ui.add(
                 egui::Image::from_texture((texture.id(), size))
@@ -263,7 +261,7 @@ impl Feed<'_, '_> {
     fn driving(&mut self, ui: &mut Ui) {
         let look = self.view.look;
         let appear = self.appear(ui, "driving");
-        let text = format!(
+        let text = tr!(
             "Dendri is driving. Move your mouse or press {} to take over.",
             self.view.stop_keys
         );
@@ -294,7 +292,7 @@ impl Feed<'_, '_> {
         ui.add_space(look.theme.spacing.normal);
         let appear = self.appear(ui, key);
         let bubble = widgets::bubble(ui, look, BubbleTint::Plain, appear, self.width, |ui| {
-            widgets::caption(ui, look, text);
+            widgets::caption(ui, look, text.to_owned());
         });
         self.hits.push(bubble.response.rect);
     }
@@ -311,9 +309,9 @@ impl Feed<'_, '_> {
                 ui.add_space(look.theme.spacing.normal);
                 let appear = self.appear(ui, "listening");
                 let text = if *hands_free {
-                    "Listening. Pause when you're done.".to_owned()
+                    t("Listening. Pause when you're done.").to_owned()
                 } else {
-                    format!(
+                    tr!(
                         "Listening. Let go of {} or click the mic to send.",
                         self.view.voice_hotkey
                     )
@@ -342,14 +340,14 @@ impl Feed<'_, '_> {
                         "mic",
                         look.accent(),
                         1.0,
-                        "Making out what you said.",
+                        t("Making out what you said."),
                     );
                 });
                 self.hits.push(bubble.response.rect);
             }
             VoiceState::Problem(problem) => {
                 ui.add_space(look.theme.spacing.normal);
-                self.problem(ui, "voice", &problem.message());
+                self.problem(ui, "voice", t(&problem.message()));
                 let fix = problem.settings_page();
                 let answer = self.pills(
                     ui,

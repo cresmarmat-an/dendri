@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use crate::mark::{Mark, ScreenPoint};
 use crate::tool::{number, short, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
+use dendri_core::tr;
 
 pub fn register() -> ToolSpec {
     ToolSpec {
@@ -20,13 +21,7 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| {
-            format!(
-                "Drag from ({}, {}) to ({}, {})",
-                short(args.get("from_x")),
-                short(args.get("from_y")),
-                short(args.get("to_x")),
-                short(args.get("to_y"))
-            )
+            tr!("Drag from ({}, {}) to ({}, {})", short(args.get("from_x")), short(args.get("from_y")), short(args.get("to_x")), short(args.get("to_y")))
         },
         mark: Some(|context, args| {
             let (from, to) = ends(context, args)?;

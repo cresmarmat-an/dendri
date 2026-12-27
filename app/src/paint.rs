@@ -7,6 +7,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+use dendri_core::Shade;
 use dendri_mascot::{centroid, Paint, Point, Shape as MascotShape, DESIGN_SIZE};
 use egui::epaint::{Mesh, Shadow, Shape};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
@@ -335,21 +336,25 @@ fn top_arc(rect: Rect, corner: f32) -> Vec<Pos2> {
 pub fn card_colors(look: &Look) -> (Color32, Color32) {
     let palette = &look.theme.palette;
     (
-        opaque(color(palette.surface_raised)),
-        opaque(color(palette.surface)),
+        opaque(color(palette.surface_raised), look.shade),
+        opaque(color(palette.surface), look.shade),
     )
 }
 
 /// Drops any transparency, so a theme override cannot turn cards back into glass.
-fn opaque(value: Color32) -> Color32 {
+fn opaque(value: Color32, shade: Shade) -> Color32 {
     let [r, g, b, a] = value.to_srgba_unmultiplied();
     if a == u8::MAX {
         return value;
     }
-    // Blend onto white, which is what a translucent card over a light page looked like.
+    // Blend onto the page such a card would lie on: white in the light look, black in the dark.
+    let page = match shade {
+        Shade::Light => 255.0,
+        Shade::Dark => 0.0,
+    };
     let mix = |channel: u8| {
         let alpha = f32::from(a) / 255.0;
-        (f32::from(channel) * alpha + 255.0 * (1.0 - alpha)).round() as u8
+        (f32::from(channel) * alpha + page * (1.0 - alpha)).round() as u8
     };
     Color32::from_rgb(mix(r), mix(g), mix(b))
 }

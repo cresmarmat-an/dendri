@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use dendri_core::tr;
 use dendri_desktop::change::{self, Change};
 use dendri_desktop::controls::{Control, Controls};
 use dendri_desktop::mouse_watch::moved_beyond;
@@ -617,7 +618,7 @@ pub fn control_schema() -> Value {
 /// Where a call acts, for summaries: the control's number or the point.
 pub fn place(args: &Value) -> String {
     match args.get(CONTROL).and_then(Value::as_u64) {
-        Some(number) => format!("control {number}"),
+        Some(number) => tr!("control {}", number),
         None => format!("({}, {})", short(args.get("x")), short(args.get("y"))),
     }
 }

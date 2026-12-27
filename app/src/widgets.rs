@@ -4,10 +4,11 @@
     with timings and colors from the theme.
 */
 
+use dendri_core::i18n::{t, Words};
 use dendri_core::Rgba;
 use egui::{
     Color32, CursorIcon, FontId, InnerResponse, Margin, Pos2, Rect, Response, ScrollArea, Sense,
-    Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText,
+    Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::edge_mask::{self, EdgeMask};
@@ -287,7 +288,7 @@ pub fn search_pill(
     rect: Rect,
     id_salt: &str,
     query: &mut String,
-    hint: &str,
+    hint: &'static str,
 ) -> Response {
     let background = ui.painter().add(Shape::Noop);
     let area = ui.interact(rect, ui.scope_id().with((id_salt, "area")), Sense::click());
@@ -320,7 +321,7 @@ pub fn search_pill(
             ui.add(
                 egui::TextEdit::singleline(query)
                     .id_salt(id_salt)
-                    .hint_text(hint)
+                    .hint_text(t(hint))
                     .frame(egui::Frame::NONE)
                     .margin(Margin::ZERO)
                     .align(egui::Align2::LEFT_CENTER)
@@ -338,7 +339,7 @@ pub fn search_pill(
                 icon_button(ui, look, "close", CLEAR_BUTTON, Tone::Ghost, false)
             })
             .inner;
-        if clear.on_hover_text("Clear").clicked() {
+        if clear.on_hover_text(t("Clear")).clicked() {
             query.clear();
             field.request_focus();
         }
@@ -502,16 +503,16 @@ fn galley(ui: &Ui, text: &str, size: f32, ink: Color32) -> std::sync::Arc<egui::
 }
 
 /// A pill button with a label and an optional leading icon.
-pub fn pill_button(
+pub fn pill_button<'a>(
     ui: &mut Ui,
     look: &Look,
-    label: &str,
+    label: impl Into<Words<'a>>,
     icon_id: Option<&str>,
     tone: Tone,
 ) -> Response {
     let size = look.theme.type_scale.body;
     let (_, _, ink) = tone_colors(look, tone, 0.0);
-    let text = galley(ui, label, size, ink);
+    let text = galley(ui, label.into().shown(), size, ink);
     let height = (size * 2.5).round();
     let icon_space = if icon_id.is_some() {
         height * 0.55 + look.theme.spacing.tight
@@ -634,7 +635,7 @@ pub fn segmented<T: PartialEq + Copy>(
     let widest = |size: f32| {
         options
             .iter()
-            .map(|(_, label)| galley(ui, label, size, look.ink()).size().x)
+            .map(|(_, label)| galley(ui, t(label), size, look.ink()).size().x)
             .fold(0.0, f32::max)
     };
     /* Smaller text, down to a floor, keeps every choice inside a narrow window.
@@ -649,7 +650,7 @@ pub fn segmented<T: PartialEq + Copy>(
     };
     let galleys: Vec<_> = options
         .iter()
-        .map(|(_, label)| galley(ui, label, size, look.ink()))
+        .map(|(_, label)| galley(ui, t(label), size, look.ink()))
         .collect();
     let segment = galleys.iter().map(|text| text.size().x).fold(0.0, f32::max) + height;
     let (rect, response) = ui.allocate_exact_size(
@@ -799,15 +800,16 @@ pub fn text_field(ui: &mut Ui, look: &Look, edit: egui::TextEdit<'_>) -> Respons
 }
 
 /// A section heading inside a page. Settings search can find it.
-pub fn heading(ui: &mut Ui, look: &Look, text: &str) {
+pub fn heading<'a>(ui: &mut Ui, look: &Look, text: impl Into<Words<'a>>) {
+    let text = text.into();
     let background = ui.painter().add(Shape::Noop);
     let response = ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(text.shown())
             .size(look.theme.type_scale.title)
             .strong()
             .color(look.ink()),
     );
-    let glow = settings_search::note(ui, text, "", response.rect);
+    let glow = settings_search::note(ui, &text, &"".into(), response.rect);
     found_glow(ui, look, background, response.rect, glow);
 }
 
@@ -825,8 +827,8 @@ pub struct FoldHeading<'a> {
     /// Unique among the folds on a page; it names the fold's click area.
     pub key: &'a str,
     pub kind: FoldKind,
-    pub title: &'a str,
-    pub detail: &'a str,
+    pub title: Words<'a>,
+    pub detail: Words<'a>,
     /// The state the caller keeps.
     pub open: bool,
 }
@@ -865,7 +867,7 @@ pub fn fold<R>(
             let (space, _) = ui.allocate_exact_size(chevron_size, Sense::hover());
             let mut title_top = space.top();
             let words = ui.vertical(|ui| {
-                let text = egui::RichText::new(title)
+                let text = egui::RichText::new(title.shown())
                     .size(title_size)
                     .color(look.ink());
                 title_top = ui
@@ -879,10 +881,10 @@ pub fn fold<R>(
                     .rect
                     .top();
                 if !detail.is_empty() {
-                    settings_search::note_caption(ui, detail);
+                    settings_search::note_caption(ui, &detail);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(detail)
+                            egui::RichText::new(detail.shown())
                                 .size(look.theme.type_scale.small + 0.5)
                                 .color(look.ink_soft()),
                         )
@@ -931,7 +933,7 @@ pub fn fold<R>(
         },
     );
     if kind == FoldKind::Section {
-        let glow = settings_search::note(ui, title, detail, words_rect);
+        let glow = settings_search::note(ui, &title, &detail, words_rect);
         found_glow(ui, look, background, words_rect, glow);
     }
     let mut flip = click.clicked();
@@ -953,11 +955,11 @@ pub fn fold<R>(
 }
 
 /// Secondary explanatory text that wraps. Search finds it with the heading above it.
-pub fn caption(ui: &mut Ui, look: &Look, text: impl Into<String>) {
+pub fn caption<'a>(ui: &mut Ui, look: &Look, text: impl Into<Words<'a>>) {
     let text = text.into();
     settings_search::note_caption(ui, &text);
     ui.label(
-        egui::RichText::new(text)
+        egui::RichText::new(text.shown())
             .size(look.theme.type_scale.small + 0.5)
             .color(look.ink_soft()),
     );
@@ -965,14 +967,14 @@ pub fn caption(ui: &mut Ui, look: &Look, text: impl Into<String>) {
 
 /** A spinner beside caption lines saying what is under way. The spinner is as
 tall as one caption line and sits beside the first. */
-pub fn working(ui: &mut Ui, look: &Look, lines: &[&str]) {
+pub fn working(ui: &mut Ui, look: &Look, lines: &[String]) {
     let caption_size = look.theme.type_scale.small + 0.5;
     let line = ui.fonts_mut(|fonts| fonts.row_height(&FontId::proportional(caption_size)));
     ui.horizontal_top(|ui| {
         ui.add(egui::Spinner::new().size(line));
         ui.vertical(|ui| {
             for text in lines {
-                caption(ui, look, *text);
+                caption(ui, look, text);
             }
         });
     });
@@ -1001,23 +1003,28 @@ const CONTROL_SHARE: f32 = 0.42;
 A control too wide for its side, such as a long set of choices, goes on its
 own line under the explanation instead of covering it; the row remembers how
 wide its control was to decide. */
-pub fn setting_row<R>(
+pub fn setting_row<'a, R>(
     ui: &mut Ui,
     look: &Look,
-    title: &str,
-    detail: &str,
+    title: impl Into<Words<'a>>,
+    detail: impl Into<Words<'a>>,
     control: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    let (title, detail) = (title.into(), detail.into());
     ui.add_space(look.theme.spacing.tight);
     let background = ui.painter().add(Shape::Noop);
-    let width_id = ui.scope_id().with(("setting-row-control", title));
+    let width_id = ui.scope_id().with(("setting-row-control", title.english()));
     let needed: f32 = ui.data(|data| data.get_temp(width_id)).unwrap_or(0.0);
     let control_width = ui.available_width() * CONTROL_SHARE;
     let words = |ui: &mut Ui| {
-        ui.label(egui::RichText::new(title).color(look.ink()).strong());
+        ui.label(
+            egui::RichText::new(title.shown())
+                .color(look.ink())
+                .strong(),
+        );
         if !detail.is_empty() {
             ui.label(
-                egui::RichText::new(detail)
+                egui::RichText::new(detail.shown())
                     .size(look.theme.type_scale.small + 0.5)
                     .color(look.ink_soft()),
             );
@@ -1046,9 +1053,96 @@ pub fn setting_row<R>(
         (InnerResponse::new(row.inner.inner, row.response), used)
     };
     ui.data_mut(|data| data.insert_temp(width_id, used));
-    let glow = settings_search::note(ui, title, detail, row.response.rect);
+    let glow = settings_search::note(ui, &title, &detail, row.response.rect);
     found_glow(ui, look, background, row.response.rect, glow);
     row.inner
+}
+
+/// Something to know: a name with its explanation under it. Search finds it like a setting.
+pub fn fact<'a>(
+    ui: &mut Ui,
+    look: &Look,
+    title: impl Into<Words<'a>>,
+    detail: impl Into<Words<'a>>,
+) {
+    let (title, detail) = (title.into(), detail.into());
+    ui.add_space(look.theme.spacing.tight);
+    let background = ui.painter().add(Shape::Noop);
+    let row = ui.vertical(|ui| {
+        ui.label(
+            egui::RichText::new(title.shown())
+                .color(look.ink())
+                .strong(),
+        );
+        ui.label(
+            egui::RichText::new(detail.shown())
+                .size(look.theme.type_scale.small + 0.5)
+                .color(look.ink_soft()),
+        );
+    });
+    let glow = settings_search::note(ui, &title, &detail, row.response.rect);
+    found_glow(ui, look, background, row.response.rect, glow);
+}
+
+/** One of a few big choices: a card with an icon, a name and what it means,
+ringed in the accent color while it is the one chosen. */
+pub fn choice_card(
+    ui: &mut Ui,
+    look: &Look,
+    icon_id: &str,
+    title: &str,
+    detail: &str,
+    chosen: bool,
+) -> Response {
+    let drawn = card(ui, look, |ui| {
+        ui.horizontal(|ui| {
+            let side = look.theme.type_scale.display * 1.4;
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+            let frame = IconFrame {
+                rect,
+                color: if chosen {
+                    look.accent()
+                } else {
+                    look.ink_soft()
+                },
+                accent: look.accent(),
+                hover: 0.0,
+                press: 0.0,
+                active: if chosen { 1.0 } else { 0.0 },
+                time: look.clock(ui.ctx()),
+            };
+            icon::paint(ui.painter(), icon_id, &frame);
+            ui.add_space(look.theme.spacing.normal);
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(t(title))
+                        .size(look.theme.type_scale.title)
+                        .color(look.ink())
+                        .strong(),
+                );
+                caption(ui, look, detail);
+            });
+        });
+    });
+    let rect = drawn.response.rect;
+    let response = ui
+        .interact(rect, ui.scope_id().with(("choice", title)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let ring = look.ease(
+        ui.ctx(),
+        response.id,
+        chosen || response.hovered(),
+        look.theme.motion.fast,
+    );
+    let strength = if chosen { ring } else { ring * 0.4 };
+    ui.painter().rect_stroke(
+        rect,
+        radius(look.theme.radius.card),
+        egui::Stroke::new(2.0, look.accent().gamma_multiply(strength)),
+        egui::StrokeKind::Inside,
+    );
+    keep_alive(ui, look, response.hovered());
+    response
 }
 
 /// Width of a usage meter's track, in points.
@@ -1089,7 +1183,12 @@ pub fn meter(ui: &mut Ui, look: &Look, share: Option<f32>, tint: Rgba) -> Respon
 }
 
 /// A small glowing dot with a label, for statuses.
-pub fn status_dot(ui: &mut Ui, tint: Color32, text: impl Into<WidgetText>) -> Response {
+pub fn status_dot<'a>(ui: &mut Ui, tint: Color32, text: impl Into<Words<'a>>) -> Response {
+    status_line(ui, tint, text.into().shown())
+}
+
+/// A small glowing dot beside text with a style of its own.
+pub fn status_line(ui: &mut Ui, tint: Color32, text: impl Into<egui::WidgetText>) -> Response {
     ui.horizontal_top(|ui| {
         let line = ui.text_style_height(&egui::TextStyle::Body);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, line), Sense::hover());
@@ -1114,7 +1213,7 @@ pub fn path_row(ui: &mut Ui, look: &Look, path: &str) {
         },
         |ui| {
             if icon_button(ui, look, "copy", 28.0, Tone::Ghost, false)
-                .on_hover_text("Copy path")
+                .on_hover_text(t("Copy path"))
                 .clicked()
             {
                 ui.ctx().copy_text(path.to_owned());
@@ -1209,7 +1308,7 @@ mod tests {
 
     /// The height the prompt field asks for when it holds `text` and is `width` wide.
     fn wanted_height(text: &str, width: f32) -> f32 {
-        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let look = Look::built_in(dendri_core::Shade::Light);
         let ctx = egui::Context::default();
         let mut draft = text.to_owned();
         let mut wanted = 0.0;
@@ -1233,7 +1332,7 @@ mod tests {
 
     #[test]
     fn the_prompt_text_sits_in_the_middle_of_the_pill() {
-        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let look = Look::built_in(dendri_core::Shade::Light);
         let ctx = egui::Context::default();
         look.apply(&ctx);
         let mut draft = String::new();
@@ -1276,7 +1375,7 @@ mod tests {
 
     #[test]
     fn the_search_box_text_sits_in_the_middle() {
-        let look = Look::new(dendri_core::Theme::built_in(), true);
+        let look = Look::built_in(dendri_core::Shade::Light);
         let ctx = egui::Context::default();
         look.apply(&ctx);
         let pill = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(212.0, 40.0));

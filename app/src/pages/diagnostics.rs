@@ -1,10 +1,11 @@
 // What Dendri finds on this computer: model programs, local servers, keys, microphone, voice files and screen.
+use dendri_core::{i18n::t, tr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dendri_agent::ProviderStatus;
 use dendri_desktop::mic::MicMeter;
-use egui::{Color32, Id, RichText, Ui};
+use egui::{Color32, Id, Ui};
 
 use crate::hearing_download::HearingState;
 use crate::look::{color, Look};
@@ -71,16 +72,16 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     if let Some(error) = page.bridge_error {
         checks.push(Check {
             group: "Tools",
-            name: "Tools for Claude Code, Codex and Antigravity".into(),
+            name: t("Tools for Claude Code, Codex and Antigravity").into(),
             verdict: Verdict::Bad,
             detail: error.to_owned(),
         });
     } else {
         checks.push(Check {
             group: "Tools",
-            name: "Tools for Claude Code, Codex and Antigravity".into(),
+            name: t("Tools for Claude Code, Codex and Antigravity").into(),
             verdict: Verdict::Good,
-            detail: "Ready".into(),
+            detail: t("Ready").into(),
         });
     }
     let mic = mic_check(ui);
@@ -103,7 +104,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 let mut all = checks.clone();
                 all.push(mic.clone());
                 ui.ctx().copy_text(report(&all));
-                *page.notice = Some("Copied. Paste it wherever you need help.".into());
+                *page.notice = Some(t("Copied. Paste it wherever you need help.").into());
             }
         });
     });
@@ -180,11 +181,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
 
 fn line(ui: &mut Ui, look: &Look, check: &Check) {
     let tint = tint(look, check.verdict);
-    widgets::status_dot(
-        ui,
-        tint,
-        RichText::new(format!("{}: {}", check.name, check.detail)).color(look.ink()),
-    );
+    widgets::status_dot(ui, tint, format!("{}: {}", check.name, check.detail));
 }
 
 fn tint(look: &Look, verdict: Verdict) -> Color32 {
@@ -204,7 +201,7 @@ fn model_checks(catalog: &ModelCatalog) -> Vec<Check> {
         .iter()
         .map(|entry| {
             let (verdict, detail) = match &entry.status {
-                None => (Verdict::Checking, "Checking".to_owned()),
+                None => (Verdict::Checking, t("Checking").to_owned()),
                 Some(ProviderStatus::Ready { detail }) => (Verdict::Good, detail.clone()),
                 Some(ProviderStatus::NeedsSetup { detail }) => (Verdict::Attention, detail.clone()),
                 Some(ProviderStatus::Missing { detail }) => (Verdict::Bad, detail.clone()),
@@ -246,15 +243,15 @@ fn voice_files() -> Vec<Check> {
     let files = match found {
         Some(dir) => Check {
             group: "Voice",
-            name: "Voice files".into(),
+            name: t("Voice files").into(),
             verdict: Verdict::Good,
             detail: dir.display().to_string(),
         },
         None => Check {
             group: "Voice",
-            name: "Voice files".into(),
+            name: t("Voice files").into(),
             verdict: Verdict::Bad,
-            detail: "Not found. Keep the voice folder next to dendri.exe.".into(),
+            detail: t("Not found. Keep the voice folder next to dendri.exe.").into(),
         },
     };
     vec![files]
@@ -263,14 +260,14 @@ fn voice_files() -> Vec<Check> {
 fn voice_checks(ui: &Ui, page: &PageContext<'_>) -> Vec<Check> {
     let mut checks = cached(ui, "diagnostics-voice", voice_files);
     let (verdict, detail) = match page.hearing.state() {
-        HearingState::Ready => (Verdict::Good, "Better hearing is installed".to_owned()),
+        HearingState::Ready => (Verdict::Good, t("Better hearing is installed").to_owned()),
         HearingState::Missing | HearingState::Unavailable => (
             Verdict::Good,
-            "Standard hearing. Better hearing can be added in Voice.".to_owned(),
+            t("Standard hearing. Better hearing can be added in Voice.").to_owned(),
         ),
         HearingState::Downloading { done, total } => (
             Verdict::Checking,
-            format!(
+            tr!(
                 "Downloading better hearing, {}%",
                 done.saturating_mul(100) / total.max(1)
             ),
@@ -279,7 +276,7 @@ fn voice_checks(ui: &Ui, page: &PageContext<'_>) -> Vec<Check> {
     };
     checks.push(Check {
         group: "Voice",
-        name: "Hearing".into(),
+        name: t("Hearing").into(),
         verdict,
         detail,
     });
@@ -293,21 +290,21 @@ fn screen_checks() -> Vec<Check> {
             for display in displays {
                 checks.push(Check {
                     group: "Screen",
-                    name: format!("Display {}", display.index + 1),
+                    name: tr!("Display {}", display.index + 1),
                     verdict: Verdict::Good,
-                    detail: format!(
+                    detail: tr!(
                         "{}x{} at {}% scale{}",
                         display.width,
                         display.height,
                         (display.scale * 100.0).round(),
-                        if display.primary { ", main" } else { "" }
+                        if display.primary { t(", main") } else { "" }
                     ),
                 });
             }
         }
         Err(error) => checks.push(Check {
             group: "Screen",
-            name: "Displays".into(),
+            name: t("Displays").into(),
             verdict: Verdict::Bad,
             detail: error.to_string(),
         }),
@@ -325,9 +322,9 @@ fn screen_checks() -> Vec<Check> {
     };
     checks.push(Check {
         group: "Screen",
-        name: "Screenshots".into(),
+        name: t("Screenshots").into(),
         verdict,
-        detail: detail.into(),
+        detail: t(detail).into(),
     });
     checks
 }
@@ -341,9 +338,9 @@ fn mic_check(ui: &Ui) -> Check {
         let last = ctx.data(|data| data.get_temp::<Check>(result_id()));
         return last.unwrap_or(Check {
             group: "Microphone",
-            name: "Microphone".into(),
+            name: t("Microphone").into(),
             verdict: Verdict::Checking,
-            detail: "Not tested yet".into(),
+            detail: t("Not tested yet").into(),
         });
     };
     test.loudest = test.loudest.max(test.meter.level());
@@ -352,20 +349,23 @@ fn mic_check(ui: &Ui) -> Check {
     let result = match (&device, done) {
         (Some(Err(why)), _) => Some((Verdict::Bad, why.clone())),
         (Some(Ok(name)), true) if test.loudest >= HEARD_LEVEL => {
-            Some((Verdict::Good, format!("{name} heard you")))
+            Some((Verdict::Good, tr!("{} heard you", name)))
         }
         (Some(Ok(name)), true) => Some((
             Verdict::Attention,
-            format!("{name} works but heard nothing. Check that it is not muted."),
+            tr!(
+                "{} works but heard nothing. Check that it is not muted.",
+                name
+            ),
         )),
-        (None, true) => Some((Verdict::Bad, "No microphone answered".into())),
+        (None, true) => Some((Verdict::Bad, t("No microphone answered").into())),
         (_, false) => None,
     };
     match result {
         Some((verdict, detail)) => {
             let check = Check {
                 group: "Microphone",
-                name: "Microphone".into(),
+                name: t("Microphone").into(),
                 verdict,
                 detail,
             };
@@ -380,9 +380,9 @@ fn mic_check(ui: &Ui) -> Check {
             ctx.data_mut(|data| data.insert_temp(mic_id(), test.clone()));
             Check {
                 group: "Microphone",
-                name: "Microphone".into(),
+                name: t("Microphone").into(),
                 verdict: Verdict::Checking,
-                detail: format!(
+                detail: tr!(
                     "Listening, say something. Level {}%",
                     (test.loudest * 100.0).round()
                 ),

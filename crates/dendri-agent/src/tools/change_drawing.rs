@@ -1,4 +1,5 @@
 // Changes a drawing that is on the screen, or brings back one that just left.
+use dendri_core::{i18n::t, tr};
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -33,8 +34,8 @@ pub fn register() -> ToolSpec {
             json!({ "type": "object", "properties": properties })
         },
         summarize: |args| match name(args) {
-            "" => "Change the drawing".to_owned(),
-            name => format!("Change the drawing \"{name}\""),
+            "" => t("Change the drawing").to_owned(),
+            name => tr!("Change the drawing \"{}\"", name),
         },
         mark: None,
         run,

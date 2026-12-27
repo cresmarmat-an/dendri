@@ -1,4 +1,5 @@
 // Takes drawings off the screen, one by name or all of them.
+use dendri_core::{i18n::t, tr};
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -27,8 +28,8 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| match names(args).as_slice() {
-            [] => "Erase the drawings".to_owned(),
-            names => format!("Erase {}", names.join(", ")),
+            [] => t("Erase the drawings").to_owned(),
+            names => tr!("Erase {}", names.join(", ")),
         },
         mark: None,
         run,

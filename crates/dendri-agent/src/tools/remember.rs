@@ -1,4 +1,5 @@
 // Saves one short note about the user, so Dendri understands them better over time.
+use dendri_core::tr;
 use serde_json::{json, Value};
 
 use crate::memory::{self, Remembered, MAX_NOTE_CHARS};
@@ -23,7 +24,7 @@ pub fn register() -> ToolSpec {
         },
         summarize: |args| {
             let note = args.get("note").and_then(Value::as_str).unwrap_or_default();
-            format!("Remember: {}", note.trim())
+            tr!("Remember: {}", note.trim())
         },
         mark: None,
         run,

@@ -1,3 +1,4 @@
+use dendri_core::tr;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{Error as HotkeyError, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
@@ -73,7 +74,10 @@ impl Hotkeys {
                 bound: Vec::new(),
                 problems: vec![HotkeyProblem {
                     action: None,
-                    message: format!("Shortcuts that work from any app are unavailable: {error}"),
+                    message: tr!(
+                        "Shortcuts that work from any app are unavailable: {}",
+                        error
+                    ),
                     free_instead: None,
                 }],
             },
@@ -129,11 +133,8 @@ impl Hotkeys {
 fn refusal(text: &str, action: HotkeyAction, error: &HotkeyError) -> String {
     let name = action.name();
     match error {
-        HotkeyError::AlreadyRegistered(_) | HotkeyError::FailedToRegister(_) => format!(
-            "{text} for {name} is already used by another app, or by another copy of Dendri \
-             that is still running. Pick another shortcut."
-        ),
-        other => format!("{text} for {name} could not be set up: {other}"),
+        HotkeyError::AlreadyRegistered(_) | HotkeyError::FailedToRegister(_) => tr!("{} for {} is already used by another app, or by another copy of Dendri that is still running. Pick another shortcut.", text, name),
+        other => tr!("{} for {} could not be set up: {}", text, name, other),
     }
 }
 
@@ -165,7 +166,7 @@ fn free_alternative(
 pub fn parse(text: &str) -> Result<HotKey, String> {
     text.trim()
         .parse::<HotKey>()
-        .map_err(|error| format!("\"{text}\" is not a shortcut: {error}"))
+        .map_err(|error| tr!("\"{}\" is not a shortcut: {}", text, error))
 }
 
 #[cfg(test)]

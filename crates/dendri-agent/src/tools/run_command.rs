@@ -1,4 +1,5 @@
 // Runs one terminal command until it ends or the user stops Dendri, and hands its output back.
+use dendri_core::tr;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -50,7 +51,7 @@ pub fn register() -> ToolSpec {
         },
         summarize: |args| {
             let command = args.get("command").and_then(Value::as_str).unwrap_or("");
-            format!("Run `{}`", shorten(command.trim(), SUMMARY_CHARS))
+            tr!("Run `{}`", shorten(command.trim(), SUMMARY_CHARS))
         },
         mark: None,
         run,

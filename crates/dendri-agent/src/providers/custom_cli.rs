@@ -6,6 +6,7 @@
     MCP config can use the computer when its arguments include `{mcp_config}`.
 */
 
+use dendri_core::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -156,7 +157,7 @@ impl Provider for Custom {
                 detail: program.display().to_string(),
             },
             Err(error) => ProviderStatus::Missing {
-                detail: format!("{error}. Check its program in Settings > API keys."),
+                detail: tr!("{}. Check its program in Settings > API keys.", error),
             },
         }
     }

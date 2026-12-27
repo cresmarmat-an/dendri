@@ -4,6 +4,7 @@
     API format.
 */
 
+use dendri_core::tr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -102,7 +103,7 @@ impl Provider for Byok {
                 detail: error.to_string(),
             },
             (Ok(format), Ok(None)) => ProviderStatus::NeedsSetup {
-                detail: format!("Add a key. {}", format.key_hint),
+                detail: tr!("Add a key. {}", format.key_hint),
             },
             (Ok(format), Ok(Some(_))) => ProviderStatus::Ready {
                 detail: format.label.to_owned(),

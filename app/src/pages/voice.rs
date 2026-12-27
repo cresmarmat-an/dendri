@@ -1,4 +1,5 @@
 // Dendri's spoken voice: when it reads replies aloud, which voice, how fast and how loud.
+use dendri_core::tr;
 use dendri_desktop::speaker::{voices, VoiceInfo};
 use egui::{ComboBox, Slider, Ui};
 
@@ -93,13 +94,9 @@ fn hearing(ui: &mut Ui, page: &mut PageContext<'_>) {
     let megabytes = bytes / 1_000_000;
     let state = page.hearing.state();
     let help = match &state {
-        HearingState::Ready => format!(
-            "{name} is in use. It hears every language much better than the built-in recognizer, and takes a little longer to make out what you said."
-        ),
-        HearingState::Failed(problem) => format!("The download stopped: {problem}"),
-        _ => format!(
-            "Dendri understands every language with its built-in recognizer, best in English. {name} hears the others much better. It's a {megabytes} MB download."
-        ),
+        HearingState::Ready => tr!("{} is in use. It hears every language much better than the built-in recognizer, and takes a little longer to make out what you said.", name),
+        HearingState::Failed(problem) => tr!("The download stopped: {}", problem),
+        _ => tr!("Dendri understands every language with its built-in recognizer, best in English. {} hears the others much better. It's a {} MB download.", name, megabytes),
     };
     fold_card(
         ui,

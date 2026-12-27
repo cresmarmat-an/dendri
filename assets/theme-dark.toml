@@ -1,0 +1,31 @@
+# What the dark look changes. It goes over theme.toml, so every size, timing
+# and mascot color stays the same. Copy any part of this file to
+# theme-dark.toml in Dendri's config folder to change the dark look alone;
+# a theme.toml there changes both looks.
+
+[palette]
+# The same rules as the light look: neutral surfaces, accents from Dendri, and
+# every ink at least 4.5:1 against the fill it sits on.
+sky_top = "#10222B"
+sky_bottom = "#1D1833"
+surface = "#171F2B"
+surface_raised = "#1F2937"
+surface_sunken = "#111824"
+ink = "#EEF3F9"
+ink_soft = "#B1BCCB"
+ink_faint = "#95A1B3"
+outline = "#FFFFFF24"
+accent = "#A08DFF"
+accent_bright = "#3FE0CC"
+accent_ink = "#130C30"
+button = "#E8EEF6"
+button_ink = "#121C2E"
+danger = "#FF858B"
+warning = "#F2B554"
+success = "#45CC9B"
+driving = "#FF9470"
+shadow = "#00000073"
+glow = "#4FF0DA3D"
+
+[shadow]
+inner_highlight = "#FFFFFF1A"

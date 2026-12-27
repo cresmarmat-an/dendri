@@ -1,3 +1,4 @@
+use dendri_core::tr;
 use dendri_desktop::Key;
 use serde_json::{json, Value};
 
@@ -63,7 +64,7 @@ pub fn register() -> ToolSpec {
                 "required": ["keys"]
             })
         },
-        summarize: |args| format!("Press {}", args.get("keys").and_then(Value::as_str).unwrap_or("?")),
+        summarize: |args| tr!("Press {}", args.get("keys").and_then(Value::as_str).unwrap_or("?")),
         mark: None,
         run,
     }

@@ -1,5 +1,6 @@
 // Whether Dendri asks before acting, and how it sees and drives the screen.
 use dendri_agent::{ActionRule, ControlMode, ControlSettings};
+use dendri_core::tr;
 use dendri_desktop::ImageFormat;
 use egui::{Color32, Slider, Ui};
 
@@ -70,10 +71,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             widgets::caption(
             ui,
             look,
-            format!(
-                "An orange banner shows while it drives. Press {} to stop it at any time. It will not type passwords or buy things unless you tell it to.",
-                ui_settings.stop_keys()
-            ),
+            tr!("An orange banner shows while it drives. Press {} to stop it at any time. It will not type passwords or buy things unless you tell it to.", ui_settings.stop_keys()),
         );
         },
     );
@@ -98,7 +96,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 .filter(|tool| tool.kind.changes_things())
             {
                 let mut rule = control.rule_for(tool.name);
-                widgets::setting_row(ui, look, &readable(tool.name), "", |ui| {
+                widgets::setting_row(ui, look, readable(tool.name), "", |ui| {
                     widgets::segmented(
                         ui,
                         look,
@@ -270,12 +268,12 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 let accent = look.accent();
                 let accent_ink = color(look.theme.palette.accent_ink);
                 widgets::setting_row(
-                ui,
-                look,
-                "Drawing color",
-                "The color of what Dendri draws when you don't name one.",
-                |ui| ink_picker(ui, &mut ui_settings.ink.line, accent),
-            );
+                    ui,
+                    look,
+                    "Drawing color",
+                    "The color of what Dendri draws when you don't name one.",
+                    |ui| ink_picker(ui, &mut ui_settings.ink.line, accent),
+                );
                 widgets::setting_row(
                     ui,
                     look,

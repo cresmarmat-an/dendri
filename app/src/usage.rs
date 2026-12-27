@@ -4,6 +4,7 @@
     or reached. Only what a provider reported is said; nothing is estimated.
 */
 
+use dendri_core::{i18n::t, tr};
 use std::time::{Duration, SystemTime};
 
 use dendri_agent::{Usage, UsageReading, UsageSource, UsageState};
@@ -25,22 +26,22 @@ pub fn status_line(
 ) -> String {
     let Some(reported) = reported else {
         return match source {
-            UsageSource::None => "Not reported by this program.".to_owned(),
-            UsageSource::Replies => "Shows after your next request with it.".to_owned(),
-            UsageSource::Asked if checking => "Checking\u{2026}".to_owned(),
-            UsageSource::Asked => "Not checked yet.".to_owned(),
+            UsageSource::None => t("Not reported by this program.").to_owned(),
+            UsageSource::Replies => t("Shows after your next request with it.").to_owned(),
+            UsageSource::Asked if checking => t("Checking\u{2026}").to_owned(),
+            UsageSource::Asked => t("Not checked yet.").to_owned(),
         };
     };
     let fresh = if checking {
-        "checking again".to_owned()
+        t("checking again").to_owned()
     } else {
-        format!(
+        tr!(
             "as of {}",
             ago(now.duration_since(reported.at).unwrap_or_default())
         )
     };
     match &reported.reading {
-        Err(problem) => format!("Could not check ({fresh}): {problem}"),
+        Err(problem) => tr!("Could not check ({}): {}", fresh, problem),
         Ok(UsageReading::NoLimits(why)) => why.clone(),
         Ok(UsageReading::Limits { plan, limits, note }) => {
             let mut line = match plan {
@@ -48,7 +49,8 @@ pub fn status_line(
                 None => format!("{}.", capitalized(&fresh)),
             };
             if limits.is_empty() {
-                line.push_str(" No limits reported.");
+                line.push(' ');
+                line.push_str(t("No limits reported."));
             }
             if let Some(note) = note {
                 line.push(' ');
@@ -63,9 +65,9 @@ pub fn status_line(
 pub fn used_text(usage: &Usage) -> String {
     match (usage.used, usage.state) {
         (Some(used), _) => percent(used),
-        (None, UsageState::Reached) => "Reached".to_owned(),
-        (None, UsageState::Near) => "Close".to_owned(),
-        (None, UsageState::Fine) => "Not reported".to_owned(),
+        (None, UsageState::Reached) => t("Reached").to_owned(),
+        (None, UsageState::Near) => t("Close").to_owned(),
+        (None, UsageState::Fine) => t("Not reported").to_owned(),
     }
 }
 
@@ -73,9 +75,9 @@ pub fn used_text(usage: &Usage) -> String {
 pub fn reset_text(usage: &Usage, now: SystemTime) -> String {
     reset_left(usage, now).map_or_else(String::new, |left| {
         if left.is_zero() {
-            "Resetting now".to_owned()
+            t("Resetting now").to_owned()
         } else {
-            format!("Resets in {}", span(left))
+            tr!("Resets in {}", span(left))
         }
     })
 }
@@ -85,16 +87,18 @@ nothing while the limit is not close. */
 pub fn warning(provider: &str, usage: &Usage, now: SystemTime) -> Option<String> {
     let mut line = match (usage.state, usage.used) {
         (UsageState::Fine, _) => return None,
-        (UsageState::Reached, _) => format!("You've reached your {provider} {}.", usage.limit),
-        (UsageState::Near, Some(used)) => format!(
-            "You've used {} of your {provider} {}.",
+        (UsageState::Reached, _) => tr!("You've reached your {} {}.", provider, usage.limit),
+        (UsageState::Near, Some(used)) => tr!(
+            "You've used {} of your {} {}.",
             percent(used),
+            provider,
             usage.limit
         ),
-        (UsageState::Near, None) => format!("You're close to your {provider} {}.", usage.limit),
+        (UsageState::Near, None) => tr!("You're close to your {} {}.", provider, usage.limit),
     };
     if let Some(left) = reset_left(usage, now).filter(|left| !left.is_zero()) {
-        line.push_str(&format!(" It resets in {}.", span(left)));
+        line.push(' ');
+        line.push_str(&tr!("It resets in {}.", span(left)));
     }
     Some(line)
 }
@@ -128,20 +132,20 @@ fn span(length: Duration) -> String {
     let minutes = length.as_secs() / 60;
     let (days, hours, minutes) = (minutes / 1_440, minutes / 60 % 24, minutes % 60);
     match (days, hours, minutes) {
-        (0, 0, 0) => "under a minute".to_owned(),
-        (0, 0, minutes) => format!("{minutes} min"),
-        (0, hours, 0) => format!("{hours} h"),
-        (0, hours, minutes) => format!("{hours} h {minutes} min"),
-        (1, hours, _) => format!("1 day {hours} h"),
-        (days, hours, _) => format!("{days} days {hours} h"),
+        (0, 0, 0) => t("under a minute").to_owned(),
+        (0, 0, minutes) => tr!("{} min", minutes),
+        (0, hours, 0) => tr!("{} h", hours),
+        (0, hours, minutes) => tr!("{} h {} min", hours, minutes),
+        (1, hours, _) => tr!("1 day {} h", hours),
+        (days, hours, _) => tr!("{} days {} h", days, hours),
     }
 }
 
 fn ago(age: Duration) -> String {
     if age < Duration::from_secs(60) {
-        "just now".to_owned()
+        t("just now").to_owned()
     } else {
-        format!("{} ago", span(age))
+        tr!("{} ago", span(age))
     }
 }
 

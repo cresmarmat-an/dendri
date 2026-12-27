@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use dendri_core::tr;
 use serde_json::{json, Value};
 
 use crate::tool::{ToolContext, ToolKind, ToolOutput, ToolSpec};
@@ -21,7 +22,7 @@ pub fn register() -> ToolSpec {
             })
         },
         summarize: |args| {
-            format!(
+            tr!(
                 "Wait {}s",
                 args.get("seconds").and_then(Value::as_f64).unwrap_or(1.0)
             )

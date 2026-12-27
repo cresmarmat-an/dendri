@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Dendri draws anything on the screen: shapes, lines, arrows, curves, freehand outlines, words and pictures from your computer, several at once, each in its own color, thickness, size and fill. The small Dendri draws each stroke by hand. A drawing attached to a button lands exactly on it. "Make it bigger", "fill it light blue", "leave it there" and "erase the arrow" change what is there, `Esc` twice clears it, and a drawing that is not kept leaves when the window under it moves or scrolls.
+- A welcome on the first start: pick a look and a language, connect your AI, and choose **Ask me first** or **Full control**. New installs ask first until you choose; if you already use Dendri, nothing changes. Settings, About shows it again.
+- A dark look, in Settings, Appearance: Light, Dark, or Auto to follow Windows. `theme-dark.toml` changes its colors, like `theme.toml` does for both.
+- Settings, Privacy lists what goes to your AI, what stays on this computer and how to clear it, and `PRIVACY.md` has every detail. The README and Settings used to say the conversation is never kept and never leaves; it is kept so follow-ups work, and recent parts go to your AI with each request.
+- Google Gemini API keys work past the first action: Dendri now sends back the signed thoughts Gemini attaches to each tool call, which it asks for.
 
 ## 0.1.1
 

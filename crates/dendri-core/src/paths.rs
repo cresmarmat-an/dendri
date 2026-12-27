@@ -84,6 +84,11 @@ impl AppPaths {
         self.config_dir.join("theme.toml")
     }
 
+    /// Optional overrides for the dark look alone.
+    pub fn dark_theme_file(&self) -> PathBuf {
+        self.config_dir.join("theme-dark.toml")
+    }
+
     /// Where the running app publishes the address the MCP bridge connects to.
     pub fn bridge_file(&self) -> PathBuf {
         self.data_dir.join("bridge.json")

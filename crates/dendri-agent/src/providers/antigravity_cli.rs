@@ -19,6 +19,7 @@
     of time and wait, so a request does not wait seconds for it to start.
 */
 
+use dendri_core::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -191,7 +192,7 @@ impl Provider for AntigravityCli {
         };
         match self.connect_tools() {
             Ok(_) => ProviderStatus::Ready {
-                detail: format!("{}, connected to Dendri's tools", program.display()),
+                detail: tr!("{}, connected to Dendri's tools", program.display()),
             },
             Err(error) => ProviderStatus::NeedsSetup {
                 detail: format!(

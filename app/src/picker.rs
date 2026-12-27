@@ -1,4 +1,5 @@
 use dendri_agent::{AgentSettings, ModelInfo, ProviderStatus};
+use dendri_core::{i18n::t, tr};
 use egui::{CursorIcon, Pos2, Rect, RichText, Sense, Ui, Vec2};
 
 use crate::events::ListingStep;
@@ -63,7 +64,7 @@ pub fn model_list(
             Models::Unavailable => {}
             Models::Failed(error) => {
                 ui.label(
-                    RichText::new(format!("Could not list models: {error}"))
+                    RichText::new(tr!("Could not list models: {}", error))
                         .color(color(look.theme.palette.danger))
                         .small(),
                 );
@@ -87,8 +88,8 @@ pub fn model_list(
             .copied()
             .unwrap_or(agent.provider == entry.id || agent.provider.is_empty());
         let title = match offered.len() {
-            1 => "1 model".to_owned(),
-            count => format!("{count} models"),
+            1 => t("1 model").to_owned(),
+            count => tr!("{} models", count),
         };
         let chosen = offered
             .iter()
@@ -99,13 +100,13 @@ pub fn model_list(
             widgets::FoldHeading {
                 key: &key,
                 kind: widgets::FoldKind::List,
-                title: &title,
-                detail: "",
+                title: title.into(),
+                detail: "".into(),
                 open,
             },
             |ui| {
                 if let Some(model) = chosen.filter(|_| !open) {
-                    widgets::caption(ui, look, format!("Using {}", model.label));
+                    widgets::caption(ui, look, tr!("Using {}", model.label));
                 }
             },
             |ui| {
@@ -136,28 +137,28 @@ pub fn model_list(
 taken so far, so a slow first start reads as progress rather than a hang. */
 fn listing_progress(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
     let text = match entry.listing {
-        None => "Asking for its models".to_owned(),
+        None => t("Asking for its models").to_owned(),
         Some(Listing {
             step: ListingStep::Queued,
             ..
-        }) => "Waiting for another program to finish starting".to_owned(),
+        }) => t("Waiting for another program to finish starting").to_owned(),
         Some(Listing {
             step: ListingStep::Asking { attempt },
             since,
         }) => {
             let seconds = since.elapsed().as_secs();
             if attempt == 1 {
-                format!("Starting it and asking for its models, {seconds} s")
+                tr!("Starting it and asking for its models, {} s", seconds)
             } else {
-                format!("The first try did not answer; asking again, {seconds} s")
+                tr!("The first try did not answer; asking again, {} s", seconds)
             }
         }
     };
     let last_time = "Until it answers, these are the models it listed last time.";
     if entry.last_listed.is_empty() {
-        widgets::working(ui, look, &[&text]);
+        widgets::working(ui, look, &[text]);
     } else {
-        widgets::working(ui, look, &[&text, last_time]);
+        widgets::working(ui, look, &[text, t(last_time).to_owned()]);
     }
     ui.ctx().request_repaint_after(PROGRESS_TICK);
 }
@@ -219,7 +220,7 @@ fn provider_header(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
         Some(ProviderStatus::NeedsSetup { detail }) => (color(palette.warning), Some(detail)),
         Some(ProviderStatus::Missing { detail }) => (color(palette.ink_faint), Some(detail)),
     };
-    widgets::status_dot(
+    widgets::status_line(
         ui,
         tint,
         RichText::new(&entry.name).strong().color(look.ink()),

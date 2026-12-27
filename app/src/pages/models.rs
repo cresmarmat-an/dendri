@@ -1,11 +1,13 @@
 // Which providers are installed, their live model lists, usage limits and CLI locations.
+use dendri_core::i18n::t;
+use dendri_core::tr;
 use std::time::SystemTime;
 
 use dendri_agent::{AgentSettings, ProviderStatus, Thinking, Usage, UsageReading, UsageState};
 use egui::{TextEdit, Ui};
 
 use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
-use crate::picker::{self, Picked};
+use crate::shared_rows;
 use crate::usage;
 use crate::widgets::{self, Tone};
 
@@ -36,7 +38,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                     .iter()
                     .any(|entry| entry.status.is_none());
                 if widgets::icon_button(ui, look, "refresh", 32.0, Tone::Raised, loading)
-                    .on_hover_text("Ask again")
+                    .on_hover_text(t("Ask again"))
                     .clicked()
                 {
                     page.command(Command::RefreshModels);
@@ -51,23 +53,10 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
         if let Some(error) = page.bridge_error {
             ui.colored_label(
                 crate::look::color(look.theme.palette.danger),
-                format!("CLI agents cannot reach the computer tools: {error}"),
+                tr!("CLI agents cannot reach the computer tools: {}", error),
             );
         }
-        let folds = page.get::<crate::ui_settings::UiSettings>().folds;
-        match picker::model_list(ui, look, page.catalog, &agent, &folds) {
-            Some(Picked::Model(choice)) => page.update::<AgentSettings>(|settings| {
-                settings.provider = choice.provider;
-                settings.model = choice.model;
-            }),
-            Some(Picked::LookAgain) => page.command(Command::RefreshModels),
-            Some(Picked::Fold { key, open }) => {
-                page.update::<crate::ui_settings::UiSettings>(|settings| {
-                    settings.folds.insert(key, open);
-                });
-            }
-            None => {}
-        }
+        shared_rows::model_choice(ui, page);
         thinking(ui, page, &agent);
     });
 
@@ -108,7 +97,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                         ui,
                         look,
                         TextEdit::singleline(value)
-                            .hint_text("Found on PATH")
+                            .hint_text(t("Found on PATH"))
                             .desired_width(240.0),
                     )
                 });
@@ -182,7 +171,7 @@ fn usage_limits(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let checking = !page.catalog.checking.is_empty();
                 if widgets::icon_button(ui, look, "refresh", 32.0, Tone::Raised, checking)
-                    .on_hover_text("Check now")
+                    .on_hover_text(t("Check now"))
                     .clicked()
                 {
                     page.command(Command::CheckUsage);
@@ -228,7 +217,7 @@ fn limit_row(ui: &mut Ui, look: &crate::look::Look, limit: &Usage, now: SystemTi
         UsageState::Reached => palette.danger,
     };
     let title = usage::capitalized(&limit.limit);
-    widgets::setting_row(ui, look, &title, &usage::reset_text(limit, now), |ui| {
+    widgets::setting_row(ui, look, &title, usage::reset_text(limit, now), |ui| {
         ui.add_sized(
             [USED_WIDTH, ui.spacing().interact_size.y],
             egui::Label::new(egui::RichText::new(usage::used_text(limit)).color(look.ink())),

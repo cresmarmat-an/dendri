@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::tool::{ToolContext, ToolKind, ToolOutput, ToolSpec};
 use crate::AgentError;
+use dendri_core::i18n::t;
 
 pub fn register() -> ToolSpec {
     ToolSpec {
@@ -9,7 +10,7 @@ pub fn register() -> ToolSpec {
         description: "Report where your own pointer is, in the last screenshot's coordinates. The user's pointer is theirs and you do not move it.",
         kind: ToolKind::Observe,
         schema: || json!({ "type": "object", "properties": {} }),
-        summarize: |_| "Check where Dendri's pointer is".to_owned(),
+        summarize: |_| t("Check where Dendri's pointer is").to_owned(),
         mark: None,
         run,
     }

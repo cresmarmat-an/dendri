@@ -1,6 +1,8 @@
 /*
-    Design tokens. The defaults live in `assets/theme.toml`, compiled into the
-    binary; a `theme.toml` in the config folder can override any subset of keys.
+    Design tokens. The defaults live in `assets/theme.toml`, with what the dark
+    look changes in `assets/theme-dark.toml`, both compiled into the binary. A
+    `theme.toml` in the config folder can override any subset of keys, and a
+    `theme-dark.toml` there does the same for the dark look alone.
     Widgets read every color, radius, duration and size from here.
 */
 
@@ -12,6 +14,15 @@ use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 const DEFAULT_THEME: &str = include_str!("../../../assets/theme.toml");
+const DARK_THEME: &str = include_str!("../../../assets/theme-dark.toml");
+
+/// Which of the two looks to draw with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Shade {
+    #[default]
+    Light,
+    Dark,
+}
 
 #[derive(Debug, Error)]
 pub enum ThemeError {
@@ -245,32 +256,44 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The built-in theme.
-    pub fn built_in() -> Self {
-        Self::from_layers(&[])
-            .unwrap_or_else(|error| panic!("assets/theme.toml is invalid: {error}"))
+    /// The built-in theme in one of its looks.
+    pub fn built_in(shade: Shade) -> Self {
+        Self::from_layers(shade, &[])
+            .unwrap_or_else(|error| panic!("a built-in theme file is invalid: {error}"))
     }
 
-    /// The built-in theme with the user's override file applied, if it exists.
-    pub fn load(override_file: &Path) -> Result<Self, ThemeError> {
-        match std::fs::read_to_string(override_file) {
-            Ok(text) => Self::from_layers(&[&text]),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::built_in()),
-            Err(source) => Err(ThemeError::Read {
-                path: override_file.display().to_string(),
-                source,
-            }),
+    /** The built-in look with the user's override files applied, those that
+    exist: `both` for either look, then `dark` for the dark one. */
+    pub fn load(shade: Shade, both: &Path, dark: &Path) -> Result<Self, ThemeError> {
+        let mut layers = vec![read_override(both)?];
+        if shade == Shade::Dark {
+            layers.push(read_override(dark)?);
         }
+        let layers: Vec<&str> = layers.iter().flatten().map(String::as_str).collect();
+        Self::from_layers(shade, &layers)
     }
 
-    /// Applies each TOML layer over the defaults, later layers winning.
-    pub fn from_layers(layers: &[&str]) -> Result<Self, ThemeError> {
+    /// Applies each TOML layer over the built-in look, later layers winning.
+    pub fn from_layers(shade: Shade, layers: &[&str]) -> Result<Self, ThemeError> {
         let mut merged: toml::Table = toml::from_str(DEFAULT_THEME)?;
-        for layer in layers {
+        let dark = (shade == Shade::Dark).then_some(DARK_THEME);
+        for layer in dark.iter().chain(layers) {
             let overrides: toml::Table = toml::from_str(layer)?;
             merge(&mut merged, overrides);
         }
         Ok(toml::Value::Table(merged).try_into()?)
+    }
+}
+
+/// The text of an override file; `None` when there is none.
+fn read_override(path: &Path) -> Result<Option<String>, ThemeError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(ThemeError::Read {
+            path: path.display().to_string(),
+            source,
+        }),
     }
 }
 
@@ -293,7 +316,10 @@ mod tests {
 
     #[test]
     fn built_in_theme_parses() {
-        let theme = Theme::built_in();
+        for shade in [Shade::Light, Shade::Dark] {
+            assert!(Theme::built_in(shade).radius.card > 0.0);
+        }
+        let theme = Theme::built_in(Shade::Light);
         assert!(theme.radius.window > 0.0);
         assert!(theme.motion.fast < theme.motion.slow);
     }
@@ -322,14 +348,91 @@ mod tests {
 
     #[test]
     fn overrides_replace_only_named_keys() {
-        let theme = Theme::from_layers(&["[palette]\naccent = \"#FF0000\"\n"]).unwrap();
+        let theme =
+            Theme::from_layers(Shade::Light, &["[palette]\naccent = \"#FF0000\"\n"]).unwrap();
         assert_eq!(theme.palette.accent, Rgba::new(255, 0, 0, 255));
-        assert_eq!(theme.palette.ink, Theme::built_in().palette.ink);
+        assert_eq!(theme.palette.ink, Theme::built_in(Shade::Light).palette.ink);
     }
 
     #[test]
     fn bad_override_is_reported() {
-        assert!(Theme::from_layers(&["[palette]\naccent = \"red\"\n"]).is_err());
+        assert!(Theme::from_layers(Shade::Dark, &["[palette]\naccent = \"red\"\n"]).is_err());
+    }
+
+    /// How far apart two opaque colors are in brightness, from 1 to 21.
+    fn contrast(one: Rgba, other: Rgba) -> f32 {
+        let light = |color: Rgba| {
+            let linear = |channel: u8| {
+                let share = f32::from(channel) / 255.0;
+                if share <= 0.03928 {
+                    share / 12.92
+                } else {
+                    ((share + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (one, other) = (light(one), light(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    #[test]
+    fn every_ink_reads_on_every_surface_in_both_looks() {
+        for shade in [Shade::Light, Shade::Dark] {
+            let palette = Theme::built_in(shade).palette;
+            let surfaces = [
+                palette.surface,
+                palette.surface_raised,
+                palette.surface_sunken,
+            ];
+            let inks = [
+                palette.ink,
+                palette.ink_soft,
+                palette.ink_faint,
+                palette.accent,
+            ];
+            for surface in surfaces {
+                for ink in inks {
+                    assert!(
+                        contrast(ink, surface) >= 4.2,
+                        "{shade:?}: {ink} on {surface}"
+                    );
+                }
+            }
+            for (ink, fill) in [
+                (palette.accent_ink, palette.accent),
+                (palette.button_ink, palette.button),
+                (palette.accent_ink, palette.danger),
+            ] {
+                assert!(contrast(ink, fill) >= 4.5, "{shade:?}: {ink} on {fill}");
+            }
+        }
+    }
+
+    #[test]
+    fn override_files_go_over_the_look_they_are_for() {
+        let folder = std::env::temp_dir().join(format!("dendri-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (both, dark) = (folder.join("theme.toml"), folder.join("theme-dark.toml"));
+        std::fs::write(
+            &both,
+            "[palette]\naccent = \"#FF0000\"\nink = \"#010101\"\n",
+        )
+        .unwrap();
+        std::fs::write(&dark, "[palette]\nink = \"#FEFEFE\"\n").unwrap();
+        let light = Theme::load(Shade::Light, &both, &dark).unwrap().palette;
+        let night = Theme::load(Shade::Dark, &both, &dark).unwrap().palette;
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(
+            (light.accent, light.ink),
+            (Rgba::new(255, 0, 0, 255), Rgba::new(1, 1, 1, 255))
+        );
+        assert_eq!(
+            (night.accent, night.ink),
+            (light.accent, Rgba::new(254, 254, 254, 255))
+        );
+        let missing = folder.join("none.toml");
+        assert!(Theme::load(Shade::Dark, &missing, &missing).is_ok());
     }
 
     #[test]

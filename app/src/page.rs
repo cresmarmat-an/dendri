@@ -45,6 +45,12 @@ pub enum Command {
     TestProvider(Box<(dendri_agent::ByokProfile, String)>),
     /// Clears the last test's result, such as when the form changes.
     ForgetProviderTest,
+    /// Opens Settings on the page with this id.
+    OpenPage(&'static str),
+    /// Opens the prompt bar.
+    OpenPrompt,
+    /// Shows the welcome again.
+    ShowWelcome,
     Quit,
 }
 
@@ -138,8 +144,8 @@ pub fn fold_card<R>(
             crate::widgets::FoldHeading {
                 key,
                 kind: crate::widgets::FoldKind::Section,
-                title,
-                detail,
+                title: title.into(),
+                detail: detail.into(),
                 open,
             },
             |_| {},

@@ -1,4 +1,4 @@
-use dendri_core::{Rgba, Theme};
+use dendri_core::{Rgba, Shade, Theme};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Id, Stroke, TextStyle, Vec2};
 
 /// Longest frame a spring steps over at once, so a stall does not make it jump.
@@ -58,6 +58,8 @@ impl Glide {
 /// Theme tokens plus the motion preference, handed to everything that draws.
 pub struct Look {
     pub theme: Theme,
+    /// Which look `theme` is, light or dark.
+    pub shade: Shade,
     pub reduce_motion: bool,
 }
 
@@ -86,11 +88,18 @@ pub fn radius(value: f32) -> CornerRadius {
 }
 
 impl Look {
-    pub fn new(theme: Theme, reduce_motion: bool) -> Self {
+    pub fn new(theme: Theme, shade: Shade, reduce_motion: bool) -> Self {
         Self {
             theme,
+            shade,
             reduce_motion,
         }
+    }
+
+    /// Dendri's own look with nothing moving, for tests and pictures.
+    #[cfg(test)]
+    pub fn built_in(shade: Shade) -> Self {
+        Self::new(Theme::built_in(shade), shade, true)
     }
 
     pub fn ink(&self) -> Color32 {
@@ -180,7 +189,10 @@ impl Look {
     pub fn apply(&self, ctx: &egui::Context) {
         let palette = &self.theme.palette;
         let control_radius = radius(self.theme.radius.control);
-        let mut visuals = egui::Visuals::light();
+        let mut visuals = match self.shade {
+            Shade::Light => egui::Visuals::light(),
+            Shade::Dark => egui::Visuals::dark(),
+        };
         visuals.panel_fill = Color32::TRANSPARENT;
         visuals.window_fill = color(palette.surface_raised);
         visuals.extreme_bg_color = color(palette.surface_sunken);

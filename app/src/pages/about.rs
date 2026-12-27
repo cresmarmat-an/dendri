@@ -1,9 +1,10 @@
 // Version, screen-capture protection status and where Dendri keeps its files.
+use dendri_core::i18n::t;
 use egui::{RichText, Ui};
 
 use crate::look::color;
-use crate::page::{fold_card, Page, PageContext};
-use crate::widgets;
+use crate::page::{fold_card, Command, Page, PageContext};
+use crate::widgets::{self, Tone};
 
 pub fn register() -> Page {
     Page {
@@ -35,6 +36,14 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 "This system cannot hide windows from capture, so Dendri hides its windows for a moment while it takes a screenshot.",
             );
         }
+        ui.add_space(look.theme.spacing.normal);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::pill_button(ui, look, "Show the welcome", Some("sparkle"), Tone::Raised)
+                .clicked()
+            {
+                page.command(Command::ShowWelcome);
+            }
+        });
     });
 
     ui.add_space(look.theme.spacing.loose);
@@ -47,7 +56,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ("Logs", paths.log_dir()),
         ] {
             ui.add_space(look.theme.spacing.tight);
-            ui.label(RichText::new(label).strong().color(look.ink()));
+            ui.label(RichText::new(t(label)).strong().color(look.ink()));
             widgets::path_row(ui, look, &path.display().to_string());
         }
     });

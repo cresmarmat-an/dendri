@@ -1,0 +1,6 @@
+# Filipino. Each line is the English text as it is written in Dendri and what
+# to show instead. Text with no line here shows in English.
+name = "Filipino"
+
+[strings]
+"Settings" = "Mga setting"

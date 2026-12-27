@@ -5,6 +5,7 @@
     screenshot and no clicking through settings.
 */
 
+use dendri_core::tr;
 use dendri_desktop::system::{self, Level, WindowAction};
 use dendri_desktop::Key;
 use serde_json::{json, Value};
@@ -52,10 +53,10 @@ pub fn register() -> ToolSpec {
             let percent = args.get("percent").and_then(Value::as_u64);
             let app = args.get("app").and_then(Value::as_str).unwrap_or_default();
             match (action, percent) {
-                ("switch_to", _) => format!("Switch to {}", app.trim()),
-                ("set_volume", Some(level)) => format!("Set the volume to {level}%"),
-                ("set_brightness", Some(level)) => format!("Set the brightness to {level}%"),
-                _ => format!("Change the computer: {}", action.replace('_', " ")),
+                ("switch_to", _) => tr!("Switch to {}", app.trim()),
+                ("set_volume", Some(level)) => tr!("Set the volume to {}%", level),
+                ("set_brightness", Some(level)) => tr!("Set the brightness to {}%", level),
+                _ => tr!("Change the computer: {}", action.replace('_', " ")),
             }
         },
         mark: None,

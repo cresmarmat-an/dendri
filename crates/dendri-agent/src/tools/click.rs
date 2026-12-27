@@ -1,3 +1,4 @@
+use dendri_core::tr;
 use dendri_desktop::controls::Control;
 use dendri_desktop::Button;
 use serde_json::{json, Value};
@@ -30,17 +31,14 @@ pub fn register() -> ToolSpec {
         },
         summarize: |args| {
             let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
-            let times = match integer_or(args, "count", 1) {
-                2 => "Double-click",
-                3 => "Triple-click",
-                _ => "Click",
-            };
-            let prefix = if button == "left" {
-                times.to_owned()
-            } else {
-                format!("{times} ({button})")
-            };
-            format!("{prefix} at {}", place(args))
+            let count = integer_or(args, "count", 1);
+            match (button, count) {
+                ("right", _) => tr!("Right-click {}", place(args)),
+                ("middle", _) => tr!("Middle-click {}", place(args)),
+                (_, 2) => tr!("Double-click {}", place(args)),
+                (_, 3) => tr!("Triple-click {}", place(args)),
+                _ => tr!("Click {}", place(args)),
+            }
         },
         mark: Some(|context, args| {
             Ok(Mark::Click {

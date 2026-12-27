@@ -11,6 +11,8 @@
 */
 
 use dendri_agent::{AgentSettings, ControlMode};
+use dendri_core::i18n::t;
+use dendri_core::tr;
 use egui::{
     Align, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect, ScrollArea, TextEdit, Ui,
     UiBuilder, Vec2, ViewportBuilder, ViewportCommand, ViewportId, WindowLevel,
@@ -357,7 +359,7 @@ fn row(
     let mut wanted = ROW_HEIGHT;
     let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(align), |ui| {
         let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
-        if settings.on_hover_text("Settings").clicked() {
+        if settings.on_hover_text(t("Settings")).clicked() {
             actions.push(PromptAction::OpenSettings);
         }
         let voice = widgets::icon_button(
@@ -377,18 +379,18 @@ fn row(
             0.0
         };
         widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
-        let voice_hint = format!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
+        let voice_hint = tr!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
         if voice.on_hover_text(voice_hint).clicked() {
             actions.push(PromptAction::ToggleVoice);
         }
         // While Dendri works, typed words turn Stop into Send, which hands them to the run.
         let stops = running && view.conversation.draft.trim().is_empty();
         let (send_icon, send_tone, hint) = if stops {
-            ("stop", Tone::Dark, "Stop")
+            ("stop", Tone::Dark, t("Stop"))
         } else if running {
-            ("send", Tone::Accent, "Add to what Dendri is doing")
+            ("send", Tone::Accent, t("Add to what Dendri is doing"))
         } else {
-            ("send", Tone::Accent, "Send")
+            ("send", Tone::Accent, t("Send"))
         };
         let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, stops);
         if send.on_hover_text(hint).clicked() {
@@ -399,9 +401,9 @@ fn row(
             });
         }
         let hint_text = if listening {
-            "Listening"
+            t("Listening")
         } else {
-            "Ask Dendri to do something"
+            t("Ask Dendri to do something")
         };
         // Enter sends; Shift+Enter starts a new line, and pasted lines stay as they are.
         let edit = TextEdit::multiline(&mut view.conversation.draft)
