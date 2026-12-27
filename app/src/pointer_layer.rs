@@ -2,8 +2,8 @@
     Dendri's pointer layer: a clear window over the display Dendri is working on
     that shows a small Dendri, sent out from Dendri at the screen edge when a
     task starts, flying to where it points (the tip of its hand is the exact spot)
-    and back home when the task ends, the ripple of each click, drag and scroll trails,
-    and labeled boxes around what it points out. Clicks pass through it, it never
+    and back home when the task ends, and the ripple of each click, drag and scroll
+    trails. While Dendri draws, its hand follows the stroke. Clicks pass through it, it never
     takes focus, and it is left out of screenshots, so neither the user nor the
     model is ever blocked by it.
 
@@ -14,25 +14,20 @@
 
 use std::time::Instant;
 
-use dendri_agent::{Mark, MarkStage, Sketch};
+use dendri_agent::{Mark, MarkStage};
 use dendri_core::theme::PointerStyle;
 use dendri_desktop::ScreenRect;
-use egui::{
-    Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, ViewportBuilder,
-    ViewportId, WindowLevel,
-};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, Vec2, ViewportId};
 
+use crate::drawing_layer::Pen;
 use crate::look::{self, Look};
+use crate::overlay;
 use crate::paint;
 use crate::state::{Conversation, ShownMark, StepState};
-use crate::ui_settings::{Ink, POINTER_SPEED_RANGE};
+use crate::ui_settings::POINTER_SPEED_RANGE;
 
 /// The window's title. Nothing shows it; the app finds the window by it.
 const TITLE: &str = "Dendri pointer layer";
-/// Size of the window before it is moved over its display.
-const STARTING_SIZE: f32 = 1.0;
-/// Physical pixels the window may differ from its display and still be drawn on.
-const SIZE_SLACK: f32 = 2.0;
 /// Second ripple of a double click starts this far into the first, as a share of its length.
 const RIPPLE_STAGGER: f32 = 0.28;
 /// How fast a waiting target ring breathes, in cycles per second.
@@ -55,26 +50,20 @@ const SLOWEST_WALK: f32 = 80.0;
 const WALK_BLEND_RATE: f32 = 10.0;
 /// Longest frame step the walk takes, so a stall never makes it jump.
 const LONGEST_STEP: f32 = 0.1;
-/// How long each kind of mark stays, from the theme and the user's settings.
+/// How long each kind of mark stays, from the theme.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     pub ripple: f32,
     pub trail: f32,
     pub linger: f32,
-    pub highlight: f32,
-    pub fade_in: f32,
-    pub fade_out: f32,
 }
 
 impl Timing {
-    fn new(style: &PointerStyle, look: &Look, highlight_secs: f32) -> Self {
+    fn new(style: &PointerStyle) -> Self {
         Self {
             ripple: style.ripple_seconds.max(0.01),
             trail: style.trail_seconds.max(0.01),
             linger: style.linger_seconds.max(0.0),
-            highlight: highlight_secs.max(0.0),
-            fade_in: look.theme.motion.fast,
-            fade_out: look.theme.motion.slow,
         }
     }
 }
@@ -139,29 +128,18 @@ pub enum Effect {
     },
 }
 
-/// A box around something Dendri points out.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Boxed {
-    pub top_left: (i32, i32),
-    pub bottom_right: (i32, i32),
-    pub label: String,
-    pub sketch: Sketch,
-    pub opacity: f32,
-}
-
 /// Everything the layer draws at one moment, in physical screen pixels.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
     pub pointer: Option<PointerState>,
     pub effects: Vec<Effect>,
-    pub boxes: Vec<Boxed>,
     /// A point on the display to cover; the newest thing shown.
     pub anchor: Option<(i32, i32)>,
 }
 
 impl Scene {
     pub fn is_empty(&self) -> bool {
-        self.pointer.is_none() && self.effects.is_empty() && self.boxes.is_empty()
+        self.pointer.is_none() && self.effects.is_empty()
     }
 }
 
@@ -180,25 +158,6 @@ pub struct RunState {
 
 fn seconds_since(now: Instant, then: Instant) -> f32 {
     now.saturating_duration_since(then).as_secs_f32()
-}
-
-/// Opacity of something `age` seconds old that lasts `life`, fading in and out.
-fn life_opacity(age: f32, life: f32, timing: &Timing) -> f32 {
-    if age >= life {
-        return 0.0;
-    }
-    let fade_in = if timing.fade_in > 0.0 {
-        (age / timing.fade_in).min(1.0)
-    } else {
-        1.0
-    };
-    let left = life - age;
-    let fade_out = if timing.fade_out > 0.0 {
-        (left / timing.fade_out).min(1.0)
-    } else {
-        1.0
-    };
-    fade_in.min(fade_out)
 }
 
 /** How the small Dendri moves, from where it is in an action. `arrived_for` is
@@ -255,11 +214,8 @@ pub fn motion(
 /// Works out what to draw from the run's marks at `now`.
 pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) -> Scene {
     let mut scene = Scene::default();
-    let newest_pointer = marks
-        .iter()
-        .rev()
-        .find_map(|shown| shown.mark.pointer().map(|target| (shown, target)));
-    if let Some((shown, target)) = newest_pointer {
+    if let Some(shown) = marks.last() {
+        let target = shown.mark.pointer();
         let rest_from = match run.ended_at {
             Some(ended) if !run.running => ended.max(shown.at),
             _ => shown.at,
@@ -271,12 +227,11 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
         } else {
             0.0
         };
-        let is_newest = marks.last().is_some_and(|last| std::ptr::eq(last, shown));
         if opacity > 0.0 {
             let home = run.home.filter(|_| !run.running);
             // Before acting it walks to where the action starts, such as a drag's first point.
             let spot = match shown.stage {
-                MarkStage::Planned => shown.mark.start().unwrap_or(target),
+                MarkStage::Planned => shown.mark.start(),
                 MarkStage::Doing => target,
             };
             scene.pointer = Some(PointerState {
@@ -289,7 +244,7 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
                     _ => Act::Visit,
                 },
                 doing_for: (shown.stage == MarkStage::Doing).then(|| seconds_since(now, shown.at)),
-                waiting: run.waiting && is_newest && shown.stage == MarkStage::Planned,
+                waiting: run.waiting && shown.stage == MarkStage::Planned,
                 opacity,
                 returning: home.is_some(),
             });
@@ -321,35 +276,18 @@ pub fn scene(marks: &[ShownMark], run: RunState, timing: &Timing, now: Instant) 
                     opacity: 1.0 - age / timing.trail,
                 });
             }
-            Mark::Area {
-                top_left,
-                bottom_right,
-                label,
-                sketch,
-            } => {
-                let opacity = life_opacity(age, timing.highlight, timing);
-                if opacity > 0.0 {
-                    scene.boxes.push(Boxed {
-                        top_left: *top_left,
-                        bottom_right: *bottom_right,
-                        label: label.clone(),
-                        sketch: *sketch,
-                        opacity,
-                    });
-                }
-            }
             _ => {}
         }
     }
     let shown_anchor = |shown: &&ShownMark| {
         let age = seconds_since(now, shown.at);
-        age < timing.highlight.max(timing.trail).max(timing.linger) || run.running
+        age < timing.trail.max(timing.linger) || run.running
     };
     scene.anchor = marks
         .iter()
         .rev()
         .find(shown_anchor)
-        .map(|shown| shown.mark.anchor());
+        .map(|shown| shown.mark.start());
     scene
 }
 
@@ -358,10 +296,10 @@ pub struct LayerView<'a> {
     pub look: &'a Look,
     pub conversation: &'a Conversation,
     pub enabled: bool,
-    pub highlight_secs: f32,
+    /// Where Dendri's hand is while it draws something.
+    pub pen: Option<Pen>,
     /// Multiplies how fast the small Dendri walks; 1.0 is the theme's pace.
     pub pointer_speed: f32,
-    pub ink: Ink,
     /// Where Dendri sits at the screen edge, in physical pixels.
     pub home: Option<(i32, i32)>,
 }
@@ -437,6 +375,19 @@ impl Walker {
         }
     }
 
+    /// Puts it exactly at `target`, as when its hand follows a line it draws.
+    fn pin(&mut self, target: Pos2, now: Instant) {
+        if let Some(gap) = self.at.map(|at| target - at) {
+            if gap.length() > f32::EPSILON {
+                self.heading = gap.normalized();
+            }
+        }
+        self.at = Some(target);
+        self.walking = 0.0;
+        self.last_frame = Some(now);
+        self.arrived = None;
+    }
+
     /// Sends the walker home: the next one starts from where Dendri sits.
     fn reset(&mut self) {
         *self = Self::default();
@@ -449,6 +400,9 @@ pub struct PointerLayer {
     area: Option<ScreenRect>,
     pub open: bool,
     walker: Walker,
+    /** The last place Dendri drew at, as a mark of its own, so the small
+    Dendri rests there and goes home from there like after any other step. */
+    drew: Option<ShownMark>,
 }
 
 impl PointerLayer {
@@ -464,18 +418,27 @@ impl PointerLayer {
         // Only Windows has a layer that clicks pass through without blanking it.
         if !cfg!(windows) || !view.enabled {
             self.walker.reset();
+            self.drew = None;
             return None;
         }
-        let timing = Timing::new(&view.look.theme.pointer, view.look, view.highlight_secs);
+        let timing = Timing::new(&view.look.theme.pointer);
         let conversation = view.conversation;
         let run = RunState {
-            running: conversation.is_running(),
+            running: conversation.is_running() || view.pen.is_some(),
             waiting: conversation.approval.is_some(),
             ended_at: conversation.outcome.as_ref().map(|(_, at)| *at),
             home: view.home,
         };
         let now = Instant::now();
-        let scene = scene(&conversation.marks, run, &timing, now);
+        self.note_pen(view.pen, now);
+        let latest = conversation.marks.last().map(|mark| mark.at);
+        let mut marks = conversation.marks.clone();
+        marks.extend(
+            self.drew
+                .clone()
+                .filter(|drew| latest.is_none_or(|at| at < drew.at)),
+        );
+        let scene = scene(&marks, run, &timing, now);
         let style = &view.look.theme.pointer;
         let walk = scene.pointer.as_ref().map(|pointer| {
             let to_pixels = |(x, y): (i32, i32)| Pos2::new(x as f32, y as f32);
@@ -492,6 +455,17 @@ impl PointerLayer {
             // A small Dendri not out yet leaves from home, so Dendri is seen sending it.
             let from = view.home.map(to_pixels);
             let key = (pointer.call, pointer.stage, pointer.waiting, pointer.target);
+            if let Some(Pen::Lift([x, y]) | Pen::Draw([x, y])) = view.pen {
+                self.walker.pin(Pos2::new(x, y), now);
+                return Motion {
+                    hold: if matches!(view.pen, Some(Pen::Draw(_))) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    ..Motion::default()
+                };
+            }
             let here = if view.look.reduce_motion {
                 self.walker.at = Some(to_pixels(pointer.target));
                 Some(style.press_in_seconds)
@@ -523,18 +497,7 @@ impl PointerLayer {
             .next_back()
             .filter(|step| step.state == StepState::Running)
             .map(|step| step.label().to_owned());
-        let builder = ViewportBuilder::default()
-            .with_title(TITLE)
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_has_shadow(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_inner_size([STARTING_SIZE, STARTING_SIZE]);
         let look = view.look;
-        let ink = view.ink;
         let figure = Figure {
             at: self.walker.at,
             walking: self.walker.walking,
@@ -542,11 +505,11 @@ impl PointerLayer {
             heading: self.walker.heading,
             motion: walk.unwrap_or_default(),
         };
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
+        ctx.show_viewport_immediate(Self::id(), overlay::window(TITLE), |ui, _class| {
             let ctx = ui.ctx().clone();
             // Keeps animating; the window closes as soon as nothing is left to show.
             ctx.request_repaint();
-            if !dendri_desktop::cover_with_layer(TITLE, area) || !covers(&ctx, area) {
+            if !overlay::covers(&ctx, TITLE, area) {
                 return;
             }
             let painter = ctx.layer_painter(egui::LayerId::background());
@@ -557,11 +520,31 @@ impl PointerLayer {
                 area,
                 pixels_per_point: ctx.pixels_per_point(),
                 figure,
-                ink,
             };
             canvas.draw(&ctx, &scene, label.as_deref());
         });
         reached
+    }
+
+    /// Remembers where Dendri draws, as if it pointed there.
+    fn note_pen(&mut self, pen: Option<Pen>, now: Instant) {
+        let Some(pen) = pen else {
+            return;
+        };
+        let [x, y] = pen.at();
+        self.drew = Some(ShownMark {
+            mark: Mark::Point((x.round() as i32, y.round() as i32)),
+            stage: MarkStage::Doing,
+            at: now,
+            call: 0,
+        });
+    }
+
+    /// Whether the small Dendri stands at `spot`, so it can start drawing there.
+    pub fn stands_at(&self, [x, y]: [f32; 2]) -> bool {
+        self.walker
+            .at
+            .is_some_and(|at| at.distance(Pos2::new(x, y)) <= ARRIVE_PIXELS + 1.0)
     }
 
     /// The display holding `anchor`, looked up only when the anchor leaves the current one.
@@ -585,13 +568,6 @@ impl PointerLayer {
     }
 }
 
-/// Whether the window already spans `area`, so points land where they belong.
-fn covers(ctx: &egui::Context, area: ScreenRect) -> bool {
-    let size = ctx.viewport_rect().size() * ctx.pixels_per_point();
-    (size.x - area.width as f32).abs() <= SIZE_SLACK
-        && (size.y - area.height as f32).abs() <= SIZE_SLACK
-}
-
 /// Draws a scene on the layer, mapping screen pixels to the layer's points.
 struct Canvas<'a> {
     painter: &'a Painter,
@@ -600,7 +576,6 @@ struct Canvas<'a> {
     area: ScreenRect,
     pixels_per_point: f32,
     figure: Figure,
-    ink: Ink,
 }
 
 /// The small Dendri this frame: where it stands, how it walks and what its hand does.
@@ -632,14 +607,7 @@ impl Canvas<'_> {
         look::color(self.look.theme.mascot.spark)
     }
 
-    fn accent(&self) -> Color32 {
-        self.look.accent()
-    }
-
     fn draw(&self, ctx: &egui::Context, scene: &Scene, label: Option<&str>) {
-        for boxed in &scene.boxes {
-            self.boxed(boxed);
-        }
         for effect in &scene.effects {
             match effect {
                 Effect::Ripple {
@@ -735,7 +703,7 @@ impl Canvas<'_> {
         if let Some(text) = label.filter(|text| !text.trim().is_empty()) {
             // The small Dendri hangs below and right of its hand, so the label goes past it.
             let offset = Vec2::splat(self.style.figure_size * 1.1 + self.style.label_gap);
-            self.pill(tip + offset, text, fade, false);
+            self.pill(tip + offset, text, fade);
         }
     }
 
@@ -798,72 +766,12 @@ impl Canvas<'_> {
         }
     }
 
-    /// The color of drawn lines, the user's own or the accent.
-    fn line_color(&self) -> Color32 {
-        self.ink
-            .line
-            .map_or_else(|| self.accent(), |[r, g, b]| Color32::from_rgb(r, g, b))
-    }
-
-    fn boxed(&self, boxed: &Boxed) {
-        let (start, end) = (self.point(boxed.top_left), self.point(boxed.bottom_right));
-        let line = self.line_color();
-        let stroke = Stroke::new(self.style.box_width, line.gamma_multiply(boxed.opacity));
-        let fill = line.gamma_multiply(self.style.box_fill * boxed.opacity);
-        let rect = Rect::from_two_pos(start, end).expand(self.style.box_padding);
-        let label_at = match boxed.sketch {
-            Sketch::Box => {
-                let corner = look::radius(self.look.theme.radius.control);
-                self.painter.rect_filled(rect, corner, fill);
-                self.painter
-                    .rect_stroke(rect, corner, stroke, StrokeKind::Outside);
-                rect.left_top() - Vec2::new(0.0, self.style.label_gap)
-            }
-            Sketch::Circle => {
-                // A circle hugs the corners of what it surrounds, as one drawn by hand would.
-                let radius = rect.size() * 0.5 * std::f32::consts::SQRT_2;
-                self.painter
-                    .add(Shape::ellipse_filled(rect.center(), radius, fill));
-                self.painter
-                    .add(Shape::ellipse_stroke(rect.center(), radius, stroke));
-                rect.center() - Vec2::new(radius.x * 0.5, radius.y + self.style.label_gap)
-            }
-            Sketch::Arrow => {
-                let along = end - start;
-                if along.length() > f32::EPSILON {
-                    self.painter.arrow(start, along, stroke);
-                }
-                self.painter
-                    .circle_filled(start, self.style.box_width * 1.5, stroke.color);
-                start - Vec2::new(0.0, self.style.label_gap)
-            }
-            Sketch::Note => start,
-        };
-        if !boxed.label.is_empty() {
-            self.pill(label_at, &boxed.label, boxed.opacity, true);
-        }
-    }
-
-    /** A label pill. Plain labels sit below-right of `at` on the raised surface;
-    box labels sit above `at` in the accent color, dropping below when there is
-    no room above. Both stay on screen. */
-    fn pill(&self, at: Pos2, text: &str, opacity: f32, on_accent: bool) {
+    /// The step under way as a pill below and right of `at`, kept on screen.
+    fn pill(&self, at: Pos2, text: &str, opacity: f32) {
         let theme = &self.look.theme;
         let palette = &theme.palette;
-        let custom = |chosen: Option<[u8; 3]>, theme: Color32| {
-            chosen.map_or(theme, |[r, g, b]| Color32::from_rgb(r, g, b))
-        };
-        let (fill, ink) = if on_accent {
-            (
-                custom(self.ink.background, look::color(palette.accent)),
-                custom(self.ink.text, look::color(palette.accent_ink)),
-            )
-        } else {
-            (
-                look::color(palette.surface_raised),
-                look::color(palette.ink),
-            )
-        };
+        let fill = look::color(palette.surface_raised);
+        let ink = look::color(palette.ink);
         let galley = self.painter.layout(
             text.to_owned(),
             FontId::proportional(theme.type_scale.small),
@@ -872,16 +780,8 @@ impl Canvas<'_> {
         );
         let padding = Vec2::new(theme.spacing.normal, theme.spacing.tight * 0.5);
         let size = galley.size() + padding * 2.0;
-        let anchor = if on_accent {
-            Align2::LEFT_BOTTOM
-        } else {
-            Align2::LEFT_TOP
-        };
         let screen = self.painter.clip_rect();
-        let mut rect = anchor.anchor_size(at, size);
-        if rect.top() < screen.top() {
-            rect = rect.translate(Vec2::new(0.0, screen.top() - rect.top()));
-        }
+        let mut rect = Align2::LEFT_TOP.anchor_size(at, size);
         rect = rect.translate(Vec2::new(
             (screen.right() - rect.right()).min(0.0) + (screen.left() - rect.left()).max(0.0),
             (screen.bottom() - rect.bottom()).min(0.0),
@@ -910,9 +810,6 @@ mod tests {
             ripple: 0.5,
             trail: 1.0,
             linger: 1.0,
-            highlight: 4.0,
-            fade_in: 0.1,
-            fade_out: 0.5,
         }
     }
 
@@ -1033,37 +930,6 @@ mod tests {
         let answered = scene(&marks, running(), &timing(), start);
         assert!(answered.pointer.is_some_and(|p| !p.waiting));
         assert!(answered.effects.is_empty(), "nothing happened yet");
-    }
-
-    #[test]
-    fn a_box_fades_in_stays_and_fades_out() {
-        let start = Instant::now();
-        let marks = [shown(
-            Mark::Area {
-                top_left: (10, 10),
-                bottom_right: (50, 30),
-                label: "Save".into(),
-                sketch: Sketch::Box,
-            },
-            MarkStage::Doing,
-            start,
-        )];
-        let opacity_at = |millis: u64| {
-            scene(
-                &marks,
-                running(),
-                &timing(),
-                start + Duration::from_millis(millis),
-            )
-            .boxes
-            .first()
-            .map_or(0.0, |boxed| boxed.opacity)
-        };
-        assert!(opacity_at(20) < 1.0);
-        assert!((opacity_at(2000) - 1.0).abs() < f32::EPSILON);
-        assert!(opacity_at(3800) < 1.0);
-        assert_eq!(opacity_at(4100), 0.0);
-        assert!(scene(&marks, running(), &timing(), start).pointer.is_none());
     }
 
     const PRESS_IN: f32 = 0.14;

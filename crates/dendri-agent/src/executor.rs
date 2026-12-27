@@ -8,6 +8,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::drawing::Board;
 use crate::mark::MarkStage;
 use crate::memory::Memory;
 use crate::provider::RunEvent;
@@ -77,6 +78,7 @@ pub struct Executor {
     calls: Arc<std::sync::atomic::AtomicU64>,
     /// What Dendri's pointer has reached, so an action happens as it presses.
     pointer: Arc<watch::Sender<PointerGate>>,
+    board: Board,
 }
 
 /// Whether actions wait for Dendri's pointer, and the last call it has reached.
@@ -98,6 +100,7 @@ impl Executor {
         approval: Arc<dyn Approval>,
         control: ControlSettings,
         memory: Memory,
+        board: Board,
     ) -> Result<Self, AgentError> {
         let (sender, receiver) = mpsc::unbounded_channel();
         let (ready_sender, ready_receiver) = std::sync::mpsc::channel();
@@ -107,6 +110,7 @@ impl Executor {
         let initial = control.clone();
         let events = broadcast::channel(EVENT_BACKLOG).0;
         let thread_events = events.clone();
+        let thread_board = board.clone();
         thread::Builder::new()
             .name("dendri-tools".into())
             .spawn(move || {
@@ -115,6 +119,7 @@ impl Executor {
                     receiver,
                     initial,
                     memory,
+                    thread_board,
                     ready_sender,
                     thread_events,
                 )
@@ -134,6 +139,7 @@ impl Executor {
             heard: Arc::new(std::sync::Mutex::new(Vec::new())),
             calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pointer: Arc::new(watch::channel(PointerGate::default()).0),
+            board,
         })
     }
 
@@ -141,6 +147,11 @@ impl Executor {
         let mut list: Vec<&ToolSpec> = self.tools.values().collect();
         list.sort_by_key(|tool| tool.name);
         list.into_iter()
+    }
+
+    /// What Dendri has drawn on the screen.
+    pub fn board(&self) -> &Board {
+        &self.board
     }
 
     pub async fn set_control(&self, control: ControlSettings) {
@@ -410,6 +421,7 @@ fn tool_thread(
     mut receiver: mpsc::UnboundedReceiver<Message>,
     control: ControlSettings,
     memory: Memory,
+    board: Board,
     ready: std::sync::mpsc::Sender<Result<(), AgentError>>,
     events: broadcast::Sender<RunEvent>,
 ) {
@@ -432,6 +444,7 @@ fn tool_thread(
         notices: Vec::new(),
         glimpse: None,
         memory,
+        board,
         run: stopped_token(),
     };
     while let Some(message) = receiver.blocking_recv() {

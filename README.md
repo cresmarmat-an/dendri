@@ -157,12 +157,28 @@ apps that only take real input, or only take UI Automation, are in Dendri's sett
 **Borrow your pointer when needed** in Settings, Control turns borrowing off.
 
 On top of your other apps, Dendri also shows the step it is on beside its pointer, a ripple for
-each click, a trail for each drag, and boxes with a label around what it points out. To explain
-or teach, it can also draw circles, arrows and short notes over any app. Clicks pass straight
-through all of it and it never takes focus. Screenshots leave Dendri out unless
-**Show Dendri in screenshots** is on. Turn the pointer off, change how long drawings stay and
-pick the drawing, note text and note background colors under **Show where Dendri points** in
+each click, a trail for each drag, and boxes with a label around what it points out. Clicks pass
+straight through all of it and it never takes focus. Screenshots leave Dendri out unless
+**Show Dendri in screenshots** is on. Turn the pointer off under **Show where Dendri points** in
 Settings, Control.
+
+## Drawing on the screen
+
+Ask Dendri to draw and it draws over any app, with the small Dendri's hand following each stroke:
+
+- Shapes, lines, arrows, curves and freehand outlines, as many at once as you like: "circle the
+  total", "draw a thick red arrow to the Save button", "draw a cat in the corner".
+- Any color, thickness, size and fill, for each drawing: "fill it light blue", "make the line
+  dashed", "a big yellow star".
+- Words in any size and color, with a background or bare, beside what they explain.
+- Pictures from your computer: "put logo.png next to the title". Only pictures on this computer
+  are opened, never a web address.
+
+A drawing made on a button or a field lands exactly on it, because Dendri reads its place from
+Windows. Say "make it bigger", "move it left" or "leave it there" to change one, and "erase the
+arrow", "clear the drawings" or `Esc` twice to take them off. Anything not kept leaves after a
+few seconds, or as soon as the window under it moves, closes or scrolls. Settings, Control sets
+how long, and the colors used when you name none. Drawings are never in the model's screenshots.
 
 ## Voice
 

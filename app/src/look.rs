@@ -66,6 +66,20 @@ pub fn color(rgba: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba.r, rgba.g, rgba.b, rgba.a)
 }
 
+/// The dark or light tone that reads best against `tint`.
+pub fn contrasting(tint: Color32) -> Color32 {
+    let [red, green, blue, _] = tint.to_srgba_unmultiplied();
+    let linear = |channel: u8| (f32::from(channel) / 255.0).powf(2.2);
+    let light = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+    // Where black and white read equally well, by the usual contrast formula.
+    const EVEN: f32 = 0.179;
+    if light > EVEN {
+        Color32::from_rgb(24, 20, 34)
+    } else {
+        Color32::from_rgb(252, 252, 255)
+    }
+}
+
 /// Converts a theme radius to egui's whole-point corner radius.
 pub fn radius(value: f32) -> CornerRadius {
     CornerRadius::same(value.clamp(0.0, f32::from(u8::MAX)) as u8)
@@ -241,6 +255,14 @@ impl Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bright_colors_get_dark_partners_and_dark_ones_light() {
+        assert!(contrasting(Color32::YELLOW).r() < 60);
+        assert!(contrasting(Color32::WHITE).r() < 60);
+        assert!(contrasting(Color32::BLACK).r() > 200);
+        assert!(contrasting(Color32::from_rgb(120, 20, 160)).r() > 200);
+    }
 
     fn run(seconds: f32, target: f32, fps: f32) -> (Glide, f32) {
         let mut glide = Glide::at(0.0);

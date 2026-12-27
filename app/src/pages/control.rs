@@ -230,7 +230,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Show where Dendri points",
-            "Draws a small Dendri where it points, each click and the boxes it puts around things over your other apps. Your clicks pass through it.",
+            "Shows a small Dendri where it points, each click and the boxes it puts around things over your other apps. Your clicks pass through it. What you ask it to draw always shows.",
             |ui| widgets::toggle(ui, look, &mut ui_settings.show_pointer),
         );
             widgets::setting_row(
@@ -245,7 +245,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 ui,
                 look,
                 "Keep drawings on screen",
-                "How long a box, circle, arrow or note Dendri draws to show you something stays.",
+                "How long something Dendri draws stays. Say \"leave it there\" to keep one until you say \"erase it\" or press Esc twice.",
                 |ui| {
                     ui.add(
                         Slider::new(&mut ui_settings.highlight_secs, 2.0..=30.0)
@@ -273,7 +273,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 ui,
                 look,
                 "Drawing color",
-                "The color of the boxes, circles and arrows Dendri draws to show you something.",
+                "The color of what Dendri draws when you don't name one.",
                 |ui| ink_picker(ui, &mut ui_settings.ink.line, accent),
             );
                 widgets::setting_row(

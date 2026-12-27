@@ -29,7 +29,34 @@ pub enum Quick {
         percent: Option<u8>,
         app: Option<String>,
     },
+    /// Take everything Dendri drew off the screen.
+    EraseDrawings,
 }
+
+/// Whole requests that clear Dendri's drawings, in English and Filipino.
+const ERASE_PHRASES: &[&str] = &[
+    "clear the drawings",
+    "clear the drawing",
+    "clear drawings",
+    "clear your drawings",
+    "clear all drawings",
+    "clear all the drawings",
+    "erase the drawings",
+    "erase the drawing",
+    "erase drawings",
+    "erase your drawings",
+    "erase your drawing",
+    "erase all drawings",
+    "erase all the drawings",
+    "remove the drawings",
+    "remove the drawing",
+    "remove your drawings",
+    "remove all the drawings",
+    "burahin ang drawing",
+    "burahin ang mga drawing",
+    "burahin mo ang drawing",
+    "burahin mo ang mga drawing",
+];
 
 /** Whole requests that change the computer, in English and Filipino, and the
 `system` action each one is. */
@@ -145,6 +172,9 @@ pub fn parse(request: &str) -> Option<Quick> {
         .trim_end_matches(['.', '!', '?', ','])
         .to_lowercase();
     strip_polite(&mut text);
+    if ERASE_PHRASES.contains(&text.as_str()) {
+        return Some(Quick::EraseDrawings);
+    }
     if let Some(quick) = parse_system(&text) {
         return Some(quick);
     }
@@ -245,6 +275,12 @@ pub async fn carry_out(executor: &Executor, action: &Quick) -> Option<Result<Str
             percent,
             app,
         } => Some(change_system(executor, action, *percent, app.as_deref()).await),
+        Quick::EraseDrawings => Some(
+            executor
+                .call("erase_drawing", json!({}))
+                .await
+                .map(|output| output.text),
+        ),
     }
 }
 
@@ -360,6 +396,20 @@ mod tests {
             parse("lipat sa spotify po"),
             system("switch_to", None, Some("spotify"))
         );
+    }
+
+    #[test]
+    fn clearing_the_drawings_is_quick() {
+        assert_eq!(
+            parse("Please clear the drawings."),
+            Some(Quick::EraseDrawings)
+        );
+        assert_eq!(
+            parse("burahin mo ang drawing po"),
+            Some(Quick::EraseDrawings)
+        );
+        assert_eq!(parse("erase the red arrow"), None);
+        assert_eq!(parse("erase the drawings folder"), None);
     }
 
     #[test]

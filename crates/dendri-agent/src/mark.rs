@@ -24,51 +24,22 @@ pub enum Mark {
     Drag { from: ScreenPoint, to: ScreenPoint },
     /// The wheel turns here; positive `down` scrolls down.
     Scroll { at: ScreenPoint, down: i32 },
-    /** Something drawn over the screen for the user: a box or a circle around
-    `top_left` to `bottom_right`, an arrow from `top_left` to `bottom_right`,
-    or a note at `top_left` whose text is `label`. */
-    Area {
-        top_left: ScreenPoint,
-        bottom_right: ScreenPoint,
-        label: String,
-        sketch: Sketch,
-    },
-}
-
-/// How an `Area` mark is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Sketch {
-    #[default]
-    Box,
-    Circle,
-    Arrow,
-    Note,
 }
 
 impl Mark {
-    /// Where Dendri's pointer ends up for this mark; `None` for a box.
-    pub fn pointer(&self) -> Option<ScreenPoint> {
+    /// Where Dendri's pointer ends up for this mark.
+    pub fn pointer(&self) -> ScreenPoint {
         match self {
-            Mark::Point(at) | Mark::Click { at, .. } | Mark::Scroll { at, .. } => Some(*at),
-            Mark::Drag { to, .. } => Some(*to),
-            Mark::Area { .. } => None,
+            Mark::Point(at) | Mark::Click { at, .. } | Mark::Scroll { at, .. } => *at,
+            Mark::Drag { to, .. } => *to,
         }
     }
 
     /// Where Dendri's pointer goes before acting: a drag starts at `from`.
-    pub fn start(&self) -> Option<ScreenPoint> {
+    pub fn start(&self) -> ScreenPoint {
         match self {
-            Mark::Drag { from, .. } => Some(*from),
-            other => other.pointer(),
-        }
-    }
-
-    /// A point inside the mark, to tell which display it is on.
-    pub fn anchor(&self) -> ScreenPoint {
-        match self {
-            Mark::Point(at) | Mark::Click { at, .. } | Mark::Scroll { at, .. } => *at,
             Mark::Drag { from, .. } => *from,
-            Mark::Area { top_left, .. } => *top_left,
+            other => other.pointer(),
         }
     }
 }

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use dendri_agent::bridge::{write_mcp_config, BridgeCommand, BridgeServer, SERVER_NAME};
+use dendri_agent::drawing::Board;
 use dendri_agent::quick::{self, Quick};
 use dendri_agent::{
     build_providers, AgentSettings, ControlMode, ControlSettings, Executor, Memory, Provider,
@@ -73,8 +74,15 @@ impl Services {
             .context("could not start the async runtime")?;
         let approval = Arc::new(UiApproval::new(notifier.clone()));
         let memory = Memory::open(&paths.memory_file());
-        let executor = Executor::start(dendri_agent::tools(), approval, control, memory.clone())
-            .context("could not get keyboard and mouse access")?;
+        let executor = Executor::start(
+            dendri_agent::tools(),
+            approval,
+            control,
+            memory.clone(),
+            // Only Windows has a layer that clicks pass through without blanking it.
+            Board::new(cfg!(windows)),
+        )
+        .context("could not get keyboard and mouse access")?;
         let (bridge, bridge_error) = match runtime
             .block_on(BridgeServer::start(executor.clone(), &paths.bridge_file()))
         {
@@ -125,6 +133,11 @@ impl Services {
 
     pub fn providers(&self) -> &[Arc<dyn Provider>] {
         &self.providers
+    }
+
+    /// What Dendri has drawn on the screen.
+    pub fn board(&self) -> &Board {
+        self.executor.board()
     }
 
     /// Generation of the latest refresh; results from older ones are ignored.

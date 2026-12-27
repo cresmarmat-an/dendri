@@ -33,6 +33,7 @@ pub mod speech;
 pub mod startup;
 pub mod stretches;
 pub mod system;
+pub mod underlay;
 
 pub use alert::show_error;
 pub use capture::{capture, displays, encode, DisplayInfo, ImageFormat, Screenshot};

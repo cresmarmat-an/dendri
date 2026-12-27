@@ -92,6 +92,16 @@ jobs:
         shell: pwsh
         run: ./packaging/clear-check.ps1 -Target x86_64-pc-windows-msvc
 
+      - name: Check that drawings land where they should
+        run: cargo test --locked -p dendri --bin dendri -- --ignored --exact drawing_layer::live_check::drawings_land_on_their_pixels_and_leave_with_their_window
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: draw-check
+          path: target/draw-check
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:

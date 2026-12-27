@@ -11,6 +11,7 @@
 pub mod api;
 pub mod bridge;
 mod cli;
+pub mod drawing;
 mod error;
 pub mod executor;
 pub mod history;
@@ -40,7 +41,7 @@ mod tool_catalog {
 pub use error::AgentError;
 pub use executor::{Approval, ApprovalRequest, Executor};
 pub use history::{History, SummaryJob};
-pub use mark::{Mark, MarkStage, Sketch};
+pub use mark::{Mark, MarkStage};
 pub use memory::Memory;
 pub use provider::{
     build_providers, Glimpse, ModelInfo, Provider, ProviderContext, ProviderHelp, ProviderStatus,

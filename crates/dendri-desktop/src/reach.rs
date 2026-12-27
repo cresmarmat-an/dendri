@@ -697,7 +697,7 @@ pub(crate) mod imp {
 
     /** The deepest window under a point that is not Dendri's. Dendri's windows
     may sit on top, so this walks the windows below them in stacking order. */
-    fn window_under(at: (i32, i32), skip_own: bool) -> Option<HWND> {
+    pub fn window_under(at: (i32, i32), skip_own: bool) -> Option<HWND> {
         let point = POINT { x: at.0, y: at.1 };
         // SAFETY: plain hit test.
         let hit = unsafe { WindowFromPoint(point) };

@@ -34,8 +34,12 @@ egui = "0.38.1"
 enigo = "0.6.1"
 getrandom = "0.3"
 global-hotkey = "0.11.0"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 keyring = "4.2.0"
+# Curves and SVG path data, already in the tree through egui.
+kurbo = "0.13.1"
+# Fills shapes of any outline, self-crossing ones included, with triangles.
+lyon_tessellation = "1.0"
 # TLS is picked per platform in each crate: SChannel on Windows, rustls elsewhere.
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }

@@ -10,6 +10,7 @@ use dendri_desktop::{
 };
 use serde_json::{json, Value};
 
+use crate::drawing::{Board, Surface};
 use crate::mark::Locate;
 use crate::memory::Memory;
 use crate::provider::Glimpse;
@@ -96,6 +97,8 @@ pub struct ToolContext {
     pub glimpse: Option<Glimpse>,
     /// What Dendri has learned about the user, for the `remember` tool.
     pub memory: Memory,
+    /// What Dendri has drawn on the screen for the user.
+    pub board: Board,
     /// The run the current call belongs to; long tools stop when it is cancelled.
     pub run: tokio_util::sync::CancellationToken,
 }
@@ -110,6 +113,20 @@ impl ToolContext {
             Some(shot) => shot.to_screen(x as f32, y as f32),
             None => (x.round() as i32, y.round() as i32),
         }
+    }
+
+    /// The display the last screenshot shows, for placing drawings on it.
+    pub fn surface(&self) -> Result<Surface<'_>, AgentError> {
+        let shot = self
+            .last_screenshot
+            .as_ref()
+            .ok_or(AgentError::NoScreenshot)?;
+        Ok(Surface {
+            display: ScreenRect::from(&shot.display),
+            ratio: f64::from(shot.ratio),
+            scale: f64::from(shot.display.scale.max(0.5)),
+            controls: &self.controls,
+        })
     }
 
     /**
@@ -261,6 +278,14 @@ impl ToolContext {
             self.control.controls_listed,
         );
         text.push_str(&controls_text(&self.controls, &shot));
+        let drawn = self
+            .board
+            .describe(Instant::now(), |x, y| shot.from_screen(x as i32, y as i32));
+        if !drawn.is_empty() {
+            text.push_str(&format!(
+                "\nDrawn on the user's screen, not in the picture:\n{drawn}"
+            ));
+        }
         tracing::info!(
             capture_ms = captured.as_millis(),
             encode_ms = (encoded - captured).as_millis(),

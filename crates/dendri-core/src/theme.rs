@@ -188,10 +188,9 @@ pub struct PointerStyle {
     pub press_in_seconds: f32,
     /// How long the pointer stays after the last action.
     pub linger_seconds: f32,
-    pub box_width: f32,
-    pub box_padding: f32,
+    pub line_width: f32,
     /// Opacity of a box's tint, 0 to 1.
-    pub box_fill: f32,
+    pub hint_fill: f32,
     pub label_max_width: f32,
     /// Space between the pointer and its label.
     pub label_gap: f32,

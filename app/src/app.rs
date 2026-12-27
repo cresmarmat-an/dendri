@@ -17,6 +17,7 @@ use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
 use crate::dock::{Dock, DockAction, DockView, Moved};
+use crate::drawing_layer::{DrawingLayer, DrawingView};
 use crate::events::{Notifier, UiEvent};
 use crate::hearing_download::HearingDownload;
 use crate::hotkeys::{HotkeyAction, Hotkeys};
@@ -99,6 +100,7 @@ pub struct DendriApp {
     dock: Dock,
     prompt: PromptBar,
     pointer: PointerLayer,
+    drawings: DrawingLayer,
     /// Watches for Esc pressed twice while a run is going.
     escape: Option<EscapeWatch>,
     /// The Esc watch could not start, so it is not retried until the setting changes.
@@ -223,6 +225,7 @@ impl DendriApp {
             dock,
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
+            drawings: DrawingLayer::default(),
             escape: None,
             escape_failed: false,
             notifier,
@@ -354,12 +357,17 @@ impl DendriApp {
     }
 
     /** Stops the run, any listening and any speech, so nothing said mid-sentence
-    starts it again and Dendri goes quiet at once. */
+    starts it again and Dendri goes quiet at once. With nothing going on, it
+    clears what Dendri drew on the screen instead. */
     fn stop_run(&mut self) {
+        let busy = self.conversation.is_running() || self.narrator.is_speaking();
         self.mouse_watch = None;
         self.voice.cancel(&mut self.conversation);
         self.conversation.stop();
         self.narrator.stop();
+        if !busy {
+            self.services.board().erase_all(Instant::now());
+        }
     }
 
     /// Puts heard words in the draft, and into a run when they should go there now.
@@ -685,14 +693,18 @@ impl DendriApp {
             self.conversation.error = Some("Choose a model in Settings > Models first.".into());
             return;
         }
+        let mut request = if self.agent.remember_conversation {
+            self.history.with_context(&prompt, SystemTime::now())
+        } else {
+            prompt.clone()
+        };
+        if let Some(note) = self.services.board().note(Instant::now()) {
+            request = format!("{note}\n\n{request}");
+        }
         let spec = RunSpec {
             provider: self.agent.provider.clone(),
             model: self.agent.model.clone(),
-            prompt: if self.agent.remember_conversation {
-                self.history.with_context(&prompt, SystemTime::now())
-            } else {
-                prompt.clone()
-            },
+            prompt: request,
             mode: self.control.mode,
             quick: dendri_agent::quick::parse(&prompt),
         };
@@ -990,10 +1002,12 @@ impl DendriApp {
             .follow(&self.conversation.reply, complete, &self.speech);
     }
 
-    /** Watches for Esc pressed twice only while a run is going or Dendri is
-    talking, so the keyboard is never observed when there is nothing to stop. */
+    /** Watches for Esc pressed twice only while a run is going, Dendri is
+    talking or a drawing is on the screen, so the keyboard is never observed when there is nothing to stop. */
     fn watch_escape(&mut self) {
-        let busy = self.conversation.is_running() || self.narrator.is_speaking();
+        let busy = self.conversation.is_running()
+            || self.narrator.is_speaking()
+            || self.services.board().any_shown();
         let wanted = self.ui_settings.escape_twice_stops && busy;
         if !self.ui_settings.escape_twice_stops {
             self.escape_failed = false;
@@ -1100,6 +1114,7 @@ impl eframe::App for DendriApp {
             self.prompt.open,
             self.settings_window.open,
             self.pointer.open,
+            self.drawings.is_open(),
         );
 
         let view = DockView {
@@ -1139,13 +1154,21 @@ impl eframe::App for DendriApp {
         let actions = self.prompt.show(&ctx, prompt_view);
         self.handle_prompt(actions);
 
+        let drawing_view = DrawingView {
+            look: &self.look,
+            settings: &self.ui_settings,
+            board: self.services.board(),
+            hold: self.narrator.is_speaking(),
+            hand_at: &|spot| self.pointer.stands_at(spot),
+        };
+        let pen = self.drawings.show(&ctx, &drawing_view);
+
         let layer_view = LayerView {
             look: &self.look,
             conversation: &self.conversation,
             enabled: self.ui_settings.show_pointer,
-            highlight_secs: self.ui_settings.highlight_secs,
+            pen,
             pointer_speed: self.ui_settings.pointer_speed,
-            ink: self.ui_settings.ink,
             home: Some(
                 self.dock
                     .home_pixels(&self.ui_settings, ctx.pixels_per_point()),
@@ -1181,6 +1204,7 @@ impl eframe::App for DendriApp {
             self.prompt.open,
             self.settings_window.open,
             self.pointer.open,
+            self.drawings.is_open(),
         );
         if now_open != was_open {
             // A window that opened this frame needs its capture exclusion as soon as it exists.

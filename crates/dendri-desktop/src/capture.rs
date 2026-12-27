@@ -8,7 +8,7 @@ use crate::shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_windows_shown_in_captures,
     HiddenOwnWindows,
 };
-use crate::DesktopError;
+use crate::{DesktopError, ScreenRect};
 
 /// Image encoding sent to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -156,6 +156,38 @@ pub fn capture(
     Ok(scale(raw, display, max_edge))
 }
 
+/** The part of one display inside `area`, unscaled, with Dendri's windows left
+out. `None` when they cannot be, or nothing of the area is on that display. */
+pub(crate) fn region(area: ScreenRect) -> Option<RgbaImage> {
+    if own_windows_shown_in_captures() || !capture_exclusion_supported() {
+        return None;
+    }
+    let all = monitors().ok()?;
+    let middle = (area.x + area.width / 2, area.y + area.height / 2);
+    let (index, monitor) = pick_default(&all, middle).ok()?;
+    let display = info(index, monitor).ok()?;
+    let (x, width) = overlap(area.x, area.width, display.x, display.width)?;
+    let (y, height) = overlap(area.y, area.height, display.y, display.height)?;
+    exclude_own_windows_from_capture();
+    monitor
+        .capture_region(x, y, width, height)
+        .inspect_err(|error| tracing::debug!(%error, "could not look under a drawing"))
+        .ok()
+}
+
+/// Where a stretch overlaps a display's side: its offset on the display and its length.
+fn overlap(start: i32, length: i32, display_start: i32, display_length: u32) -> Option<(u32, u32)> {
+    let end = start
+        .saturating_add(length)
+        .min(display_start.saturating_add_unsigned(display_length));
+    let start = start.max(display_start);
+    let offset = u32::try_from(start - display_start).ok()?;
+    let length = u32::try_from(end - start)
+        .ok()
+        .filter(|length| *length > 0)?;
+    Some((offset, length))
+}
+
 fn pick_default(all: &[Monitor], pointer: (i32, i32)) -> Result<(usize, &Monitor), DesktopError> {
     let contains = |monitor: &Monitor| -> bool {
         let (Ok(x), Ok(y), Ok(width), Ok(height)) =
@@ -232,6 +264,16 @@ mod tests {
             shot.from_screen(100 + 1500, 50 + 1000),
             Some((750.0, 500.0))
         );
+    }
+
+    #[test]
+    fn a_part_of_the_screen_is_cut_to_its_display() {
+        assert_eq!(overlap(100, 50, 0, 1920), Some((100, 50)));
+        assert_eq!(overlap(-40, 100, 0, 1920), Some((0, 60)));
+        assert_eq!(overlap(1900, 100, 0, 1920), Some((1900, 20)));
+        assert_eq!(overlap(-1900, 100, -1920, 1920), Some((20, 100)));
+        assert_eq!(overlap(2000, 100, 0, 1920), None);
+        assert_eq!(overlap(10, 0, 0, 1920), None);
     }
 
     #[test]

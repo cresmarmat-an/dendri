@@ -48,6 +48,10 @@ pub enum AgentError {
         "{app} needs real mouse input here, and borrowing the user's pointer is off in Settings"
     )]
     NeedsRealPointer { app: String },
+    #[error("this system cannot show drawings over other apps, so tell the user in words instead")]
+    NothingShown,
+    #[error("take a screenshot first, so the drawing lands where you mean it")]
+    NoScreenshot,
     #[error("stopped")]
     Cancelled,
     #[error("{0} cannot answer a question without its tools")]

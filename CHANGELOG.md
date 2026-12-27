@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dendri draws anything on the screen: shapes, lines, arrows, curves, freehand outlines, words and pictures from your computer, several at once, each in its own color, thickness, size and fill. The small Dendri draws each stroke by hand. A drawing attached to a button lands exactly on it. "Make it bigger", "fill it light blue", "leave it there" and "erase the arrow" change what is there, `Esc` twice clears it, and a drawing that is not kept leaves when the window under it moves or scrolls.
+
 ## 0.1.1
 
 - The Microsoft Store copy can use the computer again. Inside its package, Windows kept the file that tells CLIs how to reach Dendri where only programs in the package could see it, and the CLIs run outside it, so they reported no computer tools. The Store copy now keeps its files in the package's real folder, which every program sees, copies the bridge out of the install folder, which is closed to CLIs and moves with each update, and names the bridge's file outright. CI now installs every MSIX the way the Store does and checks that a CLI outside the package reaches Dendri's tools.
