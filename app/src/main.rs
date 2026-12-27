@@ -45,6 +45,7 @@ mod task;
 mod ui_settings;
 mod usage;
 mod voice;
+mod voice_list;
 mod welcome;
 mod widgets;
 mod workflows;

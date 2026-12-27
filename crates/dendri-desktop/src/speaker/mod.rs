@@ -38,6 +38,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use dendri_voice::VoiceConfig;
+
+/// The heading Windows' voices are listed under.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SYSTEM_GROUP: &str = "From Windows";
 /// Ids of Dendri's own voices start with this.
 pub const BUILT_IN_PREFIX: &str = "dendri:";
 
@@ -48,8 +53,10 @@ pub struct VoiceInfo {
     pub id: String,
     /// Name to show, such as "Microsoft Aria".
     pub name: String,
-    /// Language tag, such as "en-US".
-    pub language: String,
+    /// The heading it is listed under, such as "British women", in English.
+    pub group: String,
+    /// How it sounds in a word or two, in English, or a Windows voice's language.
+    pub about: String,
 }
 
 impl VoiceInfo {
@@ -226,6 +233,27 @@ fn wants_own(delivery: &Delivery) -> bool {
     delivery.voice.is_empty() || delivery.voice.starts_with(BUILT_IN_PREFIX)
 }
 
+/// Every voice that comes with Dendri, its default first, whether its files are here or not.
+pub fn own_voices() -> Vec<VoiceInfo> {
+    let config = match VoiceConfig::built_in() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::warn!(%error, "Dendri's voices cannot be listed");
+            return Vec::new();
+        }
+    };
+    config
+        .voices
+        .into_iter()
+        .map(|voice| VoiceInfo {
+            id: voice.id,
+            name: voice.name,
+            group: voice.group,
+            about: voice.about,
+        })
+        .collect()
+}
+
 /** Dendri's own voices when their files are installed beside the app, then the
 voices that ship with Windows: the system default first, then by language and
 name. Asked on a thread of its own, so the caller's thread is never set up for
@@ -295,7 +323,8 @@ mod tests {
         let own = VoiceInfo {
             id: format!("{BUILT_IN_PREFIX}young"),
             name: "Dendri".into(),
-            language: "en-US".into(),
+            group: "Dendri's own".into(),
+            about: "Young".into(),
         };
         assert!(own.built_in());
         let system = VoiceInfo {

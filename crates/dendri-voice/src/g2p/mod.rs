@@ -5,11 +5,13 @@
     so the model pauses where a reader would.
 */
 
+mod accent;
 mod guess;
 mod lexicon;
 mod numbers;
 pub(crate) mod stress;
 
+pub use accent::Accent;
 use lexicon::Context;
 pub use lexicon::Lexicon;
 

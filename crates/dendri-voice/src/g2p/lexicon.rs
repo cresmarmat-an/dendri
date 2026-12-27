@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use super::accent::Accent;
 use super::numbers;
 use super::stress::{self, PRIMARY, SECONDARY};
 use crate::VoiceError;
@@ -51,6 +52,7 @@ enum Entry {
 }
 
 pub struct Lexicon {
+    accent: Accent,
     gold: HashMap<String, Entry>,
     silver: HashMap<String, Entry>,
 }
@@ -59,11 +61,16 @@ pub struct Lexicon {
 pub type Found = Option<String>;
 
 impl Lexicon {
-    pub fn from_json(gold: &str, silver: &str) -> Result<Self, VoiceError> {
+    pub fn from_json(accent: Accent, gold: &str, silver: &str) -> Result<Self, VoiceError> {
         Ok(Self {
+            accent,
             gold: grow(read(gold)?),
             silver: grow(read(silver)?),
         })
+    }
+
+    pub fn accent(&self) -> Accent {
+        self.accent
     }
 
     /// The phonemes for one word, or None when the dictionaries and rules have nothing.
@@ -243,7 +250,7 @@ impl Lexicon {
             return None;
         };
         self.lookup(&stem, stress, context)
-            .map(|stem| plural(&stem))
+            .map(|stem| plural(&stem, self.accent))
     }
 
     fn stem_ed(&self, word: &str, stress: Option<f32>, context: Context) -> Found {
@@ -260,7 +267,8 @@ impl Lexicon {
         } else {
             return None;
         };
-        self.lookup(stem, stress, context).map(|stem| past(&stem))
+        self.lookup(stem, stress, context)
+            .map(|stem| past(&stem, self.accent))
     }
 
     fn stem_ing(&self, word: &str, stress: Option<f32>, context: Context) -> Found {
@@ -275,7 +283,7 @@ impl Lexicon {
             return None;
         };
         self.lookup(&stem, stress, context)
-            .map(|stem| continuous(&stem))
+            .map(|stem| continuous(&stem, self.accent))
     }
 
     /// Phonemes for a number word such as "42", "3rd", "1,000", "3.5", "1990s" or "10:30".
@@ -321,9 +329,9 @@ impl Lexicon {
             .collect::<Option<_>>()?;
         let joined = spoken.join(" ");
         Some(match suffix {
-            Some("s" | "'s") => plural(&joined),
-            Some("ed" | "'d") => past(&joined),
-            Some("ing") => continuous(&joined),
+            Some("s" | "'s") => plural(&joined, self.accent),
+            Some("ed" | "'d") => past(&joined, self.accent),
+            Some("ing") => continuous(&joined, self.accent),
             _ => joined,
         })
     }
@@ -396,32 +404,42 @@ fn last_char(phonemes: &str) -> Option<char> {
 }
 
 /// Adds the plural or possessive "-s" sound.
-fn plural(stem: &str) -> String {
+fn plural(stem: &str, accent: Accent) -> String {
     match last_char(stem) {
         Some(c) if VOICELESS_S.contains(c) => format!("{stem}s"),
-        Some(c) if SIBILANTS.contains(c) => format!("{stem}ᵻz"),
+        Some(c) if SIBILANTS.contains(c) => format!("{stem}{}z", accent.ending_vowel()),
         _ => format!("{stem}z"),
     }
 }
 
 /// Adds the past "-ed" sound, with the American flapped "t" after a vowel.
-fn past(stem: &str) -> String {
+fn past(stem: &str, accent: Accent) -> String {
+    let vowel = accent.ending_vowel();
     let chars: Vec<char> = stem.chars().collect();
     match chars.last() {
         Some(c) if VOICELESS_ED.contains(*c) => format!("{stem}t"),
-        Some('d') => format!("{stem}ᵻd"),
-        Some('t') if chars.len() >= 2 && FLAP_BEFORE.contains(chars[chars.len() - 2]) => {
+        Some('d') => format!("{stem}{vowel}d"),
+        Some('t')
+            if accent == Accent::American
+                && chars.len() >= 2
+                && FLAP_BEFORE.contains(chars[chars.len() - 2]) =>
+        {
             let head: String = chars[..chars.len() - 1].iter().collect();
-            format!("{head}ɾᵻd")
+            format!("{head}ɾ{vowel}d")
         }
-        Some('t') => format!("{stem}ᵻd"),
+        Some('t') => format!("{stem}{vowel}d"),
         _ => format!("{stem}d"),
     }
 }
 
-/// Adds "-ing", with the American flapped "t" after a vowel.
-fn continuous(stem: &str) -> String {
+/// Adds "-ing", with the American flapped "t" after a vowel and the British "r" that comes back before one.
+fn continuous(stem: &str, accent: Accent) -> String {
     let chars: Vec<char> = stem.chars().collect();
+    if accent == Accent::British {
+        let hidden_r =
+            matches!(chars.last(), Some('ə')) || stem.ends_with("ɔː") || stem.ends_with("ɜː");
+        return format!("{stem}{}ɪŋ", if hidden_r { "ɹ" } else { "" });
+    }
     if chars.len() > 1
         && chars[chars.len() - 1] == 't'
         && FLAP_BEFORE.contains(chars[chars.len() - 2])
@@ -507,6 +525,7 @@ mod tests {
 
     fn lexicon() -> Lexicon {
         Lexicon::from_json(
+            Accent::American,
             r#"{"cat": "kˈæt", "date": "dˈAt", "sort": "sˈɔɹt", "open": "ˈOpən",
                 "to": "tu", "am": "æm", "be": {"DEFAULT": "bi", "None": "bˈi"},
                 "os": "ˈɑs", "OS": {"DEFAULT": "ˈɑs", "NOUN": null}, "O": "ˈO", "S": "ˈɛs",
@@ -532,6 +551,21 @@ mod tests {
         assert_eq!(said("sorting").as_deref(), Some("sˈɔɹɾɪŋ"));
         assert_eq!(said("opened").as_deref(), Some("ˈOpənd"));
         assert_eq!(said("Cat").as_deref(), Some("kˈæt"));
+    }
+
+    #[test]
+    fn british_endings_have_no_flap_and_bring_the_r_back() {
+        let lexicon = Lexicon::from_json(
+            Accent::British,
+            r#"{"date": "dˈAt", "stir": "stˈɜː", "see": "sˈiː", "page": "pˈAʤ"}"#,
+            "{}",
+        )
+        .expect("valid test dictionary");
+        let said = |word: &str| lexicon.word(word, Context::default());
+        assert_eq!(said("dated").as_deref(), Some("dˈAtɪd"));
+        assert_eq!(said("pages").as_deref(), Some("pˈAʤɪz"));
+        assert_eq!(said("stirring").as_deref(), Some("stˈɜːɹɪŋ"));
+        assert_eq!(said("seeing").as_deref(), Some("sˈiːɪŋ"));
     }
 
     #[test]

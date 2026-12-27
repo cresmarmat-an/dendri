@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 
+use crate::g2p::Accent;
 use crate::VoiceError;
 
 /// The voice description built into Dendri.
@@ -38,9 +39,26 @@ pub struct Runtime {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Lexicon {
+    /// Which number the model gives each sound.
+    pub vocab: String,
+    pub american: Dictionaries,
+    pub british: Dictionaries,
+}
+
+/// The dictionaries of one accent: checked words, then the many more that are not.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Dictionaries {
     pub gold: String,
     pub silver: String,
-    pub vocab: String,
+}
+
+impl Lexicon {
+    pub fn dictionaries(&self, accent: Accent) -> &Dictionaries {
+        match accent {
+            Accent::American => &self.american,
+            Accent::British => &self.british,
+        }
+    }
 }
 
 /// The speech recognizer's files and how it listens.
@@ -113,6 +131,11 @@ pub struct VoiceEntry {
     pub id: String,
     /// Name to show.
     pub name: String,
+    /// The heading it is listed under, such as "British women".
+    pub group: String,
+    /// A word or two on how it sounds.
+    pub about: String,
+    pub accent: Accent,
     /// The voice pack in the voice folder.
     pub file: String,
     /// The voice's natural pace; the user's rate multiplies it.

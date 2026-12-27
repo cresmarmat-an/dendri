@@ -35,6 +35,8 @@ pub enum Command {
     ReloadLook,
     /// Read a short line aloud in the chosen voice.
     SpeakSample,
+    /// Hear the voice with this id without choosing it.
+    HearVoice(String),
     /// Download the larger recognizer, or stop that download.
     DownloadHearing,
     CancelHearing,
@@ -74,6 +76,8 @@ pub struct PageContext<'a> {
     pub activity: &'a crate::activity::Activity,
     /// The file the notes, the conversation and the history are in.
     pub saved: &'a crate::saved_data::SavedData,
+    /// Lists the installed voices, which takes a moment.
+    pub voices: fn() -> Vec<dendri_desktop::speaker::VoiceInfo>,
     /// The larger recognizer and its download.
     pub hearing: &'a crate::hearing_download::HearingDownload,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.

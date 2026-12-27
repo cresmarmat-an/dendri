@@ -30,29 +30,34 @@ once the Windows version is stable.
 
 ## Installing
 
+### Microsoft Store
+
+The easiest way: open the Microsoft Store, search for **Dendri** and press Install. The Store
+checks it, keeps it up to date and shows no warnings. Or, in PowerShell:
+
+```powershell
+winget install Dendri --source msstore
+```
+
+If the Store does not find Dendri yet, Microsoft is still reviewing it; use one of the other ways.
+
+### PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/cresmarmat-an/dendri/main/packaging/install.ps1 | iex
+```
+
+This downloads the newest release, checks it against the release's SHA-256, installs it for you
+alone without administrator rights and puts Dendri in the Start menu. Run it again to update:
+it closes Dendri, swaps in the new version and starts it again. Uninstall Dendri like any other app
+in Windows' Settings, Apps.
+
+### Zip file
+
 Download `dendri-windows-x64.zip` from the [latest release](https://github.com/cresmarmat-an/dendri/releases/latest),
-extract it, keep `dendri.exe`, `dendri-bridge.exe` and the `voice` folder together and run `dendri.exe`. The
-programs are not code-signed yet, so the first launch may show a Windows SmartScreen warning;
-choose More info, then Run anyway.
-
-Dendri is also in the Microsoft Store, which installs and updates it for you. The `.msix` file
-on each release is the Store upload. It stays unsigned until the Store signs it, so Windows
-refuses to install it from a double-click with a certificate error such as `0x800B010A`.
-
-The Store copy runs as an MSIX package. Windows keeps a package's new files under AppData in
-the package's own folder and shows them at the usual place only to programs in the package,
-so the Store copy keeps its files in the package's real folder,
-`%LOCALAPPDATA%\Packages\CresmarMat-an.Dendri_depmq3va7j394\LocalCache`, where the CLIs it
-starts outside the package can read them too. It also copies `dendri-bridge.exe` there for
-the CLIs, because the install folder is closed to them and moves with every update.
-Settings, About shows the exact folders. CI installs every MSIX the way the Store does and
-checks that a CLI outside the package reaches Dendri's tools.
-
-Each tag also sends the MSIX to the Store as a new submission, once the release workflow has
-the Store's access: the secrets `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
-`AZURE_AD_APPLICATION_SECRET` and `SELLER_ID`, and `STORE_PRODUCT_ID` in
-`packaging/msix/identity.json`. Until then that step says what is missing and skips. The Store
-takes only a version higher than the last one, so every Store release needs a new version.
+extract it, keep `dendri.exe`, `dendri-bridge.exe` and the `voice` folder together and run
+`dendri.exe`. The programs are not code-signed, so the first start may show a Windows SmartScreen
+warning; choose More info, then Run anyway.
 
 ### The first start
 
@@ -221,7 +226,7 @@ hears Filipino and other languages much better but takes longer to make out each
 recognizer loads as the prompt bar opens, so it is ready by the time you reach for the mic, and
 is let go after 10 minutes unused, unless the wake phrase is on; a shortcut pressed while it is
 unloaded waits for it to load first. Dendri's voice is let go the same way after 10 quiet
-minutes and loads again as a task starts. Each
+minutes and loads again as the prompt bar opens or a task starts. Each
 time you pause, what you said so far is understood and handed over. Settings, General can switch to the speech recognition built into Windows, which
 Dendri also uses when the `voice` folder is missing. When you stop talking the
 words land in the prompt and are sent; turn that off in Settings, General to review them
@@ -266,21 +271,25 @@ with what was heard, so a phrase that never wakes Dendri shows why. Windows' rec
 instead when the `voice` folder is missing or you picked it in Settings, General.
 
 Dendri talks back. Replies are read aloud as they come in, in Dendri's own young voice, while
-Dendri's mouth and antenna move with the sound. The voice runs offline on your PC with no
-account or key: it is the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app,
-reading English through the pronunciation dictionaries it was trained with. Each sentence is made
-whole, so it keeps its natural rise and fall, and every sentence plays into one continuous stream
-to the speakers, so there is no gap between them. On a processor that makes the voice slower than
-it plays, Dendri waits before it starts until enough is made to say the rest without stopping,
-learning from each sentence how fast this PC is, and the log gives each sentence's making time
-against its length. The voices that ship
+Dendri's mouth and antenna move with the sound. Settings, Voice has 28 more voices, 20 American and
+8 British, women and men, each with a button to hear it before you pick it. They are all built in
+and run offline on your PC, with nothing to download, no account and no key: they are the stock
+voices of the Kokoro speech model (Apache-2.0) in the `voice` folder beside the app, which reads
+English through the American and British pronunciation dictionaries it was trained with.
+
+Dendri starts talking as early as it can. A sentence is made whole, so it keeps its natural rise and
+fall, but a long one that opens a reply is cut at its first comma, and playing starts while the
+rest is still being made, as long as each sentence will be ready about when the one before it ends.
+On a slower PC it makes up to four seconds ahead first. Dendri learns from each sentence how fast this PC is,
+keeps short lines it has said before, and the log gives each sentence's making time and how long
+after a reply's first words you heard it. The voices that ship
 with Windows are in Settings too, and Dendri uses one if the `voice` folder is missing. Every
 reply is read out whole, however long; code, tables and links stay on screen. Talking to Dendri, pressing `Esc`
 twice, the stop shortcut or sending something new cuts it off at once, and nothing is read out
 while the microphone is open, so Dendri never hears itself. Replies are written to be heard:
 short sentences, a file's name instead of its path, and dates such as 2026-12-21 said as
 "December 21st, 2026". Dendri also says the question it asks before an action and what went wrong. Settings, Voice picks voice and text, voice only or text
-only, the voice, its speed and volume, and has a sample button. Voice only speaks answers
+only, the voice, its speed and volume. Voice only speaks answers
 without a bubble; the bubble still shows when part of an answer is not read out, such as code, a
 table or a link. While you talk, the words Dendri makes out appear in its listening bubble as you
 say them, and the steps it takes show beside its pointer.
@@ -417,11 +426,32 @@ The release build puts `dendri.exe` and `dendri-bridge.exe` in `target/release`.
 
 Dendri's own voice and hearing need their models and ONNX Runtime, which are too large for git.
 `python tools/voice/fetch.py` downloads them into `assets/voice` (install
-`tools/voice/requirements.txt` first, which it uses to shrink the Whisper model), checking each against the
+`tools/voice/requirements.txt` first, which it uses to pack the speech models smaller), checking each against the
 SHA-256 in [assets/voice/voice.toml](assets/voice/voice.toml), where debug builds and the tests
 find them; `--into <folder>` fills a `voice` folder to put beside a release build. Every voice
-file and voice pack is listed once in that `voice.toml`, and `--packs` rebuilds the packs from
-the blends it lists.
+and every file is listed once in that `voice.toml`, so another voice is one more entry there and
+its words in `assets/languages`.
+
+### The Store package
+
+The `.msix` file on each release is the Microsoft Store upload. It stays unsigned until the Store
+signs it, so Windows refuses to install it from a double-click with a certificate error such as
+`0x800B010A`.
+
+Windows keeps a package's new files under AppData in
+the package's own folder and shows them at the usual place only to programs in the package,
+so the Store copy keeps its files in the package's real folder,
+`%LOCALAPPDATA%\Packages\CresmarMat-an.Dendri_depmq3va7j394\LocalCache`, where the CLIs it
+starts outside the package can read them too. It also copies `dendri-bridge.exe` there for
+the CLIs, because the install folder is closed to them and moves with every update.
+Settings, About shows the exact folders. CI installs every MSIX the way the Store does and
+checks that a CLI outside the package reaches Dendri's tools.
+
+Each tag also sends the MSIX to the Store as a new submission, once the release workflow has
+the Store's access: the secrets `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
+`AZURE_AD_APPLICATION_SECRET` and `SELLER_ID`, and `STORE_PRODUCT_ID` in
+`packaging/msix/identity.json`. Until then that step says what is missing and skips. The Store
+takes only a version higher than the last one, so every Store release needs a new version.
 
 On Linux, install the libraries listed in [.github/workflows/ci.yml](.github/workflows/ci.yml)
 first.

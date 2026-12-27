@@ -768,6 +768,10 @@ impl DendriApp {
                 Command::ApplyHotkeys => self.hotkeys.apply(&shortcuts(&self.ui_settings)),
                 Command::ReloadLook => self.reload_look(ctx),
                 Command::SpeakSample => self.narrator.sample(&self.speech),
+                Command::HearVoice(voice) => self.narrator.sample(&SpeechSettings {
+                    voice,
+                    ..self.speech.clone()
+                }),
                 Command::DownloadHearing => self.services.download_hearing(&self.hearing),
                 Command::CancelHearing => self.hearing.cancel(),
                 Command::RemoveHearing => {
@@ -1530,6 +1534,7 @@ impl eframe::App for DendriApp {
                 history: &self.history,
                 activity: &self.activity,
                 saved: &self.saved,
+                voices: dendri_desktop::speaker::voices,
                 reminders: &self.services.reminders,
                 hearing: &self.hearing,
                 commands: &mut self.commands,

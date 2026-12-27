@@ -88,6 +88,10 @@ jobs:
         shell: pwsh
         run: ./packaging/launch-check.ps1 -Target x86_64-pc-windows-msvc
 
+      - name: Install, update and uninstall it with PowerShell
+        shell: pwsh
+        run: ./packaging/install-check.ps1 -Target x86_64-pc-windows-msvc
+
       - name: Check that Dendri's window is clear
         shell: pwsh
         run: ./packaging/clear-check.ps1 -Target x86_64-pc-windows-msvc

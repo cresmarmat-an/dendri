@@ -5,6 +5,7 @@
 .DS_Store
 # Downloaded by tools/voice/fetch.py.
 /assets/voice/*.onnx
+/assets/voice/*.voice
 /assets/voice/*.dll
 /assets/voice/*.so
 /assets/voice/downloads/

@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dendri_voice::{Engine, VoiceConfig};
+use dendri_voice::{voice_dir, Engine, VoiceConfig};
 use windows::core::HSTRING;
 use windows::Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation};
 use windows::Storage::Streams::DataReader;
@@ -14,11 +14,11 @@ use super::pace::{Pace, FIRST_PACE};
 use super::pieces::pieces;
 use super::queue::Queue;
 use super::wav::decode_wav;
-use super::{wants_own, Delivery, Signal, Sound, SpeakingState, VoiceInfo};
+use super::{
+    own_voices, wants_own, Delivery, Signal, Sound, SpeakingState, VoiceInfo, SYSTEM_GROUP,
+};
 use crate::playback::Playback;
 
-/// The language of Dendri's own voices.
-const BUILT_IN_LANGUAGE: &str = "en-US";
 /// How often the player looks at the stream while nothing is said to it.
 const CHECK_EVERY: Duration = Duration::from_millis(20);
 
@@ -45,7 +45,7 @@ pub fn voices() -> windows::core::Result<Vec<VoiceInfo>> {
     system.sort_by(|a, b| {
         (b.id == default_id)
             .cmp(&(a.id == default_id))
-            .then_with(|| a.language.cmp(&b.language))
+            .then_with(|| a.about.cmp(&b.about))
             .then_with(|| a.name.cmp(&b.name))
     });
     found.extend(system);
@@ -54,28 +54,20 @@ pub fn voices() -> windows::core::Result<Vec<VoiceInfo>> {
 
 /// Dendri's own voices, when their files are installed.
 fn built_in_voices() -> Vec<VoiceInfo> {
-    let Ok(config) = VoiceConfig::built_in() else {
-        return Vec::new();
-    };
-    if dendri_voice::voice_dir(&config).is_none() {
-        return Vec::new();
+    let installed = VoiceConfig::built_in().is_ok_and(|config| voice_dir(&config).is_some());
+    if installed {
+        own_voices()
+    } else {
+        Vec::new()
     }
-    config
-        .voices
-        .iter()
-        .map(|voice| VoiceInfo {
-            id: voice.id.clone(),
-            name: voice.name.clone(),
-            language: BUILT_IN_LANGUAGE.to_owned(),
-        })
-        .collect()
 }
 
 fn info(voice: &VoiceInformation) -> windows::core::Result<VoiceInfo> {
     Ok(VoiceInfo {
         id: voice.Id()?.to_string(),
         name: voice.DisplayName()?.to_string(),
-        language: voice.Language()?.to_string(),
+        group: SYSTEM_GROUP.to_owned(),
+        about: voice.Language()?.to_string(),
     })
 }
 
@@ -282,8 +274,14 @@ struct Maker {
 
 impl Maker {
     fn prepare(&mut self, delivery: &Delivery) {
-        if wants_own(delivery) {
-            self.engine();
+        if !wants_own(delivery) {
+            return;
+        }
+        let ready = self
+            .engine()
+            .map(|engine| engine.get_ready(&delivery.voice));
+        if let Some(Err(error)) = ready {
+            tracing::warn!(%error, "Dendri's voice could not get ready");
         }
     }
 

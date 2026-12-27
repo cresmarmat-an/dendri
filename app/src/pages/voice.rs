@@ -1,12 +1,13 @@
 // Dendri's spoken voice: when it reads replies aloud, which voice, how fast and how loud.
 use dendri_core::i18n::t;
 use dendri_core::tr;
-use dendri_desktop::speaker::{voices, VoiceInfo};
-use egui::{ComboBox, Slider, Ui};
+use dendri_desktop::speaker::VoiceInfo;
+use egui::{RichText, Slider, Ui};
 
 use crate::hearing_download::HearingState;
 use crate::narrator::{SpeakReplies, SpeechSettings, RATE_RANGE};
 use crate::page::{fold_card, scratch, set_scratch, Command, Page, PageContext};
+use crate::voice_list::{self, Picked};
 use crate::widgets::{self, Tone};
 
 /// The installed voices, listed once per visit to the page because listing them is slow.
@@ -29,7 +30,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let speech: SpeechSettings = page.get();
     let installed: Option<Vec<VoiceInfo>> = scratch(ui, VOICES_SCRATCH);
     let installed = installed.unwrap_or_else(|| {
-        let found = voices();
+        let found = (page.voices)();
         set_scratch(ui, VOICES_SCRATCH, Some(found.clone()));
         found
     });
@@ -137,6 +138,8 @@ fn hearing(ui: &mut Ui, page: &mut PageContext<'_>) {
     );
 }
 
+/** The voices, each on a tile. The empty id means Dendri's own default, so
+that one counts as chosen until the user picks another. */
 fn voice_choice(
     ui: &mut Ui,
     page: &mut PageContext<'_>,
@@ -144,7 +147,7 @@ fn voice_choice(
     installed: &[VoiceInfo],
 ) {
     let look = page.look;
-    if installed.is_empty() {
+    let Some(first) = installed.first() else {
         widgets::setting_row(
             ui,
             look,
@@ -153,43 +156,32 @@ fn voice_choice(
             |ui| ui.label(t(SYSTEM_VOICE)),
         );
         return;
-    }
-    let mut chosen = speech.voice.clone();
-    // The empty id is Dendri's own voice when it is installed, so it is not listed twice.
-    let own = installed.iter().find(|voice| voice.built_in());
-    let default_name = own.map_or(t(SYSTEM_VOICE).to_owned(), |voice| voice.name.clone());
-    let others: Vec<&VoiceInfo> = installed
+    };
+    let known = installed.iter().any(|voice| voice.id == speech.voice);
+    let chosen = if known { &speech.voice } else { &first.id };
+    let name = installed
         .iter()
-        .filter(|voice| Some(*voice) != own)
-        .collect();
-    let shown = others
-        .iter()
-        .find(|voice| voice.id == chosen)
-        .map_or(default_name.clone(), |voice| label(voice));
-    let help = if own.is_some() {
-        "Dendri's own voice works offline. Voices that come with Windows are here too."
+        .find(|voice| voice.id == *chosen)
+        .map_or("", |voice| voice.name.as_str());
+    let help = if first.built_in() {
+        "Pick who Dendri sounds like. Its own voices are built in and work offline; the play button lets you hear one first."
     } else {
         "Voices that come with Windows. More can be added in Windows' speech settings."
     };
     widgets::setting_row(ui, look, "Voice", help, |ui| {
-        ComboBox::from_id_salt("voice.choice")
-            .selected_text(shown)
-            .width(220.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, String::new(), default_name.as_str());
-                for voice in &others {
-                    ui.selectable_value(&mut chosen, voice.id.clone(), label(voice));
-                }
-            })
+        ui.label(RichText::new(name).color(look.ink()).strong());
     });
-    if chosen != speech.voice {
-        page.update::<SpeechSettings>(move |settings| settings.voice = chosen);
-        page.command(Command::SpeakSample);
+    match voice_list::show(ui, look, installed, chosen) {
+        Some(Picked::Chosen(id)) => {
+            // The default is kept as the empty id, which also stands for a voice that is gone.
+            let voice = if id == first.id { String::new() } else { id };
+            page.update::<SpeechSettings>(|settings| settings.voice = voice);
+            page.command(Command::SpeakSample);
+        }
+        Some(Picked::Heard(id)) => page.command(Command::HearVoice(id)),
+        None => {}
     }
-}
-
-fn label(voice: &VoiceInfo) -> String {
-    format!("{} ({})", voice.name, voice.language)
+    ui.add_space(look.theme.spacing.normal);
 }
 
 fn delivery(ui: &mut Ui, page: &mut PageContext<'_>, speech: &SpeechSettings) {

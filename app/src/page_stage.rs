@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use dendri_agent::plans::said;
 use dendri_core::{AppPaths, SettingsStore, Shade};
+use dendri_desktop::speaker::{own_voices, VoiceInfo};
 use dendri_desktop::when;
 use egui::{Pos2, Rect, Ui, Vec2};
 
@@ -188,6 +189,12 @@ impl Stage {
                 })
                 .expect("the history is in memory");
         }
+        for note in [
+            "Keeps invoices in Documents, Invoices.",
+            "Likes to be called Sam.",
+        ] {
+            self.memory.remember(note).expect("the notes are in memory");
+        }
     }
 
     /// What a page is given.
@@ -202,6 +209,7 @@ impl Stage {
             history: &self.history,
             activity: &self.activity,
             saved: &self.saved,
+            voices: some_voices,
             reminders: &self.reminders,
             hearing: &self.hearing,
             bridge_error: None,
@@ -300,6 +308,18 @@ impl Drop for Stage {
         // Nothing is written unless a test saves its settings.
         let _ = std::fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Dendri's own voices and one from Windows, as most computers have.
+fn some_voices() -> Vec<VoiceInfo> {
+    let mut voices = own_voices();
+    voices.push(VoiceInfo {
+        id: "windows".into(),
+        name: "Microsoft Rosa".into(),
+        group: "From Windows".into(),
+        about: "en-US".into(),
+    });
+    voices
 }
 
 /// Where a test that writes pictures puts them; nothing when none are wanted.

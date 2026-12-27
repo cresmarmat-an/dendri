@@ -63,13 +63,15 @@ mod tests {
         assert!(Pack::read("test", &[0, 0, 0], 1).is_err());
     }
 
+    /// With the voice files present, every voice in voice.toml has its pack.
     #[test]
-    fn the_built_in_pack_is_whole() {
+    fn every_built_in_pack_is_whole() {
         let config = crate::VoiceConfig::built_in().expect("voice.toml is valid");
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/voice/");
+        let Some(dir) = crate::voice_dir(&config) else {
+            return;
+        };
         for voice in &config.voices {
-            let bytes = std::fs::read(format!("{path}{}", voice.file))
-                .expect("the pack is in the repository");
+            let bytes = std::fs::read(dir.join(&voice.file)).expect("the pack was built");
             Pack::read(&voice.file, &bytes, config.model.max_tokens).expect("the pack is whole");
         }
     }

@@ -112,8 +112,10 @@ fn note_row(ui: &mut Ui, page: &mut PageContext<'_>, note: &Note) {
     } else {
         kept
     };
-    // Right to left: the buttons sit at the end and the note takes the rest.
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // Right to left: the buttons sit at the end and the note takes the rest of one line's height.
+    let line = egui::Vec2::new(ui.available_width(), ROW_BUTTON);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(line, layout, |ui| {
         let delete = widgets::icon_button(ui, look, "trash", ROW_BUTTON, Tone::Ghost, false)
             .on_hover_text(t("Forget this"));
         let changed = text != note.text;

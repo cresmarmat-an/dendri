@@ -98,6 +98,10 @@ const VOWEL_SOUNDS: [(char, &str, &str); 5] = [
 
 /// The phonemes Dendri guesses for an unknown word, or None for a word with no letters.
 pub fn guess(lexicon: &Lexicon, word: &str) -> Option<String> {
+    by_american_rules(lexicon, word).map(|phonemes| lexicon.accent().say(phonemes))
+}
+
+fn by_american_rules(lexicon: &Lexicon, word: &str) -> Option<String> {
     let lower = word.to_lowercase();
     if !lower.chars().all(|c| c.is_ascii_alphabetic()) || lower.is_empty() {
         return None;
@@ -260,6 +264,7 @@ mod tests {
 
     fn lexicon() -> Lexicon {
         Lexicon::from_json(
+            crate::g2p::Accent::American,
             r#"{"new": "nˈu", "zip": "zˈɪp", "task": "tˈæsk", "bar": "bˈɑɹ", "A": "ˈA", "P": "pˈi", "I": "ˈI"}"#,
             "{}",
         )

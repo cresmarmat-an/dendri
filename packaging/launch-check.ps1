@@ -12,7 +12,7 @@ $log = Join-Path $env:LOCALAPPDATA "Cresmar\Dendri\data\logs\dendri.log"
 $upLine = "window is up"
 # wgpu must run on Direct3D 12 here: Vulkan cannot present a see-through window and crashes some drivers.
 $graphicsLine = "backend=Dx12"
-$failLines = @("Dendri crashed", "Dendri could not start")
+$failLines = @("Dendri crashed", "Dendri could not start", "the saved data could not be opened")
 
 if (-not (Test-Path $exe)) { throw "No release build at $exe" }
 if (Test-Path $log) { Remove-Item $log }

@@ -3,15 +3,13 @@
 Downloads the parts of Dendri's voice too large for git, and builds its voice packs.
 
 Everything comes from assets/voice/voice.toml: the Kokoro model, the Whisper model and
-ONNX Runtime are downloaded, checked against their SHA-256 and put in the voice folder;
-with --packs, each voice pack is rebuilt by blending Kokoro's stock voices as voice.toml
-says. Packing the Kokoro model and storing Whisper's word table at half precision need the
+ONNX Runtime are downloaded, checked against their SHA-256 and put in the voice folder,
+and each voice's pack is built from Kokoro's stock voices. Packing the Kokoro model and storing Whisper's word table at half precision need the
 onnx package pinned in tools/voice/requirements.txt; everything else uses only the Python
 standard library.
 
     python tools/voice/fetch.py                 # into assets/voice, for this system
     python tools/voice/fetch.py --os windows --into dist/voice
-    python tools/voice/fetch.py --packs         # rebuild the voice packs
     python tools/voice/fetch.py --larger-hearing dist   # Whisper small, for a release
 """
 
@@ -30,7 +28,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ASSETS = REPO / "assets" / "voice"
 # Files from the repository that the voice folder needs at run time.
-SHIPPED = ("voice.toml", "us_gold.json", "us_silver.json", "vocab.json", "NOTICE.md")
+SHIPPED = (
+    "voice.toml",
+    "us_gold.json",
+    "us_silver.json",
+    "gb_gold.json",
+    "gb_silver.json",
+    "vocab.json",
+    "NOTICE.md",
+)
 # The name ONNX Runtime's license is saved under in the voice folder.
 RUNTIME_LICENSE = "onnxruntime-LICENSE.txt"
 # Weights with fewer numbers than this stay as they are: packing them saves nothing.
@@ -184,7 +190,7 @@ def half_precision(model: bytes, weight: str) -> bytes:
     return graph.SerializeToString()
 
 
-def read_npy(data: bytes) -> tuple[tuple[int, ...], list[float]]:
+def read_npy(data: bytes) -> list[float]:
     """Reads a little-endian float32 array from .npy bytes."""
     if data[:6] != b"\x93NUMPY":
         sys.exit("a voice in the style file is not a numpy array")
@@ -202,20 +208,21 @@ def read_npy(data: bytes) -> tuple[tuple[int, ...], list[float]]:
     for size in shape:
         count *= size
     body = data[header_start + header_length :]
-    return shape, list(struct.unpack_from(f"<{count}f", body))
+    return list(struct.unpack_from(f"<{count}f", body))
 
 
-def build_packs(config: dict, cache: Path) -> None:
+def build_packs(config: dict, cache: Path, into: Path) -> None:
+    """Every voice pack: Kokoro's stock voices, blended where voice.toml says so."""
     styles = download(config["styles"]["url"], config["styles"]["sha256"], cache)
     with zipfile.ZipFile(io.BytesIO(styles)) as voices:
         for voice in config["voices"]:
             blended = None
             for part in voice["blend"]:
-                shape, values = read_npy(voices.read(f"{part['voice']}.npy"))
+                values = read_npy(voices.read(f"{part['voice']}.npy"))
                 weighted = [value * part["weight"] for value in values]
                 blended = weighted if blended is None else [a + b for a, b in zip(blended, weighted)]
-            (ASSETS / voice["file"]).write_bytes(struct.pack(f"<{len(blended)}f", *blended))
-            print(f"built {voice['file']} from {len(voice['blend'])} voices, shape {shape}")
+            (into / voice["file"]).write_bytes(struct.pack(f"<{len(blended)}f", *blended))
+    print(f"built {len(config['voices'])} voices")
 
 
 def main() -> None:
@@ -223,14 +230,10 @@ def main() -> None:
     parser.add_argument("--os", choices=["windows", "linux"], default="windows" if sys.platform == "win32" else "linux")
     parser.add_argument("--into", type=Path, default=ASSETS, help="the voice folder to fill")
     parser.add_argument("--cache", type=Path, default=ASSETS / "downloads")
-    parser.add_argument("--packs", action="store_true", help="rebuild the voice packs in assets/voice")
     parser.add_argument("--larger-hearing", type=Path, help="put Whisper small's files in this folder")
     args = parser.parse_args()
 
     config = tomllib.loads((ASSETS / "voice.toml").read_text(encoding="utf-8"))
-    if args.packs:
-        build_packs(config, args.cache)
-        return
     if args.larger_hearing:
         larger_hearing_files(config, args.cache, args.larger_hearing.resolve())
         return
@@ -246,8 +249,9 @@ def main() -> None:
     for name, data in zip(names, runtime_files(archive, runtime["url"], members)):
         (into / name).write_bytes(data)
     hearing_files(config, args.cache, into)
+    build_packs(config, args.cache, into)
     if into != ASSETS.resolve():
-        for name in [*SHIPPED, *(voice["file"] for voice in config["voices"])]:
+        for name in SHIPPED:
             shutil.copyfile(ASSETS / name, into / name)
     print(f"Dendri's voice is in {into}")
 

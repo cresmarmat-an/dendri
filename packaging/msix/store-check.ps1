@@ -162,6 +162,9 @@ Write-Host "----- dendri.log -----"
 if (Test-Path $Log) { Get-Content $Log | Write-Host } else { Write-Host "No log at $Log" }
 Write-Host "----------------------"
 Get-Process -Name "dendri" -ErrorAction SilentlyContinue | Stop-Process -Force
+# Read now: removing the package removes its folder.
+$madeDatabase = Test-Path (Join-Path $Data "dendri.db")
+$lostData = (Test-Path $Log) -and (Select-String -Path $Log -SimpleMatch "the saved data could not be opened" -Quiet)
 Remove-AppxPackage -Package $Installed.PackageFullName
 
 if (-not $up) { throw "The installed package's window never came up." }
@@ -170,6 +173,8 @@ if ($old.Problem) {
 } else {
     Write-Host "As 0.1.0 set it up, a CLI reached $($old.Count) tools on this machine."
 }
+if (-not $madeDatabase) { throw "Dendri made no database for its saved data in $Data." }
+if ($lostData) { throw "The packaged Dendri could not open its saved data." }
 if (-not $found) { throw "Dendri wrote no MCP config for CLIs at $(Join-Path $Data 'runtime\claude-mcp.json')." }
 if ($found.Problem) { throw "A CLI outside the package cannot reach Dendri's tools: $($found.Problem)" }
 Write-Host "A CLI outside the package reaches $($found.Count) of Dendri's tools."

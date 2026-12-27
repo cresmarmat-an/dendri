@@ -14,8 +14,8 @@ use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::audio;
-use crate::config::VoiceConfig;
-use crate::g2p::{Lexicon, Phonemizer};
+use crate::config::{VoiceConfig, VoiceEntry};
+use crate::g2p::{Accent, Lexicon, Phonemizer};
 use crate::pack::{Pack, STYLE_WIDTH};
 use crate::runtime::{self, Purpose};
 use crate::VoiceError;
@@ -47,7 +47,8 @@ pub struct Engine {
     dir: PathBuf,
     session: Session,
     vocab: HashMap<char, i64>,
-    phonemizer: Phonemizer,
+    /// The dictionaries of each accent spoken so far: about a tenth of a second to read each.
+    phonemizers: HashMap<Accent, Phonemizer>,
     packs: HashMap<String, Pack>,
 }
 
@@ -88,22 +89,14 @@ impl Engine {
         let _working = runtime::working()?;
         let model = dir.join(&config.model.file);
         let session = runtime::open(&config, &dir, &model, Purpose::Speaking)?;
-        let read = |file: &str| {
-            std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
-                file: file.to_owned(),
-                source,
-            })
-        };
-        let lexicon =
-            Lexicon::from_json(&read(&config.lexicon.gold)?, &read(&config.lexicon.silver)?)?;
-        let vocab = parse_vocab(&read(&config.lexicon.vocab)?)?;
+        let vocab = parse_vocab(&read_text(&dir, &config.lexicon.vocab)?)?;
         tracing::info!(dir = %dir.display(), "Dendri's voice is ready");
         Ok(Self {
             config,
             dir,
             session,
             vocab,
-            phonemizer: Phonemizer::new(lexicon),
+            phonemizers: HashMap::new(),
             packs: HashMap::new(),
         })
     }
@@ -112,28 +105,44 @@ impl Engine {
         &self.config
     }
 
+    /// Reads what the voice with `voice_id` needs, so its first line does not wait for it.
+    pub fn get_ready(&mut self, voice_id: &str) -> Result<(), VoiceError> {
+        let voice = self.voice(voice_id);
+        self.load_pack(&voice)?;
+        self.phonemizer(voice.accent).map(|_| ())
+    }
+
+    /// The voice with `voice_id`, or the default one when there is none.
+    fn voice(&self, voice_id: &str) -> VoiceEntry {
+        self.config
+            .voice(voice_id)
+            .unwrap_or(&self.config.voices[0])
+            .clone()
+    }
+
+    fn load_pack(&mut self, voice: &VoiceEntry) -> Result<(), VoiceError> {
+        if self.packs.contains_key(&voice.id) {
+            return Ok(());
+        }
+        let bytes =
+            std::fs::read(self.dir.join(&voice.file)).map_err(|source| VoiceError::File {
+                file: voice.file.clone(),
+                source,
+            })?;
+        let pack = Pack::read(&voice.file, &bytes, self.config.model.max_tokens)?;
+        self.packs.insert(voice.id.clone(), pack);
+        Ok(())
+    }
+
     /** Says `text` in the voice with `voice_id`, or the default voice when the id
     is unknown. `rate` multiplies the voice's own pace. */
     pub fn speak(&mut self, text: &str, voice_id: &str, rate: f32) -> Result<Speech, VoiceError> {
-        let voice = self
-            .config
-            .voice(voice_id)
-            .unwrap_or(&self.config.voices[0])
-            .clone();
+        let voice = self.voice(voice_id);
         let speed = (voice.speed * if rate.is_finite() { rate } else { 1.0 })
             .clamp(*SPEED_RANGE.start(), *SPEED_RANGE.end());
-        if !self.packs.contains_key(&voice.id) {
-            let bytes =
-                std::fs::read(self.dir.join(&voice.file)).map_err(|source| VoiceError::File {
-                    file: voice.file.clone(),
-                    source,
-                })?;
-            let pack = Pack::read(&voice.file, &bytes, self.config.model.max_tokens)?;
-            self.packs.insert(voice.id.clone(), pack);
-        }
-        let phonemes: String = self
-            .phonemizer
-            .phonemize(text)
+        self.load_pack(&voice)?;
+        let heard = self.phonemizer(voice.accent)?.phonemize(text);
+        let phonemes: String = heard
             .chars()
             .filter(|c| self.vocab.contains_key(c))
             .collect();
@@ -164,6 +173,17 @@ impl Engine {
         })
     }
 
+    fn phonemizer(&mut self, accent: Accent) -> Result<&Phonemizer, VoiceError> {
+        if !self.phonemizers.contains_key(&accent) {
+            let files = self.config.lexicon.dictionaries(accent);
+            let gold = read_text(&self.dir, &files.gold)?;
+            let silver = read_text(&self.dir, &files.silver)?;
+            let lexicon = Lexicon::from_json(accent, &gold, &silver)?;
+            self.phonemizers.insert(accent, Phonemizer::new(lexicon));
+        }
+        Ok(&self.phonemizers[&accent])
+    }
+
     fn run(
         &mut self,
         tokens: Vec<i64>,
@@ -184,6 +204,13 @@ impl Engine {
         let (_, audio) = outputs[0].try_extract_tensor::<f32>()?;
         Ok(audio.to_vec())
     }
+}
+
+fn read_text(dir: &Path, file: &str) -> Result<String, VoiceError> {
+    std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
+        file: file.to_owned(),
+        source,
+    })
 }
 
 fn parse_vocab(text: &str) -> Result<HashMap<char, i64>, VoiceError> {

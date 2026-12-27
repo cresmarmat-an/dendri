@@ -43,9 +43,9 @@ license = "onnxruntime-linux-x64-1.31.0/LICENSE"
 
 # The pronunciation dictionaries (Apache-2.0, from the misaki project Kokoro was trained with).
 [lexicon]
-gold = "us_gold.json"
-silver = "us_silver.json"
 vocab = "vocab.json"
+american = { gold = "us_gold.json", silver = "us_silver.json" }
+british = { gold = "gb_gold.json", silver = "gb_silver.json" }
 
 # Whisper base (MIT) as exported by the sherpa-onnx project (Apache-2.0), which Dendri
 # uses to understand speech. fetch.py stores the decoder's word table at half precision,
@@ -104,13 +104,298 @@ sentence = 0.35
 clause = 0.15
 
 # The first voice is Dendri's default. A pack is Kokoro voices blended by weight,
-# spoken as they are with no pitch change.
+# spoken as they are with no pitch change. `group` is the heading a voice is listed under,
+# and `about` a word or two on its pitch, pace and tone as measured, not a judgement; both
+# need a line in assets/languages.
 [[voices]]
 id = "dendri:young"
 name = "Dendri"
+group = "Dendri's own"
+about = "Young and bright"
+accent = "american"
 file = "young.voice"
 speed = 1.05
 blend = [
     { voice = "am_eric", weight = 0.55 },
     { voice = "af_heart", weight = 0.45 },
 ]
+
+[[voices]]
+id = "dendri:heart"
+name = "Heart"
+group = "American women"
+about = "High and clear"
+accent = "american"
+file = "heart.voice"
+speed = 1.0
+blend = [{ voice = "af_heart", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:bella"
+name = "Bella"
+group = "American women"
+about = "High and even"
+accent = "american"
+file = "bella.voice"
+speed = 1.0
+blend = [{ voice = "af_bella", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:nicole"
+name = "Nicole"
+group = "American women"
+about = "Close to a whisper"
+accent = "american"
+file = "nicole.voice"
+speed = 1.0
+blend = [{ voice = "af_nicole", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:aoede"
+name = "Aoede"
+group = "American women"
+about = "Quick and soft"
+accent = "american"
+file = "aoede.voice"
+speed = 1.0
+blend = [{ voice = "af_aoede", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:kore"
+name = "Kore"
+group = "American women"
+about = "Low and lively"
+accent = "american"
+file = "kore.voice"
+speed = 1.0
+blend = [{ voice = "af_kore", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:sarah"
+name = "Sarah"
+group = "American women"
+about = "Bright and lively"
+accent = "american"
+file = "sarah.voice"
+speed = 1.0
+blend = [{ voice = "af_sarah", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:nova"
+name = "Nova"
+group = "American women"
+about = "Unhurried"
+accent = "american"
+file = "nova.voice"
+speed = 1.0
+blend = [{ voice = "af_nova", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:sky"
+name = "Sky"
+group = "American women"
+about = "Low and light"
+accent = "american"
+file = "sky.voice"
+speed = 1.0
+blend = [{ voice = "af_sky", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:alloy"
+name = "Alloy"
+group = "American women"
+about = "Deep and calm"
+accent = "american"
+file = "alloy.voice"
+speed = 1.0
+blend = [{ voice = "af_alloy", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:jessica"
+name = "Jessica"
+group = "American women"
+about = "High and bright"
+accent = "american"
+file = "jessica.voice"
+speed = 1.0
+blend = [{ voice = "af_jessica", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:river"
+name = "River"
+group = "American women"
+about = "Clear and even"
+accent = "american"
+file = "river.voice"
+speed = 1.0
+blend = [{ voice = "af_river", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:michael"
+name = "Michael"
+group = "American men"
+about = "Low and unhurried"
+accent = "american"
+file = "michael.voice"
+speed = 1.0
+blend = [{ voice = "am_michael", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:fenrir"
+name = "Fenrir"
+group = "American men"
+about = "Bright and lively"
+accent = "american"
+file = "fenrir.voice"
+speed = 1.0
+blend = [{ voice = "am_fenrir", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:puck"
+name = "Puck"
+group = "American men"
+about = "Low and quick"
+accent = "american"
+file = "puck.voice"
+speed = 1.0
+blend = [{ voice = "am_puck", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:echo"
+name = "Echo"
+group = "American men"
+about = "Deep and soft"
+accent = "american"
+file = "echo.voice"
+speed = 1.0
+blend = [{ voice = "am_echo", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:eric"
+name = "Eric"
+group = "American men"
+about = "High and quick"
+accent = "american"
+file = "eric.voice"
+speed = 1.0
+blend = [{ voice = "am_eric", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:liam"
+name = "Liam"
+group = "American men"
+about = "Clear and lively"
+accent = "american"
+file = "liam.voice"
+speed = 1.0
+blend = [{ voice = "am_liam", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:onyx"
+name = "Onyx"
+group = "American men"
+about = "Very deep"
+accent = "american"
+file = "onyx.voice"
+speed = 1.0
+blend = [{ voice = "am_onyx", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:santa"
+name = "Santa"
+group = "American men"
+about = "Very lively"
+accent = "american"
+file = "santa.voice"
+speed = 1.0
+blend = [{ voice = "am_santa", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:adam"
+name = "Adam"
+group = "American men"
+about = "Low and even"
+accent = "american"
+file = "adam.voice"
+speed = 1.0
+blend = [{ voice = "am_adam", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:emma"
+name = "Emma"
+group = "British women"
+about = "Bright and even"
+accent = "british"
+file = "emma.voice"
+speed = 1.0
+blend = [{ voice = "bf_emma", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:isabella"
+name = "Isabella"
+group = "British women"
+about = "High and even"
+accent = "british"
+file = "isabella.voice"
+speed = 1.0
+blend = [{ voice = "bf_isabella", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:alice"
+name = "Alice"
+group = "British women"
+about = "High and lively"
+accent = "british"
+file = "alice.voice"
+speed = 1.0
+blend = [{ voice = "bf_alice", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:lily"
+name = "Lily"
+group = "British women"
+about = "Soft and lively"
+accent = "british"
+file = "lily.voice"
+speed = 1.0
+blend = [{ voice = "bf_lily", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:george"
+name = "George"
+group = "British men"
+about = "Soft and unhurried"
+accent = "british"
+file = "george.voice"
+speed = 1.0
+blend = [{ voice = "bm_george", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:fable"
+name = "Fable"
+group = "British men"
+about = "Low and lively"
+accent = "british"
+file = "fable.voice"
+speed = 1.0
+blend = [{ voice = "bm_fable", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:lewis"
+name = "Lewis"
+group = "British men"
+about = "Very deep"
+accent = "british"
+file = "lewis.voice"
+speed = 1.0
+blend = [{ voice = "bm_lewis", weight = 1.0 }]
+
+[[voices]]
+id = "dendri:daniel"
+name = "Daniel"
+group = "British men"
+about = "Quick and clear"
+accent = "british"
+file = "daniel.voice"
+speed = 1.0
+blend = [{ voice = "bm_daniel", weight = 1.0 }]

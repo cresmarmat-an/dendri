@@ -14,6 +14,8 @@
 mod audio;
 mod config;
 mod engine;
+#[cfg(test)]
+mod every_voice;
 pub mod g2p;
 pub mod hearing;
 mod pack;
