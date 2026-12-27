@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ort::environment::Environment;
+use ort::ep::CPU;
 use ort::session::Session;
 
 use crate::config::VoiceConfig;
@@ -20,6 +21,8 @@ static RUNTIME: OnceLock<Result<Environment, String>> = OnceLock::new();
 static WORK: RwLock<()> = RwLock::new(());
 /// Set by `close`; no model work starts after it.
 static CLOSED: AtomicBool = AtomicBool::new(false);
+/// ONNX Runtime's setting that treats packed weights as plain ones.
+const UNPACK_ON_LOAD: &str = "session.disable_quant_qdq";
 /// How often `close` looks whether the work in flight is done.
 const CLOSE_POLL: Duration = Duration::from_millis(10);
 
@@ -50,9 +53,23 @@ pub fn close(wait: Duration) -> bool {
     }
 }
 
+/// What a model is for, which decides how it uses memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Runs now and then, so the memory a sentence took is given back after it.
+    Speaking,
+    /// Runs many small steps for each word heard, so it keeps its memory between them.
+    Hearing,
+}
+
 /** Opens the model at `model` with the shared runtime, which is loaded from
 the voice folder `dir` the first time. */
-pub fn open(config: &VoiceConfig, dir: &Path, model: &Path) -> Result<Session, VoiceError> {
+pub fn open(
+    config: &VoiceConfig,
+    dir: &Path,
+    model: &Path,
+    purpose: Purpose,
+) -> Result<Session, VoiceError> {
     let environment = RUNTIME
         .get_or_init(|| {
             let library = dir.join(&config.runtime().library);
@@ -70,6 +87,13 @@ pub fn open(config: &VoiceConfig, dir: &Path, model: &Path) -> Result<Session, V
         .with_intra_threads(threads())
         .map_err(|error| VoiceError::Model(error.to_string()))?
         .with_intra_op_spinning(false)
+        .map_err(|error| VoiceError::Model(error.to_string()))?
+        // Unpacks weights stored in 8 bits once, as the model loads, not again for every sentence.
+        .with_config_entry(UNPACK_ON_LOAD, "1")
+        .map_err(|error| VoiceError::Model(error.to_string()))?
+        .with_execution_providers([CPU::default()
+            .with_arena_allocator(purpose == Purpose::Hearing)
+            .build()])
         .map_err(|error| VoiceError::Model(error.to_string()))?
         .commit_from_file(model)?)
 }

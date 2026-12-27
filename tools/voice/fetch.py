@@ -5,8 +5,9 @@ Downloads the parts of Dendri's voice too large for git, and builds its voice pa
 Everything comes from assets/voice/voice.toml: the Kokoro model, the Whisper model and
 ONNX Runtime are downloaded, checked against their SHA-256 and put in the voice folder;
 with --packs, each voice pack is rebuilt by blending Kokoro's stock voices as voice.toml
-says. Storing Whisper's word table at half precision needs the onnx package pinned in
-tools/voice/requirements.txt; everything else uses only the Python standard library.
+says. Packing the Kokoro model and storing Whisper's word table at half precision need the
+onnx package pinned in tools/voice/requirements.txt; everything else uses only the Python
+standard library.
 
     python tools/voice/fetch.py                 # into assets/voice, for this system
     python tools/voice/fetch.py --os windows --into dist/voice
@@ -32,6 +33,10 @@ ASSETS = REPO / "assets" / "voice"
 SHIPPED = ("voice.toml", "us_gold.json", "us_silver.json", "vocab.json", "NOTICE.md")
 # The name ONNX Runtime's license is saved under in the voice folder.
 RUNTIME_LICENSE = "onnxruntime-LICENSE.txt"
+# Weights with fewer numbers than this stay as they are: packing them saves nothing.
+SMALLEST_PACKED = 4096
+# Which axis a weight's channels are on, for each kind of step that uses it.
+CHANNEL_AXES = {"Conv": 0, "ConvTranspose": 1, "Gemm": 0, "Gather": 0, "MatMul": -1}
 # How large a numpy header length field is, in each .npy format version.
 NPY_HEADER_LENGTH = {1: "<H", 2: "<I", 3: "<I"}
 
@@ -106,6 +111,64 @@ def larger_hearing_files(config: dict, cache: Path, into: Path) -> None:
     print(f"Whisper small is in {into}")
 
 
+def voice_model(config: dict, cache: Path) -> bytes:
+    """The Kokoro model with its weights packed, checked against the SHA-256 it should have."""
+    model = config["model"]
+    packed = pack_weights(download(model["url"], model["sha256"], cache))
+    found = hashlib.sha256(packed).hexdigest()
+    if found != model["packed_sha256"]:
+        sys.exit(f"the packed Kokoro model has SHA-256 {found}, expected {model['packed_sha256']}")
+    return packed
+
+
+def pack_weights(model: bytes) -> bytes:
+    """Stores a model's large weights in 8 bits a number, each channel with a scale of its
+    own, and the few that are not split into channels at half precision. Loading the model
+    turns both back into full numbers, so only the file is smaller."""
+    import numpy
+    import onnx
+    from onnx import helper, numpy_helper
+
+    graph = onnx.load_from_string(model)
+    weights = {tensor.name: tensor for tensor in graph.graph.initializer}
+    uses = {}
+    for node in graph.graph.node:
+        for name in node.input:
+            if name in weights:
+                uses.setdefault(name, set()).add(node.op_type)
+    unpack = []
+    for name, tensor in weights.items():
+        if tensor.data_type != onnx.TensorProto.FLOAT or numpy.prod(tensor.dims) < SMALLEST_PACKED:
+            continue
+        values = numpy_helper.to_array(tensor)
+        channel = channel_axis(uses.get(name, set()), values.ndim)
+        graph.graph.initializer.remove(tensor)
+        if channel is None:
+            half = numpy_helper.from_array(values.astype(numpy.float16), f"{name}.half")
+            graph.graph.initializer.append(half)
+            unpack.append(helper.make_node("Cast", [half.name], [name], to=onnx.TensorProto.FLOAT))
+            continue
+        others = tuple(axis for axis in range(values.ndim) if axis != channel)
+        scale = numpy.abs(values).max(axis=others, keepdims=True) / numpy.float32(127)
+        scale[scale == 0] = 1
+        packed = numpy.rint(values / scale).astype(numpy.int8)
+        graph.graph.initializer.append(numpy_helper.from_array(packed, f"{name}.packed"))
+        graph.graph.initializer.append(numpy_helper.from_array(scale.reshape(-1), f"{name}.scale"))
+        inputs = [f"{name}.packed", f"{name}.scale"]
+        unpack.append(helper.make_node("DequantizeLinear", inputs, [name], axis=channel))
+    for at, node in enumerate(unpack):
+        graph.graph.node.insert(at, node)
+    return graph.SerializeToString()
+
+
+def channel_axis(uses: set[str], dimensions: int) -> int | None:
+    """The axis a weight's channels are on, or None when it is not split into channels."""
+    if len(uses) != 1 or dimensions < 2:
+        return None
+    axis = CHANNEL_AXES.get(next(iter(uses)))
+    return None if axis is None else axis % dimensions
+
+
 def half_precision(model: bytes, weight: str) -> bytes:
     """Stores one weight of an ONNX model at half precision, cast back to full on load."""
     import numpy
@@ -175,7 +238,7 @@ def main() -> None:
     into = args.into.resolve()
     into.mkdir(parents=True, exist_ok=True)
     model = config["model"]
-    (into / model["file"]).write_bytes(download(model["url"], model["sha256"], args.cache))
+    (into / model["file"]).write_bytes(voice_model(config, args.cache))
     runtime = config["runtime"][args.os]
     archive = download(runtime["url"], runtime["sha256"], args.cache)
     members = [*runtime["files"], runtime["license"]]

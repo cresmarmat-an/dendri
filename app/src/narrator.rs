@@ -12,6 +12,8 @@
     new request all silence it at once.
 */
 
+use std::time::{Duration, Instant};
+
 use dendri_core::SettingsSection;
 use dendri_desktop::speaker::{Delivery, Speaker};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,8 @@ const SAMPLE: &str = "Hello. This is how I'll sound when I answer you.";
 const ASK_ON_SCREEN: &str = "May I go ahead? It's on screen.";
 /// Longest action or problem said aloud in full; longer ones are left on screen.
 const SPOKEN_LINE_CHARS: usize = 80;
+/// How long a reply has to stop growing after a full stop for its last sentence to count as whole.
+const RESTS_AFTER: Duration = Duration::from_millis(300);
 /// What a bare web address is read as.
 const LINK_WORDS: &str = "a link";
 /// Month names for dates read aloud.
@@ -116,6 +120,8 @@ pub struct Narrator {
     active: bool,
     /// Sentences of this reply already handed to the speaker.
     sentences: usize,
+    /// How long the reply was when it last grew, and when that was.
+    grown: (usize, Instant),
 }
 
 impl Narrator {
@@ -124,6 +130,15 @@ impl Narrator {
             speaker: Speaker::start(),
             active: false,
             sentences: 0,
+            grown: (0, Instant::now()),
+        }
+    }
+
+    /** Loads the voice in the background when a request is likely to follow, as
+    the prompt bar opens, so even an instant answer is not held up by it. */
+    pub fn get_ready(&self, settings: &SpeechSettings) {
+        if settings.speaks() {
+            self.speaker.prepare(&settings.delivery());
         }
     }
 
@@ -137,15 +152,32 @@ impl Narrator {
         }
         self.active = speaks;
         self.sentences = 0;
+        self.grown = (0, Instant::now());
     }
 
     /** Hands the speaker any sentences of `reply` it has not had yet. With
     `complete`, the last sentence counts even without a full stop. */
     pub fn follow(&mut self, reply: &str, complete: bool, settings: &SpeechSettings) {
+        self.follow_at(Instant::now(), reply, complete, settings);
+    }
+
+    fn follow_at(&mut self, now: Instant, reply: &str, complete: bool, settings: &SpeechSettings) {
         if !self.active {
             return;
         }
-        let sentences = spoken_sentences(reply, complete);
+        let (length, since) = self.grown;
+        if reply.len() != length {
+            if length == 0 {
+                self.speaker.time_first_sound(now);
+            }
+            self.grown = (reply.len(), now);
+        }
+        /* A program can take a second or two to end after its last word. A reply
+        that rests after a full stop is said without waiting for that. */
+        let rests = reply.len() == length
+            && now.duration_since(since) >= RESTS_AFTER
+            && ends_a_sentence(reply);
+        let sentences = spoken_sentences(reply, complete || rests);
         let delivery = settings.delivery();
         for sentence in sentences.iter().skip(self.sentences) {
             self.sentences += 1;
@@ -186,6 +218,15 @@ impl Narrator {
     pub fn is_audible(&self) -> bool {
         self.speaker.is_audible()
     }
+}
+
+/// Whether `reply` ends in a full stop that is not part of a number, a list or an address.
+fn ends_a_sentence(reply: &str) -> bool {
+    let mut back = reply.chars().rev();
+    matches!(back.next(), Some('.' | '!' | '?'))
+        && back.next().is_some_and(|before| {
+            before.is_alphabetic() || matches!(before, ')' | '"' | '\'' | '”' | '!' | '?')
+        })
 }
 
 /** The question before an action, as Dendri says it. Short summaries are
@@ -599,6 +640,29 @@ mod tests {
         };
         assert_eq!(wild.delivery().rate, f64::from(*RATE_RANGE.end()));
         assert_eq!(wild.delivery().volume, 0.0);
+    }
+
+    #[test]
+    fn the_last_sentence_is_said_once_the_reply_rests() {
+        let settings = SpeechSettings::default();
+        let mut narrator = Narrator::new();
+        narrator.begin(true, &settings);
+        let start = Instant::now();
+        let mut said = |after_ms: u64, reply: &str| {
+            let at = start + Duration::from_millis(after_ms);
+            narrator.follow_at(at, reply, false, &settings);
+            narrator.sentences
+        };
+        assert_eq!(said(0, "It's open."), 0, "more may follow at once");
+        assert_eq!(said(200, "It's open."), 0);
+        assert_eq!(said(310, "It's open."), 1);
+        assert_eq!(said(320, "It's open. Anything"), 1);
+        assert_eq!(said(900, "It's open. Anything"), 1, "no full stop yet");
+        assert_eq!(said(950, "It's open. Anything else?"), 1);
+        assert_eq!(said(1300, "It's open. Anything else?"), 2);
+        for unfinished in ["Version 3.", "Wait..", "", "1."] {
+            assert!(!ends_a_sentence(unfinished), "{unfinished}");
+        }
     }
 
     #[test]

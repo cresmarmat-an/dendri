@@ -1037,13 +1037,16 @@ impl DendriApp {
     prompt bar opens, so it is ready by the time the user reaches for the mic, and
     it is let go after `HEARING_IDLE` unused, unless the wake phrase listens all
     the time. A shortcut pressed while it is unloaded loads it then, which takes a
-    moment the first time. */
+    moment the first time. Dendri's voice gets ready with it, and lets itself go. */
     fn keep_hearing_light(&mut self) {
         let own = self.ui_settings.voice_recognizer == dendri_desktop::speech::Recognizer::Dendri;
         let opened = self.prompt.open && !self.bar_was_open;
         self.bar_was_open = self.prompt.open;
         if own && opened {
             dendri_desktop::speech::prepare_hearing();
+        }
+        if opened {
+            self.narrator.get_ready(&self.speech);
         }
         if self.hearing_checked.elapsed() < HEARING_CHECK_EVERY {
             return;

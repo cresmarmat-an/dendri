@@ -18,7 +18,8 @@ use ort::session::Session;
 use ort::value::{DynValue, Tensor};
 
 use crate::config::{Hearing, VoiceConfig};
-use crate::{runtime, voice_dir, VoiceError};
+use crate::runtime::{self, Purpose};
+use crate::{voice_dir, VoiceError};
 
 pub use mel::SAMPLE_RATE;
 
@@ -117,8 +118,8 @@ impl Recognizer {
     ) -> Result<Self, VoiceError> {
         let _working = runtime::working()?;
         let hearing = config.hearing.clone();
-        let encoder = runtime::open(config, dir, encoder)?;
-        let decoder = runtime::open(config, dir, decoder)?;
+        let encoder = runtime::open(config, dir, encoder, Purpose::Hearing)?;
+        let decoder = runtime::open(config, dir, decoder, Purpose::Hearing)?;
         let layout = Layout::read(&encoder, &hearing.languages)?;
         let text = std::fs::read_to_string(dir.join(&hearing.tokens)).map_err(|source| {
             VoiceError::File {

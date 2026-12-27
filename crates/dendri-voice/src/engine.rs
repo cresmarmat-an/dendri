@@ -17,7 +17,8 @@ use crate::audio;
 use crate::config::VoiceConfig;
 use crate::g2p::{Lexicon, Phonemizer};
 use crate::pack::{Pack, STYLE_WIDTH};
-use crate::{runtime, VoiceError};
+use crate::runtime::{self, Purpose};
+use crate::VoiceError;
 
 /// Overrides where the voice files are, for development.
 const DIR_VARIABLE: &str = "DENDRI_VOICE_DIR";
@@ -85,7 +86,8 @@ impl Engine {
 
     fn load_from(config: VoiceConfig, dir: PathBuf) -> Result<Self, VoiceError> {
         let _working = runtime::working()?;
-        let session = runtime::open(&config, &dir, &dir.join(&config.model.file))?;
+        let model = dir.join(&config.model.file);
+        let session = runtime::open(&config, &dir, &model, Purpose::Speaking)?;
         let read = |file: &str| {
             std::fs::read_to_string(dir.join(file)).map_err(|source| VoiceError::File {
                 file: file.to_owned(),
