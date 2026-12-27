@@ -35,6 +35,22 @@ fn data_url(bytes: &[u8], mime: &str) -> String {
     )
 }
 
+/// A field services add to a tool call and expect back with it.
+const EXTRA: &str = "extra_content";
+
+/// A call as the service sent it, so the next request shows the model its own words.
+fn sent_back(call: &ToolCall) -> Value {
+    let mut sent = json!({
+        "id": call.id,
+        "type": "function",
+        "function": { "name": call.name, "arguments": call.arguments.to_string() }
+    });
+    if let Some(extra) = &call.extra {
+        sent[EXTRA] = extra.clone();
+    }
+    sent
+}
+
 /// Chat Completions tool messages carry text only, so screenshots follow as a user message.
 fn messages(system: &str, transcript: &[Turn]) -> Vec<Value> {
     let mut list = vec![json!({ "role": "system", "content": system })];
@@ -42,14 +58,7 @@ fn messages(system: &str, transcript: &[Turn]) -> Vec<Value> {
         match turn {
             Turn::User(text) => list.push(json!({ "role": "user", "content": text })),
             Turn::Assistant { text, calls } => {
-                let tool_calls: Vec<Value> = calls
-                    .iter()
-                    .map(|call| json!({
-                        "id": call.id,
-                        "type": "function",
-                        "function": { "name": call.name, "arguments": call.arguments.to_string() }
-                    }))
-                    .collect();
+                let tool_calls: Vec<Value> = calls.iter().map(sent_back).collect();
                 let mut message = json!({ "role": "assistant", "content": text });
                 if !tool_calls.is_empty() {
                     message["tool_calls"] = Value::Array(tool_calls);
@@ -107,6 +116,7 @@ fn parse_reply(body: &Value) -> Result<(String, Vec<ToolCall>), AgentError> {
                 id,
                 name,
                 arguments,
+                extra: call.get(EXTRA).filter(|extra| !extra.is_null()).cloned(),
             })
         })
         .collect();
@@ -192,6 +202,7 @@ mod tests {
                     id: "c1".into(),
                     name: "screenshot".into(),
                     arguments: json!({}),
+                    extra: None,
                 }],
             },
             Turn::Results(vec![ToolResult {
@@ -209,6 +220,19 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn a_signed_thought_goes_back_with_its_call_and_nothing_is_added_to_others() {
+        let signed = json!({ "google": { "thought_signature": "c2lnbmVk" } });
+        let body = json!({ "choices": [{ "message": { "content": null, "tool_calls": [
+            { "id": "a", "extra_content": signed, "function": { "name": "click", "arguments": "{}" } },
+            { "id": "b", "extra_content": null, "function": { "name": "wait", "arguments": "{}" } }
+        ] } }] });
+        let (text, calls) = parse_reply(&body).expect("a reply");
+        let list = messages("sys", &[Turn::Assistant { text, calls }]);
+        assert_eq!(list[1]["tool_calls"][0]["extra_content"], signed);
+        assert_eq!(list[1]["tool_calls"][1].get("extra_content"), None);
     }
 
     #[test]

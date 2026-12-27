@@ -17,6 +17,10 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+    /** What the service attached to the call beside the standard fields, sent
+    back untouched with it. Gemini signs its thoughts here and refuses the
+    next request without them. */
+    pub extra: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

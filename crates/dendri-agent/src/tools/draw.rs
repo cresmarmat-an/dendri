@@ -39,7 +39,7 @@ fn schema() -> Value {
     let mut properties = drawing::style_schema();
     let places = json!({
         "shape": { "type": "string", "enum": names, "description": format!("What to draw and the places it takes. {}.", shapes.join("; ")) },
-        CONTROL: { "type": ["integer", "string"], "description": "Attach to this control from the last screenshot's list, by number or by its name: a shape goes around it, an arrow points at it, text and pictures sit beside it. No x and y needed." },
+        CONTROL: { "type": "string", "description": "Attach to this control from the last screenshot's list, by number or by its name: a shape goes around it, an arrow points at it, text and pictures sit beside it. No x and y needed." },
         "x": { "type": "number", "description": "Left edge, or where a line starts" },
         "y": { "type": "number", "description": "Top edge, or where a line starts" },
         "width": { "type": "number", "exclusiveMinimum": 0 },

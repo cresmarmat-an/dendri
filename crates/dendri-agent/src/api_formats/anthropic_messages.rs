@@ -88,6 +88,7 @@ fn parse_reply(body: &Value) -> Result<(String, Vec<ToolCall>), AgentError> {
                 };
                 let arguments = block.get("input").cloned().unwrap_or_else(|| json!({}));
                 calls.push(ToolCall {
+                    extra: None,
                     id: id.to_owned(),
                     name: name.to_owned(),
                     arguments,
