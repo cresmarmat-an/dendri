@@ -37,7 +37,7 @@ If you turn on the wake phrase, the microphone stays open while it is on, and a 
 ## What Dendri keeps on your PC
 
 - **Settings** in `settings.toml`, in `%APPDATA%\Cresmar\Dendri\config`, including any workflows you save and when they run.
-- **Your saved data** in one database, `dendri.db`, in `%LOCALAPPDATA%\Cresmar\Dendri\data`. The next three are in it. What you delete is overwritten in the file, not only hidden.
+- **Your saved data** in one database, `dendri.db`, in `%LOCALAPPDATA%\Cresmar\Dendri\data`. The next three are in it. What you delete is overwritten in the file, not only hidden. If the file is ever damaged, Dendri starts a new one, sets the damaged one aside as `dendri.damaged.db` and deletes it the next time you delete anything.
 - **The conversation**, so follow-ups make sense. Text that looks like a password, key or code is used while Dendri is open and never written down. Start fresh in Settings > General deletes the conversation, and you can turn off Remember the conversation.
 - **Memory notes**: short notes about how you like things done. Dendri refuses to keep passwords, keys, codes, card or account numbers, screenshots or what you said word for word. Settings > Memory lets you search, edit or delete every note, forget everything, or stop learning.
 - **History**: what you asked, what Dendri did for it step by step, when, and how it ended. Text that looks like a password, key or code is left out. It stays until you delete it, unless you choose 1 year, 3 months or 1 month. Settings > History lets you search it, delete one task or all of them, or turn it off.
@@ -59,7 +59,7 @@ If you install from the Microsoft Store, Windows may keep these folders inside D
 
 ## Your control
 
-You can stop Dendri at any time with Esc twice, Ctrl+Alt+Escape or by moving your mouse, and you can make it ask before every click, keystroke and command in Settings > Control. To remove everything Dendri keeps, delete the folders above and remove the Dendri entries from Windows Credential Manager, or uninstall it.
+You can stop Dendri at any time with Esc twice, Ctrl+Alt+Escape or by moving your mouse, and you can make it ask before every click, keystroke and command in Settings > Control. To remove everything Dendri keeps, delete the folders above and remove the Dendri entries from Windows Credential Manager. Uninstalling the Microsoft Store copy removes the folders for you; uninstalling any other copy leaves them, so your notes are there if you install it again.
 
 ## Children
 
