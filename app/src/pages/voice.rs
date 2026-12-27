@@ -1,4 +1,5 @@
 // Dendri's spoken voice: when it reads replies aloud, which voice, how fast and how loud.
+use dendri_core::i18n::t;
 use dendri_core::tr;
 use dendri_desktop::speaker::{voices, VoiceInfo};
 use egui::{ComboBox, Slider, Ui};
@@ -149,14 +150,14 @@ fn voice_choice(
             look,
             "Voice",
             "No voices were found. Windows adds them with a language in Settings > Time & language > Speech.",
-            |ui| ui.label(SYSTEM_VOICE),
+            |ui| ui.label(t(SYSTEM_VOICE)),
         );
         return;
     }
     let mut chosen = speech.voice.clone();
     // The empty id is Dendri's own voice when it is installed, so it is not listed twice.
     let own = installed.iter().find(|voice| voice.built_in());
-    let default_name = own.map_or(SYSTEM_VOICE.to_owned(), |voice| voice.name.clone());
+    let default_name = own.map_or(t(SYSTEM_VOICE).to_owned(), |voice| voice.name.clone());
     let others: Vec<&VoiceInfo> = installed
         .iter()
         .filter(|voice| Some(*voice) != own)

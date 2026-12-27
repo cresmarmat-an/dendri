@@ -494,6 +494,7 @@ fn test_and_save(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft, pro
     let needs_key = draft.kind == Kind::Service && draft.key.trim().is_empty();
     let ready = !needs_address && !needs_key;
     let testing = page.provider_test.is_some_and(|test| test.running);
+    widgets::make_room(ui, look, "Test", "pulse");
     let test = ui
         .add_enabled_ui(ready && !testing, |ui| {
             widgets::pill_button(ui, look, "Test", Some("pulse"), Tone::Raised)
@@ -505,6 +506,7 @@ fn test_and_save(ui: &mut Ui, page: &mut PageContext<'_>, draft: &mut Draft, pro
             draft.key.trim().to_owned(),
         ))));
     }
+    widgets::make_room(ui, look, "Save", "plus");
     let save = ui
         .add_enabled_ui(ready, |ui| {
             widgets::pill_button(ui, look, "Save", Some("plus"), Tone::Accent)

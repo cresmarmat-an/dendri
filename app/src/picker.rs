@@ -237,7 +237,7 @@ fn provider_header(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
             left: INDENT as i8,
             ..Default::default()
         })
-        .show(ui, |ui| widgets::caption(ui, look, detail.as_str()));
+        .show(ui, |ui| widgets::caption(ui, look, detail.clone()));
     if matches!(entry.status, Some(ProviderStatus::NeedsSetup { .. })) {
         ui.horizontal(|ui| {
             ui.add_space(INDENT);

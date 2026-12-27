@@ -511,6 +511,16 @@ pub fn pill_size(ui: &Ui, look: &Look, shown: &str, icon_id: Option<&str>) -> Ve
     Vec2::new(width, height)
 }
 
+/** Starts a new row when a pill that says `label` does not fit in what is left
+of this one. A wrapping row does this by itself, but not for a pill inside
+another area, such as one that can be disabled. */
+pub fn make_room(ui: &mut Ui, look: &Look, label: &str, icon_id: &str) {
+    let needed = pill_size(ui, look, t(label), Some(icon_id)).x;
+    if ui.available_size_before_wrap().x < needed {
+        ui.end_row();
+    }
+}
+
 fn pill_icon_space(look: &Look, icon_id: Option<&str>, height: f32) -> f32 {
     if icon_id.is_some() {
         height * 0.55 + look.theme.spacing.tight

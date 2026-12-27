@@ -318,15 +318,19 @@ impl DendriApp {
 
     /// Re-reads the cached sections after the settings window changed them.
     fn reload_sections(&mut self) {
+        let language = std::mem::take(&mut self.ui_settings.language);
         self.ui_settings = self.settings.get();
         self.agent = self.settings.get();
         self.control = self.settings.get();
         self.speech = self.settings.get();
+        if self.ui_settings.language != language {
+            dendri_core::i18n::choose(&self.ui_settings.language);
+            self.settings_window.forget_index();
+        }
         self.reload_workflows();
         if self.look.reduce_motion != self.ui_settings.reduce_motion {
             self.look.reduce_motion = self.ui_settings.reduce_motion;
         }
-        dendri_core::i18n::choose(&self.ui_settings.language);
     }
 
     fn handle_event(&mut self, ctx: &egui::Context, event: UiEvent) {
@@ -664,7 +668,7 @@ impl DendriApp {
         self.reload_workflows();
         if keep {
             self.conversation.reply =
-                "Saved. You can run it with new details in Settings, Workflows.".into();
+                t("Saved. You can run it with new details in Settings, Workflows.").to_owned();
         }
     }
 
@@ -1130,11 +1134,14 @@ impl DendriApp {
             .iter()
             .find(|entry| entry.id == provider)
             .map_or_else(|| provider.to_owned(), |entry| entry.name.clone());
-        if let Some(line) = usage::warning(&name, limit, SystemTime::now()) {
+        let now = SystemTime::now();
+        if let Some(line) = usage::warning(&name, limit, now) {
             tracing::warn!(%line, "usage limit");
-            self.conversation.usage_notice =
-                Some((line.clone(), limit.state == UsageState::Reached));
-            self.announce(&line);
+            self.conversation.usage_notice = Some((line, limit.state == UsageState::Reached));
+            // Dendri's voice speaks English.
+            if let Some(spoken) = in_language(ENGLISH, || usage::warning(&name, limit, now)) {
+                self.announce(&spoken);
+            }
         }
     }
 

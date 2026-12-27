@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use dendri_core::i18n::t;
 use serde_json::{json, Value};
 
 use crate::bridge::{BridgeCommand, SERVER_NAME};
@@ -94,7 +95,7 @@ impl Provider for CodexCli {
                 detail: path.display().to_string(),
             },
             Err(_) => ProviderStatus::Missing {
-                detail: INSTALL_HINT.to_owned(),
+                detail: t(INSTALL_HINT).to_owned(),
             },
         }
     }
@@ -213,7 +214,7 @@ fn limits_answer(message: &Value) -> Result<UsageReading, String> {
             .and_then(Value::as_str)
             .unwrap_or("it refused the request");
         if text.to_lowercase().contains(SIGNED_OUT) {
-            return Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()));
+            return Ok(UsageReading::NoLimits(t(SIGN_IN_FOR_LIMITS).to_owned()));
         }
         return Err(text.to_owned());
     }

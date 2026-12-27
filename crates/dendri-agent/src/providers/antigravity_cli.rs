@@ -19,7 +19,7 @@
     of time and wait, so a request does not wait seconds for it to start.
 */
 
-use dendri_core::tr;
+use dendri_core::{i18n::t, tr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -186,7 +186,7 @@ impl Provider for AntigravityCli {
             Ok(program) => program,
             Err(_) => {
                 return ProviderStatus::Missing {
-                    detail: INSTALL_HINT.to_owned(),
+                    detail: t(INSTALL_HINT).to_owned(),
                 }
             }
         };
@@ -459,13 +459,13 @@ fn usage_answer(stdout: &str, stderr: &str) -> Result<UsageReading, String> {
     let said = format!("{stderr}\n{stdout}").to_lowercase();
     let says = |words: &[&str]| words.iter().any(|word| said.contains(word));
     if says(TOO_OLD) {
-        return Ok(UsageReading::NoLimits(UPDATE_FOR_LIMITS.to_owned()));
+        return Ok(UsageReading::NoLimits(t(UPDATE_FOR_LIMITS).to_owned()));
     }
     if says(API_KEY) {
-        return Ok(UsageReading::NoLimits(NO_LIMITS_WITH_KEY.to_owned()));
+        return Ok(UsageReading::NoLimits(t(NO_LIMITS_WITH_KEY).to_owned()));
     }
     if says(SIGNED_OUT) {
-        return Ok(UsageReading::NoLimits(SIGN_IN_FOR_LIMITS.to_owned()));
+        return Ok(UsageReading::NoLimits(t(SIGN_IN_FOR_LIMITS).to_owned()));
     }
     let written = stderr.trim();
     Err(if written.is_empty() {

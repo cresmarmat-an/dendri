@@ -23,7 +23,7 @@ pub fn register() -> Page {
 fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
     let look = page.look;
     widgets::card(ui, look, |ui| {
-        widgets::heading(ui, look, concat!("Dendri ", env!("CARGO_PKG_VERSION")));
+        widgets::heading(ui, look, format!("Dendri {}", env!("CARGO_PKG_VERSION")));
         widgets::caption(ui, look, "Talk to your computer. Dendri does the clicking.");
         ui.add_space(look.theme.spacing.normal);
         let palette = &look.theme.palette;

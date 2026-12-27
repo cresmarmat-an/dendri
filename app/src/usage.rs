@@ -66,7 +66,7 @@ pub fn used_text(usage: &Usage) -> String {
     match (usage.used, usage.state) {
         (Some(used), _) => percent(used),
         (None, UsageState::Reached) => t("Reached").to_owned(),
-        (None, UsageState::Near) => t("Close").to_owned(),
+        (None, UsageState::Near) => t("Almost reached").to_owned(),
         (None, UsageState::Fine) => t("Not reported").to_owned(),
     }
 }

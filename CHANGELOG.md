@@ -5,6 +5,7 @@
 - Dendri draws anything on the screen: shapes, lines, arrows, curves, freehand outlines, words and pictures from your computer, several at once, each in its own color, thickness, size and fill. The small Dendri draws each stroke by hand. A drawing attached to a button lands exactly on it. "Make it bigger", "fill it light blue", "leave it there" and "erase the arrow" change what is there, `Esc` twice clears it, and a drawing that is not kept leaves when the window under it moves or scrolls.
 - A welcome on the first start: pick a look and a language, connect your AI, and choose **Ask me first** or **Full control**. New installs ask first until you choose; if you already use Dendri, nothing changes. Settings, About shows it again.
 - A dark look, in Settings, Appearance: Light, Dark, or Auto to follow Windows. `theme-dark.toml` changes its colors, like `theme.toml` does for both.
+- Dendri's menus and messages in Filipino, in the welcome or in Settings, Appearance. A language is one file in `assets/languages`, and a test fails when one misses a line.
 - Settings, Privacy lists what goes to your AI, what stays on this computer and how to clear it, and `PRIVACY.md` has every detail. The README and Settings used to say the conversation is never kept and never leaves; it is kept so follow-ups work, and recent parts go to your AI with each request.
 - Ask about selected text: select it in any app, press `Ctrl+Alt+A`, and explain, shorten, fix or translate it with a click, or say what you want. **Copy** takes the answer. Password boxes, password managers and private windows are left alone.
 - Drop files on Dendri to have them read, summed up or renamed: text, pictures, PDF, Word, Excel and PowerPoint. Dendri opens only what you dropped, and a rename never replaces another file.
@@ -13,6 +14,7 @@
 - Windows notifications when a long task ends or Dendri needs your yes while you are in another app, in Settings, General.
 - Settings, History shows every task, each thing Dendri did for it and how it ended. It stays on your computer, leaves out anything that looks like a password, key or code, and can be cleared or turned off.
 - Settings, About has **Report a problem**: a report to copy, and the page on GitHub to paste it in. You can read it first, and Dendri sends nothing itself.
+- The icon fills its square: Dendri reaches from the top edge to the bottom one, without the shadow on the ground, at every size in the taskbar, Start, windows and the Store. Dendri on the screen keeps its shadow.
 - The tick shows on buttons such as **Yes** again, where only a gap was.
 - The page list in Settings scrolls on small screens instead of running past the bottom.
 - Google Gemini API keys work past the first action: Dendri now sends back the signed thoughts Gemini attaches to each tool call, which it asks for.

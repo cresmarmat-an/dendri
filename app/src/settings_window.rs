@@ -51,6 +51,11 @@ impl SettingsWindow {
         self.open = true;
         self.focus_pending = true;
         // Settings can change while the window is shut, so the next search reads them afresh.
+        self.forget_index();
+    }
+
+    /// Has the next search read the pages again, such as after their language changed.
+    pub fn forget_index(&mut self) {
         self.index.clear();
     }
 
@@ -503,6 +508,30 @@ mod tests {
             }
         }
         assert!(too_wide.is_empty(), "pages run past the edge: {too_wide:?}");
+    }
+
+    /** Every word of every page has a translation in every language. Names,
+    paths and what a program reports come as ready text and are not looked up. */
+    #[test]
+    fn every_page_is_translated() {
+        for language in dendri_core::i18n::languages().iter().skip(1) {
+            let mut stage = Stage::new("words", Shade::Light);
+            stage.fill_catalog();
+            stage.fill_history();
+            stage.fill_plans();
+            let missing = dendri_core::i18n::missing_in(language.code, || {
+                stage.run(SIZE, |ui, page| {
+                    let mut window = SettingsWindow::default();
+                    window.frame(ui, page);
+                    read_pages(ui, page, ui.max_rect());
+                });
+            });
+            assert!(
+                missing.is_empty(),
+                "{} has no words for: {missing:#?}",
+                language.code
+            );
+        }
     }
 
     /** Draws every Settings page in both looks at 100% and 150% scale with

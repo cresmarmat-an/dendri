@@ -330,6 +330,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_step_is_translated() {
+        for language in dendri_core::i18n::languages().iter().skip(1) {
+            let mut stage = Stage::new("welcome-words", Shade::Light);
+            stage.fill_catalog();
+            for step in 0..STEPS.len() {
+                let mut window = WelcomeWindow {
+                    open: true,
+                    step,
+                    focus_pending: false,
+                };
+                let missing = dendri_core::i18n::missing_in(language.code, || {
+                    stage.run(SIZE, |ui, page| window.frame(ui, page));
+                });
+                assert!(
+                    missing.is_empty(),
+                    "{} has no words for: {missing:#?}",
+                    language.code
+                );
+            }
+        }
+    }
+
     /// Writes each step as a picture; see `page_stage::picture_folder`.
     #[test]
     #[ignore = "writes pictures for a person to check"]

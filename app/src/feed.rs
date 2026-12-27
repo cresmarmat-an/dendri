@@ -760,6 +760,24 @@ mod tests {
     }
 
     #[test]
+    fn everything_in_a_full_feed_is_translated() {
+        let day = busy_day();
+        for language in dendri_core::i18n::languages().iter().skip(1) {
+            let mut stage = Stage::new("feed-words", Shade::Light);
+            let missing = dendri_core::i18n::missing_in(language.code, || {
+                stage.run(SIZE, |ui, page| {
+                    draw(ui, page.look, &day);
+                });
+            });
+            assert!(
+                missing.is_empty(),
+                "{} has no words for: {missing:#?}",
+                language.code
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "writes pictures for a person to check"]
     fn draw_a_full_feed_for_a_look() {
         let Some(out) = page_stage::picture_folder() else {

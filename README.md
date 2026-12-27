@@ -61,6 +61,10 @@ and choose how much Dendri may do on its own: **Ask me first**, which waits for 
 each action, or **Full control**. Until you choose, a new install asks first. Settings, About shows
 the welcome again; an update never changes what you had.
 
+Settings, Appearance changes the look and the language later. The menus and messages come in English
+and Filipino; what a program or Windows itself reports stays as it says it. Dendri understands and answers the language
+you use with it either way.
+
 ### If Dendri does not start
 
 Dendri keeps a log of every start at `%LOCALAPPDATA%\Cresmar\Dendri\data\logs\dendri.log`

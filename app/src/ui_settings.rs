@@ -210,7 +210,7 @@ impl UiSettings {
     /// Every way to stop a run, in words, such as "Esc twice or Ctrl+Alt+Escape".
     pub fn stop_keys(&self) -> String {
         if self.escape_twice_stops {
-            format!("Esc twice or {}", self.stop_hotkey)
+            dendri_core::tr!("Esc twice or {}", self.stop_hotkey)
         } else {
             self.stop_hotkey.clone()
         }

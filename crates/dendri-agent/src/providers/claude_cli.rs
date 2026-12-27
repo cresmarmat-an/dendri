@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dendri_core::i18n::t;
 use serde_json::{json, Value};
 
 use crate::bridge::{write_mcp_config, BridgeCommand, SERVER_NAME};
@@ -137,7 +138,7 @@ impl Provider for ClaudeCli {
                 detail: path.display().to_string(),
             },
             Err(_) => ProviderStatus::Missing {
-                detail: INSTALL_HINT.to_owned(),
+                detail: t(INSTALL_HINT).to_owned(),
             },
         }
     }
