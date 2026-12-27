@@ -207,6 +207,11 @@ pub fn draw(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     draw_parts(pose, palette, true)
 }
 
+/// Dendri as the app's icon: the same Dendri without the shadow on the ground, which it has no ground for.
+pub fn draw_icon(pose: &Pose, palette: &Palette) -> Vec<Shape> {
+    draw_parts(pose, palette, false)
+}
+
 /** How tall Dendri's pointer is from the antenna bead to the feet, in design
 units, so the app can scale it to a size in points. */
 pub const POINTER_UNITS: f32 = 200.0;
@@ -1273,6 +1278,16 @@ pub fn bounds(shapes: &[Shape]) -> (Point, Point) {
 mod tests {
     use super::*;
     use crate::geometry::centroid;
+
+    #[test]
+    fn the_icon_is_dendri_without_the_shadow() {
+        let pose = Pose::still(Mood::Idle);
+        let whole = draw(&pose, &palette());
+        let icon = draw_icon(&pose, &palette());
+        let shadow = whole.len() - icon.len();
+        assert!(shadow > 0);
+        assert_eq!(whole[shadow..], icon[..]);
+    }
 
     const ALL: [Mood; 8] = [
         Mood::Idle,

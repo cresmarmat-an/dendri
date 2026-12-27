@@ -3,14 +3,14 @@ pub struct Output {
     pub path: String,
     pub width: u32,
     pub height: u32,
-    /// Share of the shorter side that Dendri's drawn art fills.
+    /// Share of the shorter side that Dendri fills.
     pub fill: f32,
 }
 
 pub const ICO_PATH: &str = "assets/brand/dendri.ico";
 pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
-/// Fill for square icons, where Dendri should be as large as the image allows.
-pub const ICON_FILL: f32 = 0.96;
+/// Fill for square icons, where Dendri reaches from the top edge to the bottom one.
+pub const ICON_FILL: f32 = 1.0;
 
 fn icon(path: impl Into<String>, size: u32) -> Output {
     Output {

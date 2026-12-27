@@ -15,21 +15,22 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use dendri_core::Theme;
 
+use raster::Artwork;
+
 fn main() -> Result<()> {
     let root = std::env::args_os()
         .nth(1)
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let theme = Theme::built_in(dendri_core::Shade::Light);
+    let dendri = Artwork::new(&Theme::built_in(dendri_core::Shade::Light))?;
     for output in outputs::all() {
-        let pixmap = raster::render(output.fill, output.width, output.height, &theme)?;
+        let pixmap = dendri.render(output.fill, output.width, output.height)?;
         write(
             &root.join(&output.path),
             &pixmap.encode_png().context("encoding png")?,
         )?;
     }
-    let ico = ico::encode(
-        &outputs::ICO_SIZES.map(|size| raster::render(outputs::ICON_FILL, size, size, &theme)),
-    )?;
+    let ico =
+        ico::encode(&outputs::ICO_SIZES.map(|size| dendri.render(outputs::ICON_FILL, size, size)))?;
     write(&root.join(outputs::ICO_PATH), &ico)?;
     Ok(())
 }
