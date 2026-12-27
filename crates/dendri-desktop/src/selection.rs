@@ -1,7 +1,8 @@
 /*!
     The text the user has selected in whatever app they are in. Windows' own
     accessibility interface says what it is in most apps. In the rest Dendri
-    presses Ctrl+C, reads the clipboard and puts back what was there.
+    presses Ctrl+Insert, reads the clipboard and puts back what was there. That
+    copies wherever Ctrl+C does, and in a terminal it never stops what is running.
 
     Password boxes, password managers and private browser windows are left
     alone.
@@ -95,7 +96,7 @@ mod imp {
     /// Formats only their owner can draw or free.
     const OWNER_FORMATS: std::ops::RangeInclusive<u32> = 0x80..=0x8E;
     const GRAPHICS_FORMATS: std::ops::RangeInclusive<u32> = 0x300..=0x3FF;
-    /// More than this on the clipboard is not copied to be put back, so Ctrl+C is not pressed.
+    /// More than this on the clipboard is not copied to be put back, so nothing is pressed.
     const MOST_KEPT: usize = 64 * 1024 * 1024;
     /// How long another app may keep the clipboard open.
     const CLIPBOARD_WAIT: Duration = Duration::from_millis(500);
@@ -120,7 +121,7 @@ mod imp {
         copied().ok_or(NoSelection::Nothing)
     }
 
-    /// What Ctrl+C puts on the clipboard, which is then put back as it was.
+    /// What a copy puts on the clipboard, which is then put back as it was.
     fn copied() -> Option<String> {
         if !wait_for(RELEASE_WAIT, || !shortcut_keys_down()) {
             return None;
@@ -132,8 +133,8 @@ mod imp {
         // SAFETY: plain query with no pointers.
         let count = || unsafe { GetClipboardSequenceNumber() };
         let untouched = count();
-        let pressed =
-            Desktop::new().and_then(|mut desktop| desktop.press_combo(&[Key::Control, Key::C]));
+        let pressed = Desktop::new()
+            .and_then(|mut desktop| desktop.press_combo(&[Key::Control, Key::Insert]));
         if let Err(error) = pressed {
             tracing::warn!(%error, "could not copy the selection");
             return None;
