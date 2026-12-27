@@ -19,7 +19,7 @@ mod speed;
 pub mod tasks;
 mod words;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -54,6 +54,8 @@ struct Inner {
     lasts: bool,
     /// What earlier versions left, deleted along with what came from it.
     earlier: EarlierFiles,
+    /// Where a damaged file waits after a new one was started, if one ever did.
+    damaged: Option<PathBuf>,
     /// Counts changes, so a page knows when what it read is out of date.
     revision: u64,
 }
@@ -77,23 +79,30 @@ impl Archive {
             Err(error) => return Err(error.into()),
         };
         earlier.take_over(&mut connection)?;
-        Ok(Self::with(connection, true, earlier.clone()))
+        Ok(Self::with(Inner {
+            connection,
+            lasts: true,
+            earlier: earlier.clone(),
+            damaged: Some(damaged_name(path)),
+            revision: 0,
+        }))
     }
 
     /// An archive that lives only in this process, for tests and for when the file cannot be opened.
     pub fn in_memory() -> Result<Self, ArchiveError> {
         let mut connection = Connection::open_in_memory()?;
         prepare(&mut connection)?;
-        Ok(Self::with(connection, false, EarlierFiles::none()))
+        Ok(Self::with(Inner {
+            connection,
+            lasts: false,
+            earlier: EarlierFiles::none(),
+            damaged: None,
+            revision: 0,
+        }))
     }
 
-    fn with(connection: Connection, lasts: bool, earlier: EarlierFiles) -> Self {
-        Self(Arc::new(Mutex::new(Inner {
-            connection,
-            lasts,
-            earlier,
-            revision: 0,
-        })))
+    fn with(inner: Inner) -> Self {
+        Self(Arc::new(Mutex::new(inner)))
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -123,15 +132,20 @@ impl Archive {
     }
 
     /** Deletes with `delete`, then empties the log SQLite writes ahead of the
-    file, which would hold the deleted text a while longer. */
+    file, which would hold the deleted text a while longer. A damaged file that
+    was set aside may hold it too and cannot be searched, so it goes as a whole. */
     pub(crate) fn delete<R>(
         &self,
         delete: impl FnOnce(&Connection) -> Result<R, ArchiveError>,
     ) -> Result<R, ArchiveError> {
         let result = self.change(delete)?;
-        self.inner()
+        let inner = self.inner();
+        inner
             .connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        if let Some(damaged) = &inner.damaged {
+            remove_if_there(damaged).map_err(|error| ArchiveError(error.to_string()))?;
+        }
         Ok(result)
     }
 
@@ -214,10 +228,13 @@ fn is_damaged(error: &rusqlite::Error) -> bool {
     )
 }
 
+fn damaged_name(path: &Path) -> PathBuf {
+    path.with_extension("damaged.db")
+}
+
 /// Moves a damaged file out of the way, so nothing in it is overwritten.
 fn set_aside(path: &Path) -> Result<(), ArchiveError> {
-    std::fs::rename(path, path.with_extension("damaged.db"))
-        .map_err(|error| ArchiveError(error.to_string()))?;
+    std::fs::rename(path, damaged_name(path)).map_err(|error| ArchiveError(error.to_string()))?;
     // They belong to the damaged file; beside a new one they would damage that too.
     for ending in ["-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
@@ -376,6 +393,10 @@ mod tests {
         let archive = open(&folder);
         keep(&archive, "fresh").expect("the new one works");
         assert!(folder.file("dendri.damaged.db").exists());
+        archive
+            .delete(|connection| set_setting(connection, "test", ""))
+            .expect("deleted");
+        assert!(!folder.holds("not a database"));
     }
 
     #[test]
