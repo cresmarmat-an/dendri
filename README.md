@@ -315,7 +315,8 @@ and it is not offered again.
 Settings, Diagnostics shows what Dendri finds on this computer: each model program, key and local
 server and whether it is ready, the voice files, the hearing model, the displays, and whether the
 tools for the CLIs are working. **Test microphone** listens for a few seconds and says whether it
-heard you. **Copy report** puts all of it on the clipboard to paste wherever you need help.
+heard you. **Copy report** puts all of it on the clipboard, with the last problems from the log, to
+paste wherever you need help.
 
 ## Memory
 
@@ -336,6 +337,20 @@ conversation** in Settings, General turns that off and **Start fresh** deletes i
 Dendri has no account, no server of its own and no tracking. What it sends goes only to the AI
 you choose, when you ask for something, and what it keeps stays on your computer. Settings,
 Privacy lists both, and [PRIVACY.md](PRIVACY.md) has every detail, file by file.
+
+## History
+
+Settings, History shows every task: what you asked, each thing Dendri clicked, typed and ran for
+it, and how it ended, grouped by day. **Ask again** puts a request back in the box. It is kept in
+`history.jsonl` in Dendri's data folder, the newest 500 tasks, without any text that looks like a
+password, key or code. You can clear it or turn it off there.
+
+## Reporting a problem
+
+Settings, About has **Report a problem**: copy the report, open the page on GitHub, paste it and say
+what happened. The report has Dendri's version, the checks from Settings, Diagnostics and the last
+problems from the log, in English and without your folder names. You can read it before you copy
+it, and nothing is sent until you send it.
 
 ## Building from source
 

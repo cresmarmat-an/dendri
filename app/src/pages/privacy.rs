@@ -1,6 +1,5 @@
 // What goes to the user's AI, what stays on this computer and where, and the whole policy.
 use dendri_agent::{AgentSettings, ControlSettings};
-use dendri_core::i18n::t;
 use dendri_core::tr;
 use dendri_desktop::launch;
 use egui::Ui;
@@ -16,7 +15,7 @@ pub fn register() -> Page {
         id: "privacy",
         title: "Privacy",
         icon: "shield",
-        order: 45,
+        order: 42,
         show,
     }
 }
@@ -56,6 +55,10 @@ const KEPT: &[Fact] = &[
     Fact {
         title: "Memory notes",
         detail: "Short notes about how you like things done. Read, change or delete them in Memory.",
+    },
+    Fact {
+        title: "History",
+        detail: "What you asked and what Dendri did for it. Read it, clear it or turn it off in History.",
     },
     Fact {
         title: "Settings and workflows",
@@ -159,6 +162,6 @@ fn facts(ui: &mut Ui, page: &PageContext<'_>, facts: &[Fact]) {
 fn open(page: &mut PageContext<'_>, target: &str) {
     if let Err(error) = launch::open(target) {
         tracing::warn!(%error, "a page or folder did not open");
-        *page.notice = Some(t("Windows could not open it.").to_owned());
+        *page.notice = Some("Windows could not open it.".into());
     }
 }

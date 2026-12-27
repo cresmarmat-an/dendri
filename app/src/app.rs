@@ -17,6 +17,7 @@ use dendri_desktop::speech::{Heard, Recognizer};
 use dendri_desktop::EscapeWatch;
 use egui::{ViewportCommand, ViewportId};
 
+use crate::activity::{Activity, ActivitySettings, Record, Source};
 use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::drawing_layer::{DrawingLayer, DrawingView};
 use crate::events::{Notifier, UiEvent};
@@ -93,8 +94,13 @@ pub struct DendriApp {
     hearing: HearingDownload,
     /// A summary of older conversation is being asked for in the background.
     summarizing: bool,
+    /// Every task and what Dendri did for it, for Settings, History.
+    activity: Activity,
     /// The request of the run that is going, as the user put it.
     asked: String,
+    /// What started the run that is going, and when.
+    run_source: Source,
+    run_started: (SystemTime, Instant),
     /// Tasks that finished well this session, compared to offer saving one as a workflow.
     recent_tasks: crate::workflows::Recent,
     /// The run going now is a saved workflow, so it is not offered again.
@@ -119,6 +125,8 @@ pub struct DendriApp {
     warmed: Option<(String, String, Instant)>,
     /// The provider of the run under way, which its usage reports belong to.
     run_provider: String,
+    /// The model of the run under way, for the history.
+    run_model: String,
     /// The last state of each provider's limits, by provider and limit, so a warning comes once.
     usage_warned: std::collections::BTreeMap<(String, String), UsageState>,
     /// When each provider was last asked for its usage limits.
@@ -196,6 +204,7 @@ impl DendriApp {
         );
         let dock = Dock::new(&ui_settings);
         let history = History::open(&paths.conversation_file());
+        let activity = Activity::open(&paths.activity_file());
         let hearing = HearingDownload::new(
             paths.data_dir().join(HEARING_DIR),
             dendri_voice::VoiceConfig::built_in()
@@ -223,7 +232,10 @@ impl DendriApp {
             history,
             hearing,
             summarizing: false,
+            activity,
             asked: String::new(),
+            run_source: Source::Asked,
+            run_started: (SystemTime::now(), Instant::now()),
             recent_tasks: crate::workflows::Recent::default(),
             running_workflow: false,
             dock,
@@ -241,6 +253,7 @@ impl DendriApp {
             last_shield: None,
             warmed: None,
             run_provider: String::new(),
+            run_model: String::new(),
             usage_warned: std::collections::BTreeMap::new(),
             usage_asked: std::collections::BTreeMap::new(),
             spoken: false,
@@ -486,6 +499,7 @@ impl DendriApp {
     finished first, become a follow-up: sent on, unless the user stopped the run. */
     fn finished(&mut self, result: Result<String, String>) {
         self.conversation.finish(result);
+        self.keep_in_history();
         self.check_usage_after_run();
         // Listening only for a stop ends with the run, unless the user is talking now.
         if self.conversation.overhearing && !self.conversation.talking {
@@ -518,6 +532,28 @@ impl DendriApp {
         self.conversation.draft = follow_up(&words);
         if (typed || self.ui_settings.voice_sends) && !stopped {
             self.send();
+        }
+    }
+
+    /// Adds the run that just ended to the history, unless the user keeps none.
+    fn keep_in_history(&mut self) {
+        if !self.settings.get::<ActivitySettings>().keep {
+            return;
+        }
+        let (at, since) = self.run_started;
+        let at = at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
+        let record = Record::of(
+            &self.conversation,
+            &self.asked,
+            self.run_source,
+            &self.run_model,
+            at,
+            since.elapsed(),
+        );
+        if let Some(Err(error)) = record.map(|record| self.activity.add(record)) {
+            tracing::warn!(%error, "could not add to the history");
         }
     }
 
@@ -673,6 +709,11 @@ impl DendriApp {
                     self.prompt.show_bar();
                     self.dock.wake();
                 }
+                Command::Draft(request) => {
+                    self.conversation.draft = request;
+                    self.prompt.show_bar();
+                    self.dock.wake();
+                }
                 Command::ShowWelcome => self.welcome.show_window(),
                 Command::Quit => {
                     self.save_now();
@@ -734,6 +775,13 @@ impl DendriApp {
         match self.services.run(spec) {
             Ok(cancel) => {
                 self.run_provider.clone_from(&self.agent.provider);
+                self.run_model.clone_from(&self.agent.model);
+                self.run_source = if self.running_workflow {
+                    Source::Workflow
+                } else {
+                    Source::Asked
+                };
+                self.run_started = (SystemTime::now(), Instant::now());
                 self.narrator.begin(self.speech.speaks(), &self.speech);
                 self.asked = prompt;
                 self.conversation.begin(cancel);
@@ -1218,6 +1266,7 @@ impl eframe::App for DendriApp {
                     .then_some(&self.provider_test),
                 memory: &self.services.memory,
                 history: &self.history,
+                activity: &self.activity,
                 hearing: &self.hearing,
                 commands: &mut self.commands,
                 notice: &mut self.settings_notice,

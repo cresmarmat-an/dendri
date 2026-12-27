@@ -49,6 +49,8 @@ pub enum Command {
     OpenPage(&'static str),
     /// Opens the prompt bar.
     OpenPrompt,
+    /// Opens the prompt bar with this in it, for the user to change and send.
+    Draft(String),
     /// Shows the welcome again.
     ShowWelcome,
     Quit,
@@ -66,6 +68,8 @@ pub struct PageContext<'a> {
     pub memory: &'a dendri_agent::Memory,
     /// The running conversation, which Start fresh clears.
     pub history: &'a dendri_agent::History,
+    /// Every task Dendri worked on.
+    pub activity: &'a crate::activity::Activity,
     /// The larger recognizer and its download.
     pub hearing: &'a crate::hearing_download::HearingDownload,
     /// Why CLI agents cannot reach Dendri's tools, if the bridge failed.

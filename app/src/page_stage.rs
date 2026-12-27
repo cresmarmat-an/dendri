@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use dendri_core::{AppPaths, SettingsStore, Shade};
 use egui::{Pos2, Rect, Ui, Vec2};
 
+use crate::activity::{Action, Activity, Ended, Record, Source};
 use crate::events::ListingStep;
 use crate::hearing_download::HearingDownload;
 use crate::look::Look;
@@ -24,6 +25,7 @@ pub struct Stage {
     catalog: ModelCatalog,
     memory: dendri_agent::Memory,
     history: dendri_agent::History,
+    pub activity: Activity,
     hearing: HearingDownload,
     provider_test: Option<ProviderTest>,
     pub commands: Vec<Command>,
@@ -48,6 +50,7 @@ impl Stage {
             catalog: ModelCatalog::default(),
             memory: dendri_agent::Memory::in_memory(),
             history: dendri_agent::History::in_memory(),
+            activity: Activity::default(),
             hearing: HearingDownload::new(std::env::temp_dir(), None),
             provider_test: None,
             commands: Vec::new(),
@@ -126,7 +129,60 @@ impl Stage {
         });
     }
 
-    fn page(&mut self) -> PageContext<'_> {
+    /// A few tasks in every state there is, a moment and a day ago.
+    pub fn fill_history(&self) {
+        let now = chrono::Local::now().timestamp();
+        let action = |tool: &str, what: &str, problem: Option<&str>| Action {
+            tool: tool.into(),
+            what: (!what.is_empty()).then(|| what.to_owned()),
+            problem: problem.map(str::to_owned),
+        };
+        let records = [
+            (
+                86_400,
+                "find my latest invoice",
+                Source::Asked,
+                Ended::Stopped,
+                9,
+            ),
+            (
+                7_200,
+                "sort my Downloads by type",
+                Source::Schedule,
+                Ended::Failed,
+                41,
+            ),
+            (
+                600,
+                "open Notepad and write a packing list for three days",
+                Source::Asked,
+                Ended::Finished,
+                75,
+            ),
+        ];
+        for (ago, asked, source, ended, took) in records {
+            self.activity
+                .add(Record {
+                    at: now - ago,
+                    took,
+                    source,
+                    asked: Some(asked.into()),
+                    model: "Sonnet".into(),
+                    actions: vec![
+                        action("open_app", "Open Notepad", None),
+                        action("type_text", "Type \"Shirts, socks, charger\"", None),
+                        action("type_text", "", None),
+                        action("click", "Click \"Save\"", Some("Declined")),
+                    ],
+                    reply: Some("Your packing list is in Notepad.".into()),
+                    ended,
+                })
+                .expect("the history is in memory");
+        }
+    }
+
+    /// What a page is given.
+    pub fn page(&mut self) -> PageContext<'_> {
         PageContext {
             look: &self.look,
             settings: &mut self.settings,
@@ -135,6 +191,7 @@ impl Stage {
             hotkey_problems: &[],
             memory: &self.memory,
             history: &self.history,
+            activity: &self.activity,
             hearing: &self.hearing,
             bridge_error: None,
             provider_test: self.provider_test.as_ref(),

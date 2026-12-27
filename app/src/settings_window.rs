@@ -25,13 +25,11 @@ const SIZE: Vec2 = Vec2::new(880.0, 600.0);
 /// The least the window shrinks to on a small or highly scaled screen.
 const MIN_SIZE: Vec2 = Vec2::new(620.0, 420.0);
 const NAV_WIDTH: f32 = 212.0;
-const NAV_ROW: f32 = 40.0;
-/// The shortest a navigation row gets on a small screen, so every row still fits.
-const NAV_ROW_MIN: f32 = 28.0;
+const NAV_ROW: f32 = 36.0;
 /// Space between navigation rows.
 const NAV_GAP: f32 = 4.0;
-/// Height of the search box above the navigation: a row's height, so they line up.
-const SEARCH_HEIGHT: f32 = NAV_ROW;
+/// Height of the search box above the navigation.
+const SEARCH_HEIGHT: f32 = 40.0;
 
 #[derive(Default)]
 pub struct SettingsWindow {
@@ -125,36 +123,51 @@ impl SettingsWindow {
         }
     }
 
-    /** The search box, then a row for each page, then Quit. Rows shrink on a
-    small screen so Quit always fits. */
+    /// The search box, then the list of pages.
     fn nav(&mut self, ui: &mut Ui, look: &Look, rect: Rect, commands: &mut Vec<Command>) {
-        let pages = page::all();
-        if self.current >= pages.len() {
+        if self.current >= page::all().len() {
             self.current = 0;
         }
         let search = Rect::from_min_size(rect.min, Vec2::new(rect.width(), SEARCH_HEIGHT));
         self.search_box(ui, look, search);
-        let first = search.bottom() + look.theme.spacing.normal;
-        let rows = pages.len() + 1;
-        let row_height =
-            ((rect.bottom() - first) / rows as f32 - NAV_GAP).clamp(NAV_ROW_MIN, NAV_ROW);
+        let list = Rect::from_min_max(
+            Pos2::new(rect.left(), search.bottom() + look.theme.spacing.normal),
+            rect.max,
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            // On a small screen there are more pages than fit, so the rows scroll.
+            let spec = widgets::ScrollSpec {
+                id_salt: "nav",
+                max_height: list.height(),
+                stick_to_bottom: false,
+            };
+            widgets::scroll(ui, look, &spec, |ui| self.nav_rows(ui, look, commands));
+        });
+    }
+
+    /// A row for each page, then Quit.
+    fn nav_rows(&mut self, ui: &mut Ui, look: &Look, commands: &mut Vec<Command>) {
+        let pages = page::all();
+        let height = (pages.len() + 1) as f32 * (NAV_ROW + NAV_GAP) - NAV_GAP;
+        let (rows, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
         let row_at = |index: usize| {
             Rect::from_min_size(
-                Pos2::new(rect.left(), first + index as f32 * (row_height + NAV_GAP)),
-                Vec2::new(rect.width(), row_height),
+                Pos2::new(rows.left(), rows.top() + index as f32 * (NAV_ROW + NAV_GAP)),
+                Vec2::new(rows.width(), NAV_ROW),
             )
         };
         let searching = !self.query.trim().is_empty();
         let slide = look.glide(
             ui.ctx(),
             ui.scope_id().with("nav-selection"),
-            row_at(self.current).top(),
+            row_at(self.current).top() - rows.top(),
             look.theme.motion.normal,
         );
         if !searching {
             let selection = Rect::from_min_size(
-                Pos2::new(rect.left(), slide),
-                Vec2::new(rect.width(), row_height),
+                Pos2::new(rows.left(), rows.top() + slide),
+                Vec2::new(rows.width(), NAV_ROW),
             );
             paint::raised(
                 ui.painter(),
@@ -456,6 +469,7 @@ mod tests {
         for language in dendri_core::i18n::languages() {
             let mut stage = Stage::new("fit", Shade::Light);
             stage.fill_catalog();
+            stage.fill_history();
             let spacing = stage.look.theme.spacing.clone();
             for window in [MIN_SIZE.x, SIZE.x] {
                 let width = window - 2.0 * spacing.window_padding - NAV_WIDTH - spacing.loose;
@@ -508,6 +522,7 @@ mod tests {
         ] {
             let mut stage = Stage::new("look", shade);
             stage.fill_catalog();
+            stage.fill_history();
             for (number, entry) in page::all().iter().enumerate() {
                 if !page_stage::wanted(entry.id) {
                     continue;

@@ -46,106 +46,25 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 mod imp {
-    use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW, HKEY,
-        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
-    };
+    use crate::registry::{self, Hive};
 
     /// The user's own list of programs Windows starts at sign-in.
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
     pub fn enabled(entry: &str) -> bool {
-        let key = wide(RUN_KEY);
-        let name = wide(entry);
-        let mut size = 0_u32;
-        // SAFETY: both strings are NUL-terminated and outlive the call; only the size is read.
-        let result = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(key.as_ptr()),
-                PCWSTR(name.as_ptr()),
-                RRF_RT_REG_SZ,
-                None,
-                None,
-                Some(&mut size),
-            )
-        };
-        result == ERROR_SUCCESS
+        registry::read(Hive::User, RUN_KEY, entry).is_some()
     }
 
     pub fn add(entry: &str, command: &str) -> Result<(), String> {
-        let key = open_run_key()?;
-        let name = wide(entry);
-        let data: Vec<u8> = wide(command)
-            .iter()
-            .flat_map(|unit| unit.to_le_bytes())
-            .collect();
-        // SAFETY: `key` is open for writing, `name` is NUL-terminated, `data` is a NUL-terminated UTF-16 string.
-        let result =
-            unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)) };
-        checked(result, "add Dendri to the programs that start at sign-in")
+        registry::write(RUN_KEY, entry, command).map_err(|error| {
+            format!("Could not add Dendri to the programs that start at sign-in: {error}")
+        })
     }
 
     pub fn remove(entry: &str) -> Result<(), String> {
-        let key = open_run_key()?;
-        let name = wide(entry);
-        // SAFETY: `key` is open for writing and `name` is NUL-terminated.
-        let result = unsafe { RegDeleteValueW(key.0, PCWSTR(name.as_ptr())) };
-        if result == ERROR_FILE_NOT_FOUND {
-            return Ok(());
-        }
-        checked(
-            result,
-            "remove Dendri from the programs that start at sign-in",
-        )
-    }
-
-    /// An open registry key, closed when dropped.
-    struct Key(HKEY);
-
-    impl Drop for Key {
-        fn drop(&mut self) {
-            // SAFETY: the key was opened by RegCreateKeyExW and is closed only here.
-            let _ = unsafe { RegCloseKey(self.0) };
-        }
-    }
-
-    fn open_run_key() -> Result<Key, String> {
-        let path = wide(RUN_KEY);
-        let mut key = HKEY::default();
-        // SAFETY: `path` is NUL-terminated and outlives the call; `key` receives the handle.
-        let result = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR(path.as_ptr()),
-                None,
-                PWSTR::null(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_SET_VALUE,
-                None,
-                &mut key,
-                None,
-            )
-        };
-        checked(result, "open the programs that start at sign-in")?;
-        Ok(Key(key))
-    }
-
-    fn checked(result: WIN32_ERROR, doing: &str) -> Result<(), String> {
-        if result == ERROR_SUCCESS {
-            Ok(())
-        } else {
-            Err(format!(
-                "Could not {doing}: {}",
-                windows::core::Error::from(result.to_hresult()).message()
-            ))
-        }
-    }
-
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
+        registry::remove(RUN_KEY, entry).map_err(|error| {
+            format!("Could not remove Dendri from the programs that start at sign-in: {error}")
+        })
     }
 }
 

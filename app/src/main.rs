@@ -6,7 +6,9 @@
     model works on your computer through Dendri's tools.
 */
 
+mod activity;
 mod app;
+mod checkup;
 mod dock;
 mod drawing_layer;
 mod edge_mask;
@@ -26,6 +28,7 @@ mod panel;
 mod picker;
 mod pointer_layer;
 mod prompt_bar;
+mod report;
 mod services;
 mod settings_search;
 mod settings_window;
@@ -38,6 +41,7 @@ mod ui_settings;
 mod usage;
 mod voice;
 mod welcome;
+mod when;
 mod widgets;
 mod workflows;
 
@@ -59,6 +63,7 @@ use crate::look::Look;
 use crate::start_guard::{Pick, StartGuard};
 use crate::ui_settings::{RendererChoice, Setup, UiSettings};
 
+/// This start's log, in the log folder.
 const LOG_FILE: &str = "dendri.log";
 /// The session before this one, kept when Dendri starts.
 const PREVIOUS_LOG_FILE: &str = "dendri.previous.log";

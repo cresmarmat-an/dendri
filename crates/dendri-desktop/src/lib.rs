@@ -26,6 +26,8 @@ mod playback;
 mod pointer;
 mod process;
 mod reach;
+#[cfg(windows)]
+mod registry;
 mod shield;
 mod single_instance;
 pub mod speaker;
@@ -33,6 +35,7 @@ pub mod speech;
 pub mod startup;
 pub mod stretches;
 pub mod system;
+pub mod this_system;
 pub mod underlay;
 
 pub use alert::show_error;

@@ -109,6 +109,11 @@ impl AppPaths {
         self.data_dir.join("conversation.json")
     }
 
+    /// What Dendri was asked and did, one task a line. Stays on this computer.
+    pub fn activity_file(&self) -> PathBuf {
+        self.data_dir.join("history.jsonl")
+    }
+
     /// Scratch folder for files handed to provider CLIs, such as MCP configs.
     pub fn runtime_dir(&self) -> PathBuf {
         self.data_dir.join("runtime")

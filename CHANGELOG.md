@@ -6,6 +6,9 @@
 - A welcome on the first start: pick a look and a language, connect your AI, and choose **Ask me first** or **Full control**. New installs ask first until you choose; if you already use Dendri, nothing changes. Settings, About shows it again.
 - A dark look, in Settings, Appearance: Light, Dark, or Auto to follow Windows. `theme-dark.toml` changes its colors, like `theme.toml` does for both.
 - Settings, Privacy lists what goes to your AI, what stays on this computer and how to clear it, and `PRIVACY.md` has every detail. The README and Settings used to say the conversation is never kept and never leaves; it is kept so follow-ups work, and recent parts go to your AI with each request.
+- Settings, History shows every task, each thing Dendri did for it and how it ended. It stays on your computer, leaves out anything that looks like a password, key or code, and can be cleared or turned off.
+- Settings, About has **Report a problem**: a report to copy, and the page on GitHub to paste it in. You can read it first, and Dendri sends nothing itself.
+- The page list in Settings scrolls on small screens instead of running past the bottom.
 - Google Gemini API keys work past the first action: Dendri now sends back the signed thoughts Gemini attaches to each tool call, which it asks for.
 
 ## 0.1.1
