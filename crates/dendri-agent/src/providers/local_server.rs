@@ -69,6 +69,7 @@ impl Local {
 
     fn endpoint(&self) -> Endpoint {
         Endpoint {
+            service: self.server.name.clone(),
             base_url: self.server.base_url.trim().to_owned(),
             key: PLACEHOLDER_KEY.to_owned(),
             headers: Vec::new(),
@@ -144,13 +145,15 @@ impl Provider for Local {
 
     async fn answer(&self, model: &str, question: &str) -> Result<String, AgentError> {
         let format = &self.format()?.format;
+        let endpoint = self.endpoint();
         let transcript = vec![Turn::User(question.to_owned())];
         let reply = tokio::time::timeout(
             crate::cli::ANSWER_TIMEOUT,
-            format.complete(&self.http, &self.endpoint(), model, "", &[], &transcript),
+            format.complete(&self.http, &endpoint, model, "", &[], &transcript),
         )
         .await
-        .map_err(|_| AgentError::Protocol("the server did not answer in time".to_owned()))??;
+        .map_err(|_| AgentError::Protocol("the server did not answer in time".to_owned()))??
+        .whole(&endpoint)?;
         Ok(reply.text.trim().to_owned())
     }
 

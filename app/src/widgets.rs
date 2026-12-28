@@ -1225,6 +1225,17 @@ pub fn path_row(ui: &mut Ui, look: &Look, path: &str) {
     );
 }
 
+/// Room beside the text for a scroll bar that stays in view.
+const SCROLL_BAR_ROOM: f32 = 8.0;
+
+/** Keeps a thin scroll bar beside whatever scrolls in `ui` from here on, so text
+that goes on past the edge shows that it does before the pointer is over it. */
+pub fn keep_scroll_bars(ui: &mut Ui) {
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.dormant_handle_opacity = scroll.active_handle_opacity;
+    scroll.floating_allocated_width = SCROLL_BAR_ROOM;
+}
+
 /// How a scrolling list sits in its parent.
 pub struct ScrollSpec<'a> {
     /// Keeps each list's scroll position apart.

@@ -29,7 +29,7 @@ use crate::alerts::{AlertAnswer, AlertSettings, Alerts};
 use crate::attachments::{self, Attachment};
 use crate::dock::{Dock, DockAction, DockView, Moved};
 use crate::drawing_layer::{DrawingLayer, DrawingView};
-use crate::events::{Notifier, UiEvent};
+use crate::events::{Notifier, RunProblem, UiEvent};
 use crate::hearing_download::HearingDownload;
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
@@ -596,7 +596,7 @@ impl DendriApp {
 
     /** Ends the run. Words said during it that the model never got, because it
     finished first, become a follow-up: sent on, unless the user stopped the run. */
-    fn finished(&mut self, result: Result<String, String>) {
+    fn finished(&mut self, result: Result<String, RunProblem>) {
         self.conversation.finish(result);
         self.keep_in_history();
         self.tell_finished();
@@ -612,7 +612,12 @@ impl DendriApp {
             self.send();
             return;
         }
-        if let Some(problem) = self.conversation.error.as_deref() {
+        let conversation = &self.conversation;
+        if let Some(problem) = conversation
+            .error_aloud
+            .as_deref()
+            .or(conversation.error.as_deref())
+        {
             let line = narrator::spoken_problem(problem);
             self.announce(&line);
         }

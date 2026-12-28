@@ -2,8 +2,10 @@ use std::sync::mpsc;
 
 use async_trait::async_trait;
 use dendri_agent::{
-    Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, SummaryJob, UsageReading,
+    AgentError, Approval, ApprovalRequest, ModelInfo, ProviderStatus, RunEvent, SummaryJob,
+    UsageReading,
 };
+use dendri_core::i18n::{in_language, ENGLISH};
 use dendri_desktop::selection::{NoSelection, Selection};
 use dendri_desktop::speech::{Heard, VoiceProblem};
 use tokio::sync::oneshot;
@@ -17,6 +19,24 @@ pub enum ListingStep {
     Queued,
     /// Asking now; `attempt` counts from 1.
     Asking { attempt: u32 },
+}
+
+/// Why a run failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunProblem {
+    /// What to show, in the language in use.
+    pub shown: String,
+    /// The same in English, for Dendri's voice and the log.
+    pub english: String,
+}
+
+impl From<AgentError> for RunProblem {
+    fn from(error: AgentError) -> Self {
+        Self {
+            shown: error.to_string(),
+            english: in_language(ENGLISH, || error.to_string()),
+        }
+    }
 }
 
 /// Everything background work reports to the UI thread.
@@ -47,7 +67,7 @@ pub enum UiEvent {
         result: Result<UsageReading, String>,
     },
     Run(RunEvent),
-    RunFinished(Result<String, String>),
+    RunFinished(Result<String, RunProblem>),
     /// The user moved their own mouse during the run with this number.
     MouseMoved {
         run: u64,

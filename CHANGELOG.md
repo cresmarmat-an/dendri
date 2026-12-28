@@ -11,6 +11,9 @@
 - Drawings can be turned, grouped to change or erase them together, and made to pulse for a few seconds. "Bring the drawings back" returns what was erased or left last.
 - Circles no longer show two darker dots where their line closes, and the ends of lines no longer have a darker edge.
 - The text field and the buttons beside Dendri are level with its round body, at every size and on both sides of the screen. They used to line up with the middle of Dendri's window, which also holds the antenna, so they sat too high.
+- Errors no longer run into the prompt bar's buttons, and long ones scroll inside their bubble with a bar that shows there is more. Bubbles under the prompt bar end above the taskbar, and a long answer above it is no longer squeezed to a few lines.
+- When an AI service refuses a request, Dendri says what happened and what to do in plain words, in English and Filipino, instead of showing the service's raw reply: no credits, a usage or spending limit, a wrong key, a missing model, a request that is too long, or a service that is down or out of reach. The raw reply goes to the log.
+- A request no longer fails when your credits cover a shorter answer than the longest one the model could give, as with OpenRouter. Dendri asks again for an answer they cover, and says so if the answer stops early.
 
 ## 0.1.2
 

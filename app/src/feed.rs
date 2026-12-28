@@ -26,8 +26,8 @@ use crate::widgets::{self, BubbleTint, Tone};
 
 /// Bubbles leave this share of the bar's width free on the far side.
 const BUBBLE_SHARE: f32 = 0.86;
-/// Long replies scroll inside their bubble past this height.
-const SAID_HEIGHT: f32 = 220.0;
+/// Long replies and problems scroll inside their bubble past this height.
+pub const WORDS_HEIGHT: f32 = 220.0;
 /// Width of the live view of the screen.
 const GLIMPSE_WIDTH: f32 = 220.0;
 const LINE_ICON: f32 = 16.0;
@@ -200,6 +200,7 @@ impl FeedMemory {
             return;
         };
         let look = feed.view.look;
+        ui.add_space(look.theme.spacing.normal);
         let aspect = glimpse.height as f32 / glimpse.width.max(1) as f32;
         let size = Vec2::new(GLIMPSE_WIDTH, GLIMPSE_WIDTH * aspect);
         let appear = feed.appear(ui, ("look", 0));
@@ -261,29 +262,8 @@ impl Feed<'_, '_> {
     /// What Dendri said, selectable, scrolling inside the bubble when long.
     fn said(&mut self, ui: &mut Ui, text: &str, appear: f32) -> Rect {
         let look = self.view.look;
-        let text = text.trim();
-        let rich = RichText::new(text).color(look.ink());
         widgets::bubble(ui, look, BubbleTint::Plain, appear, self.width, |ui| {
-            let label = egui::Label::new(rich)
-                .selectable(true)
-                .wrap()
-                .halign(Align::LEFT);
-            let wrap = ui.available_width();
-            let font = FontId::proportional(look.theme.type_scale.body);
-            let height = ui
-                .painter()
-                .layout(text.to_owned(), font, look.ink(), wrap)
-                .size()
-                .y;
-            if height <= SAID_HEIGHT {
-                ui.add(label);
-            } else {
-                ScrollArea::vertical()
-                    .id_salt("dendri-said")
-                    .max_height(SAID_HEIGHT)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| ui.add(label));
-            }
+            words(ui, look, "said", text, look.ink(), true);
         })
         .response
         .rect
@@ -314,6 +294,7 @@ impl Feed<'_, '_> {
     /// A notice while Dendri moves the mouse and keyboard without asking.
     fn driving(&mut self, ui: &mut Ui) {
         let look = self.view.look;
+        ui.add_space(look.theme.spacing.normal);
         let appear = self.appear(ui, "driving");
         let text = tr!(
             "Dendri is driving. Move your mouse or press {} to take over.",
@@ -326,17 +307,15 @@ impl Feed<'_, '_> {
         self.hits.push(bubble.response.rect);
     }
 
+    /// What went wrong, scrolling inside the bubble when long, from its start.
     fn problem(&mut self, ui: &mut Ui, key: &str, text: &str) {
         let look = self.view.look;
+        ui.add_space(look.theme.spacing.normal);
         let appear = self.appear(ui, key);
         let ink = color(look.theme.palette.danger);
         let width = self.width;
         let bubble = widgets::bubble(ui, look, BubbleTint::Problem, appear, width, |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(text).color(ink))
-                    .wrap()
-                    .halign(Align::LEFT),
-            );
+            words(ui, look, key, text, ink, false);
         });
         self.hits.push(bubble.response.rect);
     }
@@ -400,7 +379,6 @@ impl Feed<'_, '_> {
                 self.hits.push(bubble.response.rect);
             }
             VoiceState::Problem(problem) => {
-                ui.add_space(look.theme.spacing.normal);
                 self.problem(ui, "voice", t(&problem.message()));
                 let fix = problem.settings_page();
                 let answer = self.pills(
@@ -627,6 +605,34 @@ fn latest_words(conversation: &Conversation) -> Option<(usize, &str)> {
             FeedItem::Said(text) if !text.trim().is_empty() => Some((index, text.as_str())),
             _ => None,
         })
+}
+
+/** Selectable text that scrolls inside its bubble once it is long. `growing`
+text keeps its newest end in view; other text starts at its first line. */
+fn words(ui: &mut Ui, look: &Look, key: &str, text: &str, ink: Color32, growing: bool) {
+    let text = text.trim();
+    let label = egui::Label::new(RichText::new(text).color(ink))
+        .selectable(true)
+        .wrap()
+        .halign(Align::LEFT);
+    let font = FontId::proportional(look.theme.type_scale.body);
+    let height = ui
+        .painter()
+        .layout(text.to_owned(), font, ink, ui.available_width())
+        .size()
+        .y;
+    if height <= WORDS_HEIGHT {
+        ui.add(label);
+        return;
+    }
+    /* A feed above the row is as tall as its bubbles were last frame, so a bubble
+    that took only the height it was given would stay a few lines tall. */
+    ScrollArea::vertical()
+        .id_salt(("dendri-words", key))
+        .max_height(WORDS_HEIGHT)
+        .min_scrolled_height(WORDS_HEIGHT)
+        .stick_to_bottom(growing)
+        .show(ui, |ui| ui.add(label));
 }
 
 /** An icon and a line of text side by side, sized to the text so the bubble

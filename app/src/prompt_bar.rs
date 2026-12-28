@@ -30,6 +30,7 @@ use crate::feed::{FeedMemory, FeedView};
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
 use crate::paint;
+use crate::panel;
 use crate::state::{Conversation, VoiceState};
 use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
@@ -306,6 +307,7 @@ impl PromptBar {
                     .max_rect(rect)
                     .layout(Layout::top_down(side_align(view.side))),
                 |ui| {
+                    widgets::keep_scroll_bars(ui);
                     ScrollArea::vertical()
                         .id_salt("dendri-feed")
                         .max_height(rect.height())
@@ -362,7 +364,8 @@ fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f
     let body = paint::mascot_point(anchor, dendri_mascot::BODY_CENTER);
     let row_top = (body.y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
     let wanted = ROW_HEIGHT + FEED_ROOM;
-    let below = screen.y - row_top;
+    // The feed ends above the taskbar, which would cover its last lines.
+    let below = (screen.y - panel::SCREEN_MARGIN - row_top).max(ROW_HEIGHT);
     let above = row_top + ROW_HEIGHT;
     let feed_above = below < wanted && above > below;
     let (top, height) = if feed_above {
@@ -518,7 +521,10 @@ fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
 mod tests {
     use super::*;
     use crate::dock::Dock;
+    use crate::feed::WORDS_HEIGHT;
+    use crate::page_stage::{self, Stage};
     use crate::ui_settings::UiSettings;
+    use dendri_core::Shade;
 
     const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
     const ROOM: f32 = 20.0;
@@ -581,5 +587,137 @@ mod tests {
         assert_eq!(row_height(120.0, 500.0), 120.0);
         assert_eq!(row_height(10_000.0, 500.0), 500.0 * ROW_SHARE);
         assert_eq!(row_height(10_000.0, 20.0), ROW_HEIGHT);
+    }
+
+    /// The reply of a real service to a request its credits do not cover, as long as they come.
+    const LONG_PROBLEM: &str = "OpenAI-compatible API answered 402: {\"error\":{\"message\":\"This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 9411. To increase, visit https://openrouter.ai/settings/credits and add more credits\",\"code\":402,\"metadata\":{\"provider_name\":null,\"previous_errors\":[{\"code\":402,\"message\":\"This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 9411.\"}]}},\"user_id\":\"user_2abcdefghijklmnopqrstuvwxyz\"}";
+
+    /// Where a bar is tried: the screen's height in points, Dendri's place down it, side and scale.
+    type Spot = (f32, f32, DockSide, f32);
+
+    /// A small and a large screen at 100% to 150%, with Dendri at the top, middle and bottom.
+    const SPOTS: [Spot; 6] = [
+        (1080.0, 0.1, DockSide::Right, 1.0),
+        (1080.0, 0.5, DockSide::Left, 1.0),
+        (768.0, 0.45, DockSide::Right, 1.0),
+        (614.0, 0.4, DockSide::Left, 1.25),
+        (512.0, 0.62, DockSide::Right, 1.5),
+        (720.0, 0.95, DockSide::Left, 1.5),
+    ];
+
+    fn failed(problem: &str) -> Conversation {
+        Conversation {
+            error: Some(problem.into()),
+            ..Conversation::default()
+        }
+    }
+
+    /** Draws the whole bar and returns its picture, whether the feed is above
+    the row, and where the row and then each bubble went. */
+    fn drawn(
+        stage: &mut Stage,
+        (height, place, side, scale): Spot,
+        conversation: &mut Conversation,
+    ) -> (image::RgbaImage, bool, Vec<Rect>) {
+        let screen = Vec2::new(height * 16.0 / 9.0, height);
+        let y = height * place;
+        let mut hits = Vec::new();
+        let x = match side {
+            DockSide::Right => screen.x - 60.0,
+            DockSide::Left => 60.0,
+        };
+        let anchor = Rect::from_center_size(Pos2::new(x, y), Vec2::splat(109.0));
+        let room = shadow_room(&stage.look);
+        let placed = placement(anchor, side, screen, 560.0, room);
+        let mut bar = PromptBar::default();
+        let agent = AgentSettings {
+            provider: "byok:x".into(),
+            model: "some-model".into(),
+            ..AgentSettings::default()
+        };
+        let picture = stage.picture(placed.size, scale, |ui, page| {
+            hits.clear();
+            let mut view = PromptView {
+                look: page.look,
+                conversation: &mut *conversation,
+                agent: &agent,
+                mode: ControlMode::Ask,
+                stop_keys: "Esc twice",
+                voice_hotkey: "Ctrl+Alt+V",
+                show_glimpse: false,
+                setup_problem: None,
+                speech: &SpeechSettings::default(),
+                anchor,
+                side,
+                screen,
+                width: 560.0,
+                reminders: &[],
+                tasks: &[],
+                drawings: false,
+            };
+            let content = Rect::from_min_size(Pos2::ZERO, placed.size).shrink(room);
+            bar.contents(
+                ui,
+                &mut view,
+                content,
+                placed.feed_above,
+                false,
+                &mut hits,
+                &mut Vec::new(),
+            );
+        });
+        (picture, placed.feed_above, hits)
+    }
+
+    #[test]
+    fn a_problem_never_touches_the_row_and_stays_inside_the_window() {
+        let endless = LONG_PROBLEM.repeat(12);
+        for spot in SPOTS {
+            for problem in ["No.", LONG_PROBLEM, &endless] {
+                let mut stage = Stage::new("bar-gap", Shade::Dark);
+                let gap = stage.look.theme.spacing.normal;
+                let (picture, above, hits) = drawn(&mut stage, spot, &mut failed(problem));
+                let (row, bubble) = (hits[0], hits[1]);
+                let apart = if above {
+                    row.top() - bubble.bottom()
+                } else {
+                    bubble.top() - row.bottom()
+                };
+                assert!(apart >= gap - 0.5, "{apart} apart at {spot:?}");
+                let window = Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(picture.width() as f32, picture.height() as f32) / spot.3,
+                );
+                assert!(window.contains_rect(bubble), "{bubble:?} at {spot:?}");
+                if problem == endless {
+                    assert!(bubble.height() >= WORDS_HEIGHT, "{bubble:?} at {spot:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes pictures for a person to check"]
+    fn draw_a_long_problem_for_a_look() {
+        let Some(out) = page_stage::picture_folder() else {
+            return;
+        };
+        if !page_stage::wanted("bar") {
+            return;
+        }
+        let endless = LONG_PROBLEM.repeat(4);
+        for (shade, name, problem) in [
+            (Shade::Dark, "long", LONG_PROBLEM),
+            (Shade::Light, "endless", &endless),
+        ] {
+            for spot in SPOTS {
+                let mut stage = Stage::new("bar-look", shade);
+                let (picture, ..) = drawn(&mut stage, spot, &mut failed(problem));
+                let (height, place, side, _) = spot;
+                picture
+                    .save(out.join(format!("bar-{name}-{side:?}-{height}-{place}.png")))
+                    .expect("the picture is written");
+            }
+        }
     }
 }

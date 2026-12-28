@@ -58,6 +58,7 @@ pub(crate) fn endpoint_for(
         .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
         .collect();
     Endpoint {
+        service: profile.name.clone(),
         base_url,
         key,
         headers,

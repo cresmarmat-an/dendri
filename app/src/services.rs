@@ -24,7 +24,7 @@ use dendri_core::AppPaths;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{ListingStep, Notifier, UiApproval, UiEvent};
+use crate::events::{ListingStep, Notifier, RunProblem, UiApproval, UiEvent};
 use crate::hearing_download::HearingDownload;
 
 /// Worker threads for provider calls and the bridge. Most of the time they sleep on I/O.
@@ -419,14 +419,14 @@ impl Services {
                 Some(result) => result,
                 None => provider.run(request).await,
             }
-            .map_err(|error| error.to_string());
+            .map_err(RunProblem::from);
             /* The run's last events, such as a warning that explains an empty
             reply, must reach the UI before the run is marked finished. */
             let _ = tokio::time::timeout(EVENT_DRAIN, forwarding).await;
             // Nothing outside a run may use Dendri's tools.
             executor.end_run();
-            if let Err(error) = &result {
-                tracing::warn!(%error, "run failed");
+            if let Err(problem) = &result {
+                tracing::warn!(error = %problem.english, "run failed");
             }
             tracing::info!(elapsed_ms = started.elapsed().as_millis(), "run ended");
             notifier.send(UiEvent::RunFinished(result));

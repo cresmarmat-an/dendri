@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::provider::ModelInfo;
+use crate::refusal::Refusal;
 use crate::AgentError;
 
 /// A tool as offered to an API.
@@ -43,6 +44,8 @@ pub enum Turn {
 /// Where and how to reach an API.
 #[derive(Debug, Clone)]
 pub struct Endpoint {
+    /// What the user calls the service, for messages about it.
+    pub service: String,
     pub base_url: String,
     pub key: String,
     /// Extra headers the user set, such as an organization id or a gateway's own key.
@@ -91,6 +94,21 @@ pub struct Completion {
     pub text: String,
     pub calls: Vec<ToolCall>,
     pub usage: Option<crate::usage::Usage>,
+    /** The answer was held to what the user's credits cover and stops at that,
+    so its last words or calls may be half there. */
+    pub cut_short: bool,
+}
+
+impl Completion {
+    /// The answer, unless the user's credits ended it early.
+    pub fn whole(self, endpoint: &Endpoint) -> Result<Self, AgentError> {
+        if self.cut_short {
+            return Err(AgentError::CutShort {
+                service: endpoint.service.clone(),
+            });
+        }
+        Ok(self)
+    }
 }
 
 /// One file under `api_formats/`.
@@ -103,22 +121,29 @@ pub struct ApiFormatEntry {
     pub format: Box<dyn ApiFormat>,
 }
 
-/// Turns a failed response into an error carrying the API's own message.
+/// Most of a refusal written to the log, in characters.
+const LOGGED: usize = 4000;
+
+/// Turns a failed response into a refusal in plain words. The log gets the whole reply.
 pub async fn check(
-    service: &str,
+    endpoint: &Endpoint,
     response: reqwest::Response,
 ) -> Result<reqwest::Response, AgentError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
+    let headers = response.headers().clone();
     let body = response.text().await.unwrap_or_default();
-    let trimmed: String = body.chars().take(500).collect();
-    Err(AgentError::Api {
-        service: service.to_owned(),
-        status: status.as_u16(),
-        body: trimmed,
-    })
+    let service = &endpoint.service;
+    let logged: String = body.chars().take(LOGGED).collect();
+    tracing::warn!(service, %status, body = logged, "the API refused a request");
+    Err(AgentError::Refused(Refusal::read(
+        service,
+        status.as_u16(),
+        &headers,
+        &body,
+    )))
 }
 
 /// Joins a base URL and a path without doubling or dropping slashes.

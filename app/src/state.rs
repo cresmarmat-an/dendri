@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::attachments::Attachment;
-use crate::events::ListingStep;
+use crate::events::{ListingStep, RunProblem};
 use crate::usage::Reported;
 
 /// A provider's live model list.
@@ -350,6 +350,8 @@ pub struct Conversation {
     pub warnings: Vec<String>,
     pub feed: Vec<FeedItem>,
     pub error: Option<String>,
+    /// The run's error in English, for Dendri's voice.
+    pub error_aloud: Option<String>,
     pub approval: Option<PendingApproval>,
     pub outcome: Option<(Outcome, Instant)>,
     /// The last thing Dendri saw, and a count that changes with every new look.
@@ -390,6 +392,7 @@ impl Conversation {
         self.warnings.clear();
         self.feed.clear();
         self.error = None;
+        self.error_aloud = None;
         self.outcome = None;
         self.usage_notice = None;
         self.glimpse = None;
@@ -504,7 +507,7 @@ impl Conversation {
         self.workflow_offer = None;
     }
 
-    pub fn finish(&mut self, result: Result<String, String>) {
+    pub fn finish(&mut self, result: Result<String, RunProblem>) {
         let stopped = self
             .cancel
             .as_ref()
@@ -535,8 +538,9 @@ impl Conversation {
                 }
             }
             Err(_) if stopped => Outcome::Stopped,
-            Err(error) => {
-                self.error = Some(error);
+            Err(problem) => {
+                self.error = Some(problem.shown);
+                self.error_aloud = Some(problem.english);
                 Outcome::Failed
             }
         };
@@ -657,7 +661,10 @@ mod tests {
         conversation.stop();
         assert!(cancel.is_cancelled());
         assert_eq!(answer.try_recv(), Ok(false));
-        conversation.finish(Err("cancelled".into()));
+        conversation.finish(Err(RunProblem {
+            shown: "cancelled".into(),
+            english: "cancelled".into(),
+        }));
         assert!(matches!(conversation.outcome, Some((Outcome::Stopped, _))));
         assert!(conversation.error.is_none());
         assert!(!conversation.is_running());

@@ -28,6 +28,7 @@ pub mod profiles;
 mod prompt;
 pub mod provider;
 pub mod quick;
+mod refusal;
 pub mod settings;
 pub mod tool;
 pub mod usage;

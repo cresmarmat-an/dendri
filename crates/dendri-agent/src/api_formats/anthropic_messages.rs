@@ -14,7 +14,6 @@ use crate::api::{
 use crate::provider::ModelInfo;
 use crate::AgentError;
 
-const SERVICE: &str = "Anthropic API";
 const API_VERSION: &str = "2023-06-01";
 /// Upper bound on reply length per turn; tool calls are short, so this is generous.
 const MAX_TOKENS: u32 = 4096;
@@ -64,11 +63,11 @@ fn messages(transcript: &[Turn]) -> Vec<Value> {
         .collect()
 }
 
-fn parse_reply(body: &Value) -> Result<(String, Vec<ToolCall>), AgentError> {
+fn parse_reply(service: &str, body: &Value) -> Result<(String, Vec<ToolCall>), AgentError> {
     let blocks = body
         .get("content")
         .and_then(Value::as_array)
-        .ok_or_else(|| AgentError::Protocol(format!("{SERVICE} sent no content")))?;
+        .ok_or_else(|| AgentError::Protocol(format!("{service} sent no content")))?;
     let mut text = String::new();
     let mut calls = Vec::new();
     for block in blocks {
@@ -114,7 +113,7 @@ impl ApiFormat for AnthropicMessages {
             .with_user_headers(endpoint)
             .send()
             .await?;
-        let body: Value = check(SERVICE, response).await?.json().await?;
+        let body: Value = check(endpoint, response).await?.json().await?;
         Ok(body
             .get("data")
             .and_then(Value::as_array)
@@ -164,11 +163,16 @@ impl ApiFormat for AnthropicMessages {
             .json(&body)
             .send()
             .await?;
-        let response = check(SERVICE, response).await?;
+        let response = check(endpoint, response).await?;
         let usage = crate::usage::from_anthropic_headers(response.headers());
         let reply: Value = response.json().await?;
-        let (text, calls) = parse_reply(&reply)?;
-        Ok(Completion { text, calls, usage })
+        let (text, calls) = parse_reply(&endpoint.service, &reply)?;
+        Ok(Completion {
+            text,
+            calls,
+            usage,
+            cut_short: false,
+        })
     }
 }
 
@@ -199,7 +203,7 @@ mod tests {
             { "type": "text", "text": "On it." },
             { "type": "tool_use", "id": "u1", "name": "screenshot", "input": {} }
         ] });
-        let (text, calls) = parse_reply(&body).unwrap();
+        let (text, calls) = parse_reply("Anthropic", &body).unwrap();
         assert_eq!(text, "On it.");
         assert_eq!(calls[0].name, "screenshot");
     }

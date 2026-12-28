@@ -125,7 +125,8 @@ impl Provider for Byok {
             format.complete(&self.http, &endpoint, model, "", &[], &transcript),
         )
         .await
-        .map_err(|_| AgentError::Protocol("the API did not answer in time".to_owned()))??;
+        .map_err(|_| AgentError::Protocol("the API did not answer in time".to_owned()))??
+        .whole(&endpoint)?;
         Ok(reply.text.trim().to_owned())
     }
 
@@ -171,16 +172,21 @@ pub(crate) async fn run_tool_loop(
             reply = format.complete(http, endpoint, &request.model, &system, &tools, &transcript) => reply,
             () = request.cancel.cancelled() => break Err(AgentError::Cancelled),
         };
-        let Completion { text, calls, usage } = match reply {
+        let reply = match reply {
             Ok(reply) => reply,
             Err(error) => break Err(error),
         };
-        if let Some(usage) = usage {
-            let _ = request.events.send(RunEvent::Usage(usage));
+        if let Some(usage) = &reply.usage {
+            let _ = request.events.send(RunEvent::Usage(usage.clone()));
         }
-        if !text.trim().is_empty() {
-            let _ = request.events.send(RunEvent::Text(text.clone()));
+        if !reply.text.trim().is_empty() {
+            let _ = request.events.send(RunEvent::Text(reply.text.clone()));
         }
+        // What there is of a cut answer was shown; a call that may be half there never runs.
+        let Completion { text, calls, .. } = match reply.whole(endpoint) {
+            Ok(reply) => reply,
+            Err(error) => break Err(error),
+        };
         if calls.is_empty() {
             break Ok(text);
         }

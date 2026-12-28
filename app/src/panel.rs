@@ -15,7 +15,7 @@ use crate::widgets::{self, Tone};
 /// Height of the bar at the top.
 pub const TITLE_HEIGHT: f32 = 52.0;
 /// Room kept free around a window for the taskbar and screen edges.
-const SCREEN_MARGIN: f32 = 56.0;
+pub const SCREEN_MARGIN: f32 = 56.0;
 
 /// Fills the window with the sky, which drifts unless motion is reduced.
 pub fn backdrop(ui: &Ui, look: &Look) {
