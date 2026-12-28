@@ -403,14 +403,22 @@ fn mascot_color(value: dendri_mascot::Color) -> Color32 {
 
 /// Draws mascot shapes, designed in a `DESIGN_SIZE` square, into `rect`.
 pub fn mascot(painter: &Painter, rect: Rect, shapes: &[MascotShape]) {
+    vector(painter, shapes, &mascot_placement(rect));
+}
+
+/// Where a point of the mascot's design lands when it is drawn into `rect`.
+pub fn mascot_point(rect: Rect, point: Point) -> Pos2 {
+    mascot_placement(rect).to_screen(point)
+}
+
+fn mascot_placement(rect: Rect) -> Placement {
     let scale = rect.width().min(rect.height()) / DESIGN_SIZE;
-    let placement = Placement {
+    Placement {
         origin: rect.center() - Vec2::splat(DESIGN_SIZE * scale / 2.0),
         scale,
         turn: 0.0,
         opacity: 1.0,
-    };
-    vector(painter, shapes, &placement);
+    }
 }
 
 /// Where vector art in design units lands on screen.

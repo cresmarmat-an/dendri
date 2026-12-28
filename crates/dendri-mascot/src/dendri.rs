@@ -5,7 +5,10 @@ use crate::geometry::{cubic, ellipse, Color, GradientStop, Paint, Point, Shape};
 /// Side of the square the mascot is designed in. Renderers scale from here.
 pub const DESIGN_SIZE: f32 = 256.0;
 
-const BODY_CENTER: Point = Point::new(128.0, 160.0);
+/** The middle of Dendri's round body. It sits lower than the middle of the
+design square, which also holds the antenna, so what stands beside Dendri
+lines up with this point. */
+pub const BODY_CENTER: Point = Point::new(128.0, 160.0);
 const BODY_RADIUS_X: f32 = 62.0;
 const BODY_RADIUS_Y: f32 = 57.0;
 // How much wider the body is at the bottom than at the top, like a soft gumdrop pear.

@@ -349,8 +349,9 @@ impl PromptBar {
 }
 
 /** The bar's window: as wide as the setting, tall enough for the row and a full
-feed, beside Dendri, growing down from the row or up from it, whichever side
-of the screen has more room. It only moves when Dendri does. */
+feed, beside Dendri with the row level with the middle of its body, growing
+down from the row or up from it, whichever side of the screen has more room.
+It only moves when Dendri does. */
 fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f32) -> Placement {
     let width = bar_width + room * 2.0;
     let x = match side {
@@ -358,8 +359,8 @@ fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f
         DockSide::Left => anchor.right() + GAP - room,
     };
     let x = x.clamp(-room, (screen.x - width + room).max(-room));
-    let row_top =
-        (anchor.center().y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
+    let body = paint::mascot_point(anchor, dendri_mascot::BODY_CENTER);
+    let row_top = (body.y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
     let wanted = ROW_HEIGHT + FEED_ROOM;
     let below = screen.y - row_top;
     let above = row_top + ROW_HEIGHT;
@@ -516,6 +517,8 @@ fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dock::Dock;
+    use crate::ui_settings::UiSettings;
 
     const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
     const ROOM: f32 = 20.0;
@@ -539,16 +542,37 @@ mod tests {
     }
 
     #[test]
-    fn the_row_lines_up_with_dendri_either_way() {
-        for y in [200.0, 1000.0] {
-            let placed = at(y);
-            let row_top = if placed.feed_above {
-                placed.position.y + placed.size.y - ROOM - ROW_HEIGHT
-            } else {
-                placed.position.y + ROOM
-            };
-            assert!((row_top + ROW_HEIGHT / 2.0 - y).abs() <= 1.0);
+    fn the_row_is_level_with_dendris_body_at_every_size_and_place() {
+        let mut stacked = [false; 2];
+        for dock_side in [DockSide::Left, DockSide::Right] {
+            for mascot_size in [48.0, 84.0, 113.0, 160.0] {
+                for dock_y in [0.0, 0.3, 0.62, 0.95, 1.0] {
+                    let settings = UiSettings {
+                        dock_side,
+                        mascot_size,
+                        dock_y,
+                        ..UiSettings::default()
+                    };
+                    let anchor = Dock::new(&settings).window_rect(&settings);
+                    let placed = placement(anchor, dock_side, SCREEN, 560.0, ROOM);
+                    let row_top = if placed.feed_above {
+                        placed.position.y + placed.size.y - ROOM - ROW_HEIGHT
+                    } else {
+                        placed.position.y + ROOM
+                    };
+                    let body = anchor.top()
+                        + anchor.height() * dendri_mascot::BODY_CENTER.y
+                            / dendri_mascot::DESIGN_SIZE;
+                    let off = row_top + ROW_HEIGHT / 2.0 - body;
+                    assert!(
+                        off.abs() <= 1.0,
+                        "{dock_side:?}, size {mascot_size}, at {dock_y}: the row is off by {off}"
+                    );
+                    stacked[usize::from(placed.feed_above)] = true;
+                }
+            }
         }
+        assert_eq!(stacked, [true, true], "both ways of stacking were tried");
     }
 
     #[test]

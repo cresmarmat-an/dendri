@@ -10,6 +10,7 @@
 - Diagrams: words inside shapes, cylinders and clouds, and arrows and connectors that join shapes, buttons and places. A line follows what it joins when you move or resize it, and goes when that is erased.
 - Drawings can be turned, grouped to change or erase them together, and made to pulse for a few seconds. "Bring the drawings back" returns what was erased or left last.
 - Circles no longer show two darker dots where their line closes, and the ends of lines no longer have a darker edge.
+- The text field and the buttons beside Dendri are level with its round body, at every size and on both sides of the screen. They used to line up with the middle of Dendri's window, which also holds the antenna, so they sat too high.
 
 ## 0.1.2
 
