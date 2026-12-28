@@ -469,3 +469,7 @@ first.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+Dendri's text is set in [Urbanist](https://github.com/coreyhu/Urbanist) by Corey Hu, under the SIL
+Open Font License 1.1. Code is set in Hack, and Ubuntu Light fills in Greek and Cyrillic. Their
+licenses are in [licenses](licenses) and ship with every download.

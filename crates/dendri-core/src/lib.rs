@@ -10,4 +10,4 @@ pub mod theme;
 
 pub use paths::{home_dir, in_package, AppPaths};
 pub use settings::{SettingsError, SettingsSection, SettingsStore};
-pub use theme::{MascotColors, Rgba, Shade, Theme, ThemeError};
+pub use theme::{MascotColors, Rgba, Shade, Theme, ThemeError, TypeScale};

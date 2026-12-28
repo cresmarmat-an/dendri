@@ -17,6 +17,7 @@ mod drawing_layer;
 mod edge_mask;
 mod events;
 mod feed;
+mod fonts;
 mod hearing_download;
 mod hotkeys;
 mod icon;

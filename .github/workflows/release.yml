@@ -39,8 +39,9 @@ jobs:
           Copy-Item target/x86_64-pc-windows-msvc/release/dendri.exe dist/
           Copy-Item target/x86_64-pc-windows-msvc/release/dendri-bridge.exe dist/
           Copy-Item -Recurse target/voice dist/voice
-          Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe, dist/voice -DestinationPath dist/dendri-windows-x64.zip
-          Remove-Item -Recurse dist/dendri.exe, dist/dendri-bridge.exe, dist/voice
+          Copy-Item -Recurse licenses dist/licenses
+          Compress-Archive -Path dist/dendri.exe, dist/dendri-bridge.exe, dist/voice, dist/licenses -DestinationPath dist/dendri-windows-x64.zip
+          Remove-Item -Recurse dist/dendri.exe, dist/dendri-bridge.exe, dist/voice, dist/licenses
 
       # Whisper small is too large for the zip; Dendri downloads it from the release on request.
       - name: Add the larger recognizer

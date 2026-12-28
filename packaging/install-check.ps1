@@ -20,7 +20,7 @@ function Assert([bool]$holds, [string]$what) {
 
 New-Item -ItemType Directory -Force $release | Out-Null
 $built = "target/$Target/release"
-Compress-Archive -Force -CompressionLevel Fastest -Path "$built/dendri.exe", "$built/dendri-bridge.exe", $VoiceDir -DestinationPath $zip
+Compress-Archive -Force -CompressionLevel Fastest -Path "$built/dendri.exe", "$built/dendri-bridge.exe", $VoiceDir, "licenses" -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 
 # Windows PowerShell, which every Windows has, and not the newer one this check runs in.
@@ -32,7 +32,7 @@ Assert (-not (Test-Path $folder)) "nothing is installed then"
 
 Set-Content $sums "$hash  dendri-windows-x64.zip"
 Assert ((Install) -eq 0) "the release installs"
-foreach ($part in "dendri.exe", "dendri-bridge.exe", "voice\voice.toml", "uninstall.ps1") {
+foreach ($part in "dendri.exe", "dendri-bridge.exe", "voice\voice.toml", "licenses\Urbanist.txt", "uninstall.ps1") {
     Assert (Test-Path (Join-Path $folder $part)) "$part is in place"
 }
 Assert (Test-Path $shortcut) "Dendri is in the Start menu"

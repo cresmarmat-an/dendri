@@ -377,7 +377,7 @@ fn nav_row(
 /// One search result: the setting, then its page and explanation. Returns whether it was clicked.
 fn result_row(ui: &mut Ui, look: &Look, entry: &Entry, page_title: &str) -> bool {
     let card = widgets::card(ui, look, |ui| {
-        ui.label(RichText::new(&entry.title).color(look.ink()).strong());
+        ui.label(look.strong(&entry.title));
         let place = if entry.detail.is_empty() {
             page_title.to_owned()
         } else {

@@ -166,6 +166,10 @@ pub struct TypeScale {
     pub body: f32,
     pub title: f32,
     pub display: f32,
+    /// How heavy each kind of text is, from 100 (thin) to 900 (black).
+    pub weight: f32,
+    pub strong_weight: f32,
+    pub heading_weight: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -47,11 +47,16 @@ slow = 0.45
 hover_lift = 2.0
 press_sink = 1.0
 
+# Sizes in points, then how heavy the letters are, from 100 (thin) to 900
+# (black): running text, names of settings, and titles.
 [type]
 small = 12.0
 body = 14.0
 title = 17.0
 display = 22.0
+weight = 500.0
+strong_weight = 600.0
+heading_weight = 700.0
 
 [spacing]
 tight = 6.0

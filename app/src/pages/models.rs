@@ -191,7 +191,7 @@ fn usage_limits(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui.add_space(look.theme.spacing.normal);
             let reported = page.catalog.usage.get(&entry.id);
             let checking = page.catalog.checking.contains(&entry.id);
-            ui.label(egui::RichText::new(&entry.name).color(look.ink()).strong());
+            ui.label(look.strong(&entry.name));
             widgets::caption(
                 ui,
                 look,

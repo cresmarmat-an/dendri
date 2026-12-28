@@ -7,6 +7,7 @@ use dendri_core::i18n::t;
 use dendri_mascot::{Mood, Point, Pose};
 use egui::{Pos2, Rect, Sense, Ui, UiBuilder, Vec2, ViewportCommand};
 
+use crate::fonts;
 use crate::look::{color, Look};
 use crate::paint;
 use crate::widgets::{self, Tone};
@@ -61,7 +62,7 @@ pub fn title_bar(ui: &mut Ui, look: &Look, rect: Rect, title: &str) -> bool {
         Pos2::new(mascot.right() + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         title,
-        egui::FontId::proportional(look.theme.type_scale.title),
+        egui::FontId::new(look.theme.type_scale.title, fonts::heading()),
         look.ink(),
     );
     let close_area = Rect::from_center_size(

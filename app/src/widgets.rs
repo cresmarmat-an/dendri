@@ -827,12 +827,7 @@ pub fn text_field(ui: &mut Ui, look: &Look, edit: egui::TextEdit<'_>) -> Respons
 pub fn heading<'a>(ui: &mut Ui, look: &Look, text: impl Into<Words<'a>>) {
     let text = text.into();
     let background = ui.painter().add(Shape::Noop);
-    let response = ui.label(
-        egui::RichText::new(text.shown())
-            .size(look.theme.type_scale.title)
-            .strong()
-            .color(look.ink()),
-    );
+    let response = ui.label(look.heading(text.shown(), look.theme.type_scale.title));
     let glow = settings_search::note(ui, &text, &"".into(), response.rect);
     found_glow(ui, look, background, response.rect, glow);
 }
@@ -891,14 +886,11 @@ pub fn fold<R>(
             let (space, _) = ui.allocate_exact_size(chevron_size, Sense::hover());
             let mut title_top = space.top();
             let words = ui.vertical(|ui| {
-                let text = egui::RichText::new(title.shown())
-                    .size(title_size)
-                    .color(look.ink());
                 title_top = ui
                     .add(
                         egui::Label::new(match kind {
-                            FoldKind::Section => text.strong(),
-                            FoldKind::List => text,
+                            FoldKind::Section => look.heading(title.shown(), title_size),
+                            FoldKind::List => look.strong(title.shown()).size(title_size),
                         })
                         .wrap(),
                     )
@@ -1041,11 +1033,7 @@ pub fn setting_row<'a, R>(
     let needed: f32 = ui.data(|data| data.get_temp(width_id)).unwrap_or(0.0);
     let control_width = ui.available_width() * CONTROL_SHARE;
     let words = |ui: &mut Ui| {
-        ui.label(
-            egui::RichText::new(title.shown())
-                .color(look.ink())
-                .strong(),
-        );
+        ui.label(look.strong(title.shown()));
         if !detail.is_empty() {
             ui.label(
                 egui::RichText::new(detail.shown())
@@ -1093,11 +1081,7 @@ pub fn fact<'a>(
     ui.add_space(look.theme.spacing.tight);
     let background = ui.painter().add(Shape::Noop);
     let row = ui.vertical(|ui| {
-        ui.label(
-            egui::RichText::new(title.shown())
-                .color(look.ink())
-                .strong(),
-        );
+        ui.label(look.strong(title.shown()));
         ui.label(
             egui::RichText::new(detail.shown())
                 .size(look.theme.type_scale.small + 0.5)
@@ -1138,12 +1122,7 @@ pub fn choice_card(
             icon::paint(ui.painter(), icon_id, &frame);
             ui.add_space(look.theme.spacing.normal);
             ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(t(title))
-                        .size(look.theme.type_scale.title)
-                        .color(look.ink())
-                        .strong(),
-                );
+                ui.label(look.heading(t(title), look.theme.type_scale.title));
                 caption(ui, look, detail);
             });
         });

@@ -40,7 +40,7 @@ pub fn show(ui: &mut Ui, look: &Look, voices: &[VoiceInfo], chosen: &str) -> Opt
     let gap = look.theme.spacing.normal;
     for group in grouped(voices) {
         ui.add_space(gap);
-        ui.label(RichText::new(t(group.name)).color(look.ink()).strong());
+        ui.label(look.strong(t(group.name)));
         ui.add_space(look.theme.spacing.tight);
         let width = ui.available_width();
         let columns = (((width + gap) / (TILE_WIDTH + gap)) as usize).clamp(1, MOST_COLUMNS);
@@ -114,7 +114,7 @@ fn tile(ui: &mut Ui, look: &Look, voice: &VoiceInfo, size: Vec2, chosen: bool) -
         let scale = &look.theme.type_scale;
         let text = (scale.body + scale.small) * LINE_HEIGHT;
         ui.add_space(((ui.available_height() - text) / 2.0).max(0.0));
-        let name = RichText::new(&voice.name).color(look.ink()).strong();
+        let name = look.strong(&voice.name);
         ui.add(egui::Label::new(name).truncate().selectable(false));
         // What a Windows voice has here is its language's code, the same in every language.
         let about = if voice.built_in() {

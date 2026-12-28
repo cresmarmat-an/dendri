@@ -9,8 +9,7 @@ use dendri_agent::{ControlMode, ControlSettings};
 use dendri_core::i18n::t;
 use dendri_core::tr;
 use egui::{
-    Align, Layout, Pos2, Rect, RichText, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportCommand,
-    ViewportId,
+    Align, Layout, Pos2, Rect, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
 };
 
 use crate::look::{color, Look};
@@ -153,12 +152,7 @@ impl WelcomeWindow {
                     Align::Min
                 };
                 ui.with_layout(Layout::top_down(align), |ui| {
-                    ui.label(
-                        RichText::new(t(step.title))
-                            .size(look.theme.type_scale.display)
-                            .strong()
-                            .color(look.ink()),
-                    );
+                    ui.label(look.heading(t(step.title), look.theme.type_scale.display));
                     widgets::caption(ui, look, step.detail);
                 });
                 ui.add_space(look.theme.spacing.loose);

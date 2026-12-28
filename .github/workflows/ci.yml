@@ -129,4 +129,5 @@ jobs:
             target/x86_64-pc-windows-msvc/release/dendri.exe
             target/x86_64-pc-windows-msvc/release/dendri-bridge.exe
             dist/*.msix
+            licenses
           if-no-files-found: error

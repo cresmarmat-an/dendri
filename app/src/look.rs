@@ -1,5 +1,7 @@
 use dendri_core::{Rgba, Shade, Theme};
-use egui::{Color32, CornerRadius, FontFamily, FontId, Id, Stroke, TextStyle, Vec2};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Id, RichText, Stroke, TextStyle, Vec2};
+
+use crate::fonts;
 
 /// Longest frame a spring steps over at once, so a stall does not make it jump.
 const MAX_FRAME_STEP: f32 = 1.0 / 20.0;
@@ -112,6 +114,21 @@ impl Look {
 
     pub fn ink_faint(&self) -> Color32 {
         color(self.theme.palette.ink_faint)
+    }
+
+    /// Words that stand out in running text, such as the name of a setting.
+    pub fn strong(&self, words: impl Into<String>) -> RichText {
+        RichText::new(words)
+            .family(fonts::strong())
+            .color(self.ink())
+    }
+
+    /// The title of a card or a window, `size` points tall.
+    pub fn heading(&self, words: impl Into<String>, size: f32) -> RichText {
+        RichText::new(words)
+            .family(fonts::heading())
+            .size(size)
+            .color(self.ink())
     }
 
     pub fn accent(&self) -> Color32 {
@@ -227,6 +244,7 @@ impl Look {
         ctx.set_visuals(visuals);
 
         let scale = &self.theme.type_scale;
+        fonts::install(ctx, scale);
         let spacing = &self.theme.spacing;
         ctx.all_styles_mut(|style| {
             style.text_styles = [
@@ -244,7 +262,7 @@ impl Look {
                 ),
                 (
                     TextStyle::Heading,
-                    FontId::new(scale.display, FontFamily::Proportional),
+                    FontId::new(scale.display, fonts::heading()),
                 ),
                 (
                     TextStyle::Monospace,

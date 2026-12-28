@@ -138,6 +138,8 @@ if (-not (Test-Path (Join-Path $Voice "voice.toml"))) {
     throw "Dendri's voice is missing from $Voice. Run: python tools/voice/fetch.py --into $VoiceDir"
 }
 Copy-Item -Recurse $Voice (Join-Path $Stage "voice")
+# The licenses of the fonts inside dendri.exe, which must travel with them.
+Copy-Item -Recurse (Join-Path $Root "licenses") (Join-Path $Stage "licenses")
 
 $manifest = Get-Content (Join-Path $PackagingDir "AppxManifest.xml") -Raw
 foreach ($key in $Values.Keys) {

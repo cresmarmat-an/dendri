@@ -220,11 +220,7 @@ fn provider_header(ui: &mut Ui, look: &Look, entry: &ProviderEntry) {
         Some(ProviderStatus::NeedsSetup { detail }) => (color(palette.warning), Some(detail)),
         Some(ProviderStatus::Missing { detail }) => (color(palette.ink_faint), Some(detail)),
     };
-    widgets::status_line(
-        ui,
-        tint,
-        RichText::new(&entry.name).strong().color(look.ink()),
-    );
+    widgets::status_line(ui, tint, look.strong(&entry.name));
     let Some(detail) = detail else {
         return;
     };

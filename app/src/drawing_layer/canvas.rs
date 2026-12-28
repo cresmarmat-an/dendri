@@ -713,6 +713,7 @@ mod tests {
     /// Draws items over `background` and returns the picture.
     fn picture(items: &[Item], background: [u8; 4]) -> image::RgbaImage {
         let ctx = egui::Context::default();
+        crate::look::Look::built_in(dendri_core::Shade::Light).apply(&ctx);
         let mut renderer = crate::software_render::SoftwareRenderer::default();
         let mut textures = Textures::default();
         let input = || egui::RawInput {

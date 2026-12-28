@@ -430,7 +430,7 @@ impl Feed<'_, '_> {
         let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
             widgets::caption(ui, look, "Dendri wants to");
             ui.add(
-                egui::Label::new(RichText::new(question).color(look.ink()).strong())
+                egui::Label::new(look.strong(question))
                     .wrap()
                     .halign(Align::LEFT),
             );
@@ -536,7 +536,7 @@ impl Feed<'_, '_> {
         let bubble = widgets::bubble(ui, look, BubbleTint::Ask, appear, self.width, |ui| {
             icon_line(ui, look, icon_id, look.accent(), 1.0, title);
             ui.add(
-                egui::Label::new(RichText::new(text).color(look.ink()).strong())
+                egui::Label::new(look.strong(text))
                     .wrap()
                     .halign(Align::LEFT),
             );

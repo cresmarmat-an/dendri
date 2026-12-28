@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A new font: everything Dendri writes, in every window and in its drawings, is in Urbanist, medium for text and bolder for names and titles. It is built in, so there is nothing to install. `weight`, `strong_weight` and `heading_weight` in `theme.toml` change how heavy it is.
+- The peso sign, emoji and other alphabets, such as Chinese, Japanese, Korean and Arabic, show in answers instead of empty boxes. What Dendri's fonts lack comes from Windows.
 - What Dendri draws can always be cleared, without the AI: with the usage limit reached, no internet or a task still running. While something is drawn, an eraser sits on Dendri and **Clear the drawings** shows in the prompt bar. `Ctrl+Alt+Backspace` clears them from any app, and `Esc` twice or the stop shortcut now stops Dendri and clears its drawings in one go; before, the first time only stopped it. "Remove the drawings", "clear the screen", "erase it" and "erase the arrow" no longer go to the AI, even while it works.
 - When a task fails, such as at the usage limit, what it drew leaves by itself after the usual time, even if it was meant to stay.
 - New drawing tools for explaining: a spotlight that dims everything else, a marker pen, numbered steps that count by themselves, part of the screen shown larger, brackets, and lines that measure in pixels.

@@ -2,7 +2,7 @@
 use dendri_core::i18n::t;
 use dendri_core::tr;
 use dendri_desktop::speaker::VoiceInfo;
-use egui::{RichText, Slider, Ui};
+use egui::{Slider, Ui};
 
 use crate::hearing_download::HearingState;
 use crate::narrator::{SpeakReplies, SpeechSettings, RATE_RANGE};
@@ -169,7 +169,7 @@ fn voice_choice(
         "Voices that come with Windows. More can be added in Windows' speech settings."
     };
     widgets::setting_row(ui, look, "Voice", help, |ui| {
-        ui.label(RichText::new(name).color(look.ink()).strong());
+        ui.label(look.strong(name));
     });
     match voice_list::show(ui, look, installed, chosen) {
         Some(Picked::Chosen(id)) => {

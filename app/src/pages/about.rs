@@ -63,7 +63,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ("Logs", paths.log_dir()),
         ] {
             ui.add_space(look.theme.spacing.tight);
-            ui.label(RichText::new(t(label)).strong().color(look.ink()));
+            ui.label(look.strong(t(label)));
             widgets::path_row(ui, look, &path.display().to_string());
         }
     });
