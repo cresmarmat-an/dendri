@@ -10,9 +10,12 @@
 */
 
 mod canvas;
+mod inside;
 #[cfg(all(test, windows))]
 mod live_check;
 mod reveal;
+mod spotlight;
+mod zoom;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +27,7 @@ use egui::{Color32, ViewportId};
 
 use crate::look::{self, Look};
 use crate::overlay;
+use crate::prompt_bar;
 use crate::ui_settings::UiSettings;
 use canvas::{Canvas, Defaults, Item, Textures};
 use reveal::{Manner, Reveal};
@@ -32,6 +36,13 @@ pub use reveal::Pen;
 
 /// Longest a changing display setup goes unnoticed while drawings show.
 const DISPLAYS_CHECKED: Duration = Duration::from_secs(5);
+
+/// How long a drawing that catches the eye goes on doing so, and how long each ring takes.
+const PULSES_FOR: Duration = Duration::from_secs(6);
+const PULSE_EVERY: Duration = Duration::from_millis(1_200);
+
+/// Windows that no drawing covers or darkens, so what clears the drawings stays in plain sight.
+const IN_FRONT: [&str; 2] = [crate::WINDOW_TITLE, prompt_bar::TITLE];
 
 /// What one window shows, shared with its paint callback.
 struct Sheet {
@@ -110,9 +121,12 @@ impl DrawingLayer {
                 opacity: shown
                     .leaving
                     .map_or(1.0, |at| 1.0 - share_of(now, at, fade)),
+                pulse: pulse_of(shown, now).filter(|_| !look.reduce_motion),
             })
             .collect();
-        let moving = pen.is_some() || shown.iter().any(|shown| shown.leaving.is_some());
+        let moving = pen.is_some()
+            || shown.iter().any(|shown| shown.leaving.is_some())
+            || items.iter().any(|item| item.pulse.is_some());
         self.paint(ctx, &items, &defaults(look, view.settings));
         if moving {
             ctx.request_repaint();
@@ -137,7 +151,7 @@ impl DrawingLayer {
             .filter(|shown| !shown.drawing.keep && shown.leaving.is_none())
             .map(|shown| Watched {
                 id: shown.drawing.id,
-                area: rect_of(shown.drawing.bounds()),
+                area: rect_of(shown.drawing.footprint()),
             })
             .collect();
         if list.is_empty() {
@@ -187,7 +201,7 @@ impl DrawingLayer {
         for (index, sheet) in self.sheets.iter().enumerate() {
             let here: Vec<Item> = items
                 .iter()
-                .filter(|item| touches(rect_of(item.drawing.bounds()), sheet.area))
+                .filter(|item| touches(rect_of(item.drawing.footprint()), sheet.area))
                 .cloned()
                 .collect();
             if here.is_empty() {
@@ -208,7 +222,7 @@ impl DrawingLayer {
             let area = sheet.area;
             ctx.show_viewport_deferred(id, builder, move |ui, _class| {
                 let ctx = ui.ctx().clone();
-                if !overlay::covers(&ctx, &title, area) {
+                if !overlay::covers(&ctx, &title, area, &IN_FRONT) {
                     // Not over its display yet; the next frame finds it there.
                     ctx.request_repaint();
                     return;
@@ -262,6 +276,13 @@ fn share_of(now: Instant, since: Instant, whole: Duration) -> f32 {
         return 1.0;
     }
     (now.saturating_duration_since(since).as_secs_f32() / whole.as_secs_f32()).min(1.0)
+}
+
+/// How far the ring of a drawing's pulse has traveled, 0 to 1, while it pulses.
+fn pulse_of(shown: &Shown, now: Instant) -> Option<f32> {
+    let age = now.saturating_duration_since(shown.since);
+    (shown.drawing.style.pulse && age < PULSES_FOR)
+        .then(|| (age.as_secs_f32() / PULSE_EVERY.as_secs_f32()).fract())
 }
 
 /// Time until the first drawing leaves by itself; nothing when all are kept.

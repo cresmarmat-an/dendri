@@ -35,7 +35,7 @@ use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
 
 /// The window's title. Nothing shows it; the app finds the window by it.
-const TITLE: &str = "Dendri prompt bar";
+pub const TITLE: &str = "Dendri prompt bar";
 /// Space between Dendri and the bar.
 const GAP: f32 = 2.0;
 /// Height of the row with one line of text; every button in it is this tall.
@@ -73,6 +73,8 @@ pub enum PromptAction {
     Suggested(&'static Suggestion),
     /// Answers a reminder or a scheduled task.
     Answered(AlertAnswer),
+    /// Takes everything Dendri drew off the screen.
+    ClearDrawings,
 }
 
 /// What the bar shows this frame.
@@ -98,6 +100,8 @@ pub struct PromptView<'a> {
     /// Reminders ringing and scheduled tasks waiting for a yes.
     pub reminders: &'a [Reminder],
     pub tasks: &'a [Due],
+    /// Something Dendri drew is on the screen.
+    pub drawings: bool,
 }
 
 #[derive(Default)]
@@ -292,6 +296,7 @@ impl PromptBar {
             speech: view.speech,
             reminders: view.reminders,
             tasks: view.tasks,
+            drawings: view.drawings,
             above,
         };
         let feed = &mut self.feed;

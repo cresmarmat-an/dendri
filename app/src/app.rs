@@ -416,7 +416,8 @@ impl DendriApp {
                     self.prompt.toggle();
                     self.dock.wake();
                 }
-                (Some(HotkeyAction::Stop), true) => self.stop_run(),
+                (Some(HotkeyAction::Stop), true) => self.stop_and_clear(),
+                (Some(HotkeyAction::Clear), true) => self.clear_drawings(),
                 (Some(HotkeyAction::Voice), true) => self.listen(Talk::Held),
                 (Some(HotkeyAction::Voice), false) => self.voice.finish(&mut self.conversation),
                 (Some(HotkeyAction::Selection), true) => {
@@ -436,7 +437,7 @@ impl DendriApp {
                 self.prompt.show_bar();
                 self.dock.wake();
             }
-            UiEvent::EscapeTwice => self.stop_run(),
+            UiEvent::EscapeTwice => self.stop_and_clear(),
             UiEvent::Heard { session, heard } => self.heard(session, heard),
             UiEvent::Woke { watch, result } => {
                 if self.voice.woke(watch, result, &mut self.conversation) {
@@ -447,18 +448,46 @@ impl DendriApp {
         }
     }
 
+    /** What Esc twice and the stop shortcut do: Dendri stops and the screen is
+    clear again, all with one press, whatever it was doing. */
+    fn stop_and_clear(&mut self) {
+        self.stop_run();
+        self.clear_drawings();
+    }
+
+    /// Takes everything Dendri drew off the screen. Needs no model, so it always works.
+    fn clear_drawings(&mut self) {
+        let count = self.services.board().erase_all(Instant::now());
+        if count > 0 {
+            tracing::info!(count, "the user cleared the drawings");
+        }
+    }
+
+    /** Carries out a request that is only about the drawings, such as "clear
+    the drawings" or "erase the arrow", without a model or a run, so it works
+    during a task, with the usage limit reached and with no model at all. */
+    fn obey_about_drawings(&mut self, words: &str) -> bool {
+        let Some(answer) = self.services.board().obey(words, Instant::now()) else {
+            return false;
+        };
+        tracing::info!("a request about the drawings was carried out without the model");
+        // While a run works, the drawings leaving is answer enough; its own words stay.
+        if !self.conversation.is_running() {
+            self.conversation.answer(t(answer));
+            // Dendri's voice speaks English.
+            self.announce(answer);
+        }
+        true
+    }
+
     /** Stops the run, any listening and any speech, so nothing said mid-sentence
-    starts it again and Dendri goes quiet at once. With nothing going on, it
-    clears what Dendri drew on the screen instead. */
+    starts it again and Dendri goes quiet at once. What it drew stays, because
+    the user may be reaching for what an arrow points at. */
     fn stop_run(&mut self) {
-        let busy = self.conversation.is_running() || self.narrator.is_speaking();
         self.mouse_watch = None;
         self.voice.cancel(&mut self.conversation);
         self.conversation.stop();
         self.narrator.stop();
-        if !busy {
-            self.services.board().erase_all(Instant::now());
-        }
     }
 
     /// Puts heard words in the draft, and into a run when they should go there now.
@@ -507,7 +536,9 @@ impl DendriApp {
                         self.stop_run();
                     }
                     Spoken::Words(words) => {
-                        self.services.hear_more(&words);
+                        if !self.obey_about_drawings(&words) {
+                            self.services.hear_more(&words);
+                        }
                         self.conversation.draft.clear();
                         self.voice.handed(true);
                     }
@@ -586,6 +617,12 @@ impl DendriApp {
             self.announce(&line);
         }
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
+        if matches!(self.conversation.outcome, Some((Outcome::Failed, _))) {
+            // With the usage limit reached or the connection lost, the model cannot tidy up.
+            self.services
+                .board()
+                .let_go_since(self.run_started.1, Instant::now());
+        }
         self.reply_due = self.spoken && !stopped;
         self.offer_workflow();
         self.remember_turn();
@@ -843,6 +880,10 @@ impl DendriApp {
         if words.is_empty() {
             return;
         }
+        if self.conversation.attachments.is_empty() && self.obey_about_drawings(&words) {
+            self.conversation.draft.clear();
+            return;
+        }
         let attached = &self.conversation.attachments;
         let task = Task {
             prompt: attachments::with_request(&words, attached),
@@ -872,6 +913,9 @@ impl DendriApp {
 
     /// Starts a run with `task`, and returns whether it started.
     fn start(&mut self, task: Task) -> bool {
+        if self.obey_about_drawings(&task.prompt) {
+            return true;
+        }
         if self.agent.provider.is_empty() || self.agent.model.is_empty() {
             self.conversation.error = Some("Choose a model in Settings > Models first.".into());
             return false;
@@ -1387,6 +1431,7 @@ impl DendriApp {
                     }
                 }
                 PromptAction::Answered(answer) => self.answered(answer),
+                PromptAction::ClearDrawings => self.clear_drawings(),
             }
         }
     }
@@ -1455,6 +1500,7 @@ impl eframe::App for DendriApp {
             self.drawings.is_open(),
         );
 
+        let drawings = self.services.board().any_shown();
         let view = DockView {
             look: &self.look,
             settings: &self.ui_settings,
@@ -1462,11 +1508,13 @@ impl eframe::App for DendriApp {
             prompt_open: self.prompt.open,
             mode: self.control.mode,
             speaking: self.narrator.is_audible(),
+            drawings,
         };
         let (action, moved) = self.dock.show(ui, &view);
         match action {
             Some(DockAction::TogglePrompt) => self.prompt.toggle(),
             Some(DockAction::OpenSettings) => self.settings_window.show_window(),
+            Some(DockAction::ClearDrawings) => self.clear_drawings(),
             Some(DockAction::Attach(files)) => self.attach(files),
             None => {}
         }
@@ -1492,6 +1540,7 @@ impl eframe::App for DendriApp {
             width: self.ui_settings.prompt_width,
             reminders: &self.ringing,
             tasks: &tasks,
+            drawings,
         };
         let actions = self.prompt.show(&ctx, prompt_view);
         self.handle_prompt(actions);

@@ -243,7 +243,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
                 ui,
                 look,
                 "Keep drawings on screen",
-                "How long something Dendri draws stays. Say \"leave it there\" to keep one until you say \"erase it\" or press Esc twice.",
+                "How long something Dendri draws stays. Say \"leave it there\" to keep one until you clear it: click the eraser on Dendri, press Esc twice or say \"erase it\".",
                 |ui| {
                     ui.add(
                         Slider::new(&mut ui_settings.highlight_secs, 2.0..=30.0)

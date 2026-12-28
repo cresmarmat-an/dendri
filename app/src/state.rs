@@ -496,6 +496,14 @@ impl Conversation {
         }
     }
 
+    /// Shows something Dendri did itself, without a run, in place of the last run's words.
+    pub fn answer(&mut self, text: &str) {
+        self.feed = vec![FeedItem::Said(text.to_owned())];
+        text.clone_into(&mut self.reply);
+        self.offers_copy = false;
+        self.workflow_offer = None;
+    }
+
     pub fn finish(&mut self, result: Result<String, String>) {
         let stopped = self
             .cancel

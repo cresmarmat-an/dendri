@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use dendri_agent::ControlMode;
+use dendri_core::i18n::t;
 use dendri_mascot::{Mood, Point, Pose};
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand};
 
@@ -44,12 +45,16 @@ const MIC_BADGE: f32 = 0.26;
 const MIC_BADGE_INSET: f32 = 0.2;
 /// How far down the window the mic badge's center sits.
 const MIC_BADGE_DOWN: f32 = 0.8;
+/// How far down the window the eraser's center sits, above the mic badge.
+const ERASER_DOWN: f32 = 0.2;
 
 /// What the user did to Dendri.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DockAction {
     TogglePrompt,
     OpenSettings,
+    /// Pressed the eraser that shows while something is drawn.
+    ClearDrawings,
     /// Dropped files on it.
     Attach(Vec<PathBuf>),
 }
@@ -69,6 +74,8 @@ pub struct DockView<'a> {
     pub mode: ControlMode,
     /// Dendri is reading a reply aloud, so it comes out of the edge and talks.
     pub speaking: bool,
+    /// Something Dendri drew is on the screen, so it holds an eraser to clear it.
+    pub drawings: bool,
 }
 
 pub struct Dock {
@@ -194,7 +201,15 @@ impl Dock {
         if !dropped.is_empty() {
             action = Some(DockAction::Attach(dropped));
         } else if response.clicked() {
-            action = Some(DockAction::TogglePrompt);
+            let on_eraser = view.drawings
+                && response
+                    .interact_pointer_pos()
+                    .is_some_and(|pointer| badge_rect(view, window, ERASER_DOWN).contains(pointer));
+            action = Some(if on_eraser {
+                DockAction::ClearDrawings
+            } else {
+                DockAction::TogglePrompt
+            });
         } else if response.secondary_clicked() {
             action = Some(DockAction::OpenSettings);
         }
@@ -396,6 +411,7 @@ impl Dock {
         let shapes = dendri_mascot::draw(&pose, &palette);
         paint::mascot(painter, window, &shapes);
         mic_badge(ui, view, window);
+        eraser_badge(ui, view, window, response);
     }
 }
 
@@ -426,13 +442,6 @@ fn mic_badge(ui: &Ui, view: &DockView<'_>, window: Rect) {
     if !voice.mic_open() {
         return;
     }
-    let size = window.width() * MIC_BADGE;
-    let inset = window.width() * MIC_BADGE_INSET;
-    let x = match view.settings.dock_side {
-        DockSide::Left => window.right() - inset,
-        DockSide::Right => window.left() + inset,
-    };
-    let center = Pos2::new(x, window.top() + window.height() * MIC_BADGE_DOWN);
     let live = if voice.is_listening() {
         crate::prompt_bar::mic_rings(view.conversation.mic_level)
     } else {
@@ -442,9 +451,37 @@ fn mic_badge(ui: &Ui, view: &DockView<'_>, window: Rect) {
         ui,
         view.look,
         "mic",
-        Rect::from_center_size(center, Vec2::splat(size)),
+        badge_rect(view, window, MIC_BADGE_DOWN),
         live,
     );
+}
+
+/// A badge's place on the side facing the screen, `down` as a part of the window.
+fn badge_rect(view: &DockView<'_>, window: Rect, down: f32) -> Rect {
+    let size = window.width() * MIC_BADGE;
+    let inset = window.width() * MIC_BADGE_INSET;
+    let x = match view.settings.dock_side {
+        DockSide::Left => window.right() - inset,
+        DockSide::Right => window.left() + inset,
+    };
+    let center = Pos2::new(x, window.top() + window.height() * down);
+    Rect::from_center_size(center, Vec2::splat(size))
+}
+
+/** While something Dendri drew is on the screen, an eraser sits on Dendri, so
+one click clears it whatever the task or the model is doing. */
+fn eraser_badge(ui: &Ui, view: &DockView<'_>, window: Rect, response: &egui::Response) {
+    if !view.drawings {
+        return;
+    }
+    let rect = badge_rect(view, window, ERASER_DOWN);
+    widgets::badge(ui, view.look, "eraser", rect, 0.0);
+    let hovered = response
+        .hover_pos()
+        .is_some_and(|pointer| rect.contains(pointer));
+    if hovered {
+        response.clone().on_hover_text(t("Clear the drawings"));
+    }
 }
 
 /// Dendri's mood follows the conversation.

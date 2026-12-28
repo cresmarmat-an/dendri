@@ -245,7 +245,7 @@ fn show(ui: &mut Ui, page: &mut PageContext<'_>) {
             ui,
             look,
             "Press Esc twice to stop",
-            "Works from any app while Dendri is busy. Each app still gets its Esc, and Dendri's own key presses never count.",
+            "Works from any app while Dendri is busy, and clears what it drew. Each app still gets its Esc, and Dendri's own key presses never count.",
             |ui| widgets::toggle(ui, look, &mut escape_twice),
         );
             if escape_twice != ui_settings.escape_twice_stops {

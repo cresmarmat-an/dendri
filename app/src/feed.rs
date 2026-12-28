@@ -56,6 +56,8 @@ pub struct FeedView<'a> {
     pub reminders: &'a [Reminder],
     /// Scheduled tasks waiting for a yes.
     pub tasks: &'a [Due],
+    /// Something Dendri drew is on the screen, so it can be cleared here.
+    pub drawings: bool,
     /// The feed is stacked above the row, so its last bubble is the nearest to it.
     pub above: bool,
 }
@@ -144,6 +146,12 @@ impl FeedMemory {
             feed.ask(ui, &approval.request.summary, actions);
         }
         feed.due(ui, actions);
+        if view.drawings {
+            // A lone pill takes the second place, so its click reads as false.
+            if feed.pills(ui, None, ("Clear the drawings", "eraser")) == Some(false) {
+                actions.push(PromptAction::ClearDrawings);
+            }
+        }
         if view.above {
             feed.attachments(ui, actions);
         }
@@ -727,6 +735,7 @@ mod tests {
             speech: &SpeechSettings::default(),
             reminders,
             tasks,
+            drawings: true,
             above: false,
         };
         ui.with_layout(Layout::top_down(Align::Max), |ui| {

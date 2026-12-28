@@ -376,8 +376,9 @@ mod imp {
     /** Turns the window with this title into a layer that clicks pass through
     and that never takes focus, then keeps it over `area` (physical pixels). The
     style is written once; later calls only move the window back if something
-    else moved or resized it. */
-    pub fn layer(title: &str, area: crate::ScreenRect) -> bool {
+    else moved or resized it. Each time it is moved, the windows titled in
+    `in_front` go back in front of it. */
+    pub fn layer(title: &str, area: crate::ScreenRect, in_front: &[&str]) -> bool {
         let Some(hwnd) = guarded_titled(title) else {
             return false;
         };
@@ -385,11 +386,11 @@ mod imp {
             entry.click_through = Some(true);
             entry.no_activate = true;
         });
-        styled && cover(hwnd, area)
+        styled && cover(hwnd, area, in_front)
     }
 
-    /// Keeps a window over `area`, on top, without activating it.
-    fn cover(hwnd: HWND, area: crate::ScreenRect) -> bool {
+    /// Keeps a window over `area`, on top of all but `in_front`, without activating it.
+    fn cover(hwnd: HWND, area: crate::ScreenRect, in_front: &[&str]) -> bool {
         let mut now = RECT::default();
         // SAFETY: `now` is a valid out pointer and `hwnd` belongs to this process.
         let measured = unsafe { GetWindowRect(hwnd, &mut now) }.is_ok();
@@ -416,11 +417,36 @@ mod imp {
             )
         };
         match result {
-            Ok(()) => true,
+            Ok(()) => {
+                in_front
+                    .iter()
+                    .filter_map(|title| own_window_titled(title))
+                    .for_each(raise);
+                true
+            }
             Err(error) => {
-                tracing::warn!("could not place Dendri's pointer layer: {error}");
+                tracing::warn!("could not place one of Dendri's layers: {error}");
                 false
             }
+        }
+    }
+
+    /// Puts a window in front of the others that stay on top, where it is and without activating it.
+    fn raise(hwnd: HWND) {
+        // SAFETY: restacks a window this process owns; it is not moved, resized or activated.
+        let result = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        };
+        if let Err(error) = result {
+            tracing::debug!("a Dendri window stayed behind a layer: {error}");
         }
     }
 
@@ -454,7 +480,7 @@ mod imp {
         false
     }
 
-    pub fn layer(_title: &str, _area: crate::ScreenRect) -> bool {
+    pub fn layer(_title: &str, _area: crate::ScreenRect, _in_front: &[&str]) -> bool {
         false
     }
 }
@@ -482,8 +508,8 @@ pub fn set_click_through(title: &str, through: bool) -> bool {
     focus and lets every click through, and keeps it there. Returns false until
     the window is shown, and always where this system has no such layer.
 */
-pub fn cover_with_layer(title: &str, area: crate::ScreenRect) -> bool {
-    imp::layer(title, area)
+pub fn cover_with_layer(title: &str, area: crate::ScreenRect, in_front: &[&str]) -> bool {
+    imp::layer(title, area, in_front)
 }
 
 #[cfg(all(test, windows))]
@@ -493,12 +519,12 @@ mod tests {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
-        SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE, WM_NCACTIVATE,
-        WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
-        WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, GetWindowRect, RegisterClassW,
+        SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV,
+        HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE,
+        WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
 
     use super::imp;
@@ -758,7 +784,7 @@ mod tests {
             height: area.height - imp::FULL_SCREEN_GAP,
             ..area
         };
-        assert!(imp::layer(TITLE, area));
+        assert!(imp::layer(TITLE, area, &[]));
         let wanted = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
         assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
         assert_eq!(rect_of(hwnd), covered);
@@ -773,11 +799,42 @@ mod tests {
             wanted,
             "a restyle dropped the layer bits"
         );
-        assert!(imp::layer(TITLE, area));
+        assert!(imp::layer(TITLE, area, &[]));
         assert_eq!(rect_of(hwnd), covered, "the layer went back over its area");
 
         // SAFETY: destroying the test window on its own thread.
         unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
+    }
+
+    #[test]
+    fn a_layer_goes_behind_the_windows_that_stay_in_front() {
+        const LAYER: &str = "Dendri stacking test layer";
+        const FRONT: &str = "Dendri stacking test front";
+        let front = winit_like_window(w!("Dendri stacking test front"));
+        let layer = winit_like_window(w!("Dendri stacking test layer"));
+        assert!(imp::guard(layer));
+        let area = ScreenRect {
+            x: -2600,
+            y: -2000,
+            width: 640,
+            height: 360,
+        };
+        assert!(imp::layer(LAYER, area, &[FRONT]));
+        assert!(is_above(front, layer));
+        assert_eq!(rect_of(layer).x, area.x);
+
+        // SAFETY: destroying the test windows on their own thread.
+        unsafe {
+            DestroyWindow(front).expect("the front window closes");
+            DestroyWindow(layer).expect("the layer closes");
+        }
+    }
+
+    /// Whether `upper` is somewhere in front of `lower`.
+    fn is_above(upper: HWND, lower: HWND) -> bool {
+        // SAFETY: walks the window order from a live test window.
+        let above = |hwnd: HWND| unsafe { GetWindow(hwnd, GW_HWNDPREV) }.ok();
+        std::iter::successors(above(lower), |hwnd| above(*hwnd)).any(|hwnd| hwnd == upper)
     }
 
     fn rect_of(hwnd: HWND) -> ScreenRect {

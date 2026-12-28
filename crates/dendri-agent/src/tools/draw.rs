@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use crate::drawing::{self, shapes::SHAPES};
+use crate::drawing::{self, shapes::SHAPES, Board, Drawing};
 use crate::tool::{ToolContext, ToolKind, ToolOutput, ToolSpec, CONTROL};
 use crate::AgentError;
 
@@ -17,7 +17,10 @@ pub fn register() -> ToolSpec {
         name: TOOL,
         description: "Draw on the user's screen, over any app: shapes, lines, freehand curves, \
             text and pictures, in any color, thickness and size, several in one call. Use it to \
-            point at something, explain, teach, or because the user asked for a drawing. \
+            point at something, explain, teach, or because the user asked for a drawing. To \
+            explain what is on the screen there are also a spotlight, a marker, numbered steps, \
+            an enlarged view, brackets and measuring lines; for a diagram, give shapes a `name` \
+            and words `inside`, and join them with arrows or connectors by `from` and `to`. \
             Coordinates are in the last screenshot's pixels; to mark a listed control, pass its \
             number as `control` and the drawing lands exactly on it. Only the user sees it: it \
             is not in your screenshots and changes nothing on the computer. A drawing leaves \
@@ -47,6 +50,9 @@ fn schema() -> Value {
         "height": { "type": "number", "exclusiveMinimum": 0 },
         "to_x": { "type": "number", "description": "Where a line or arrow ends" },
         "to_y": { "type": "number", "description": "Where a line or arrow ends" },
+        "from": { "type": ["string", "integer"], "description": "Start a line at this: the name of a drawing, also one earlier in this call, or a listed control. The line stays joined when the drawing moves." },
+        "to": { "type": ["string", "integer"], "description": "End a line at this, in the same way" },
+        "times": { "type": "number", "description": "How many times as large a zoom shows its part of the screen: 2 when left out. It sits where there is room, or at to_x, to_y." },
         "points": { "type": "string", "description": "Points as \"x,y x,y x,y\"" },
         "path": { "type": "string", "description": "SVG path data for any other outline or freehand drawing, such as \"M10 80 C40 10 65 10 95 80\". In screenshot pixels, or in any units when x, y, width and height say where it fits." },
         "file": { "type": "string", "description": "A picture on this computer: its full path, or its name in Pictures, Downloads, Desktop or Documents" },
@@ -67,6 +73,7 @@ fn schema() -> Value {
             },
             "keep": { "type": "boolean", "description": "Leave these on the screen until they are erased" },
             "seconds": { "type": "number", "description": "How long these stay, when the user asks for a time" },
+            "group": { "type": "string", "description": "A name for all of these together, to change or erase them in one go" },
             "clear_first": { "type": "boolean", "description": "Erase what is drawn now before drawing these" }
         },
         "required": ["items"]
@@ -125,26 +132,45 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
             "draw at most {MOST_ITEMS} things in one call"
         )));
     }
-    let surface = context.surface()?;
-    let mut drawings = Vec::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        let mut drawing = drawing::read_item(item, &surface)
-            .map_err(|problem| wrong(format!("drawing {}: {problem}", index + 1)))?;
-        drawing::read_stay(args, &mut drawing).map_err(wrong)?;
-        drawings.push(drawing);
+    let mut drawings = context.read_drawings(TOOL, &items)?;
+    for drawing in &mut drawings {
+        drawing::read_stay(args, drawing).map_err(wrong)?;
+        if drawing.group.is_empty() {
+            drawing::read_group(args, drawing);
+        }
     }
     let now = Instant::now();
     if args.get("clear_first").and_then(Value::as_bool) == Some(true) {
         context.board.erase_all(now);
     }
-    let names: Vec<String> = drawings
+    let names: Vec<String> = put_up(&context.board, drawings, now)
         .into_iter()
-        .map(|drawing| format!("\"{}\"", context.board.add(drawing, now)))
+        .map(|name| format!("\"{name}\""))
         .collect();
     Ok(ToolOutput::text(format!(
         "On the user's screen now: {}.",
         names.join(", ")
     )))
+}
+
+/** Puts drawings on the board in order and returns the names they got there. A
+line that joins one of them keeps joining it under its new name. */
+fn put_up(board: &Board, drawings: Vec<Drawing>, now: Instant) -> Vec<String> {
+    let mut renamed: Vec<(String, String)> = Vec::new();
+    let mut names = Vec::with_capacity(drawings.len());
+    for mut drawing in drawings {
+        if let Some(link) = &mut drawing.link {
+            for (old, new) in &renamed {
+                link.rename(old, new);
+            }
+        }
+        let asked = drawing.name.clone();
+        let name = board.add(drawing, now);
+        renamed.retain(|(old, _)| !old.eq_ignore_ascii_case(&asked));
+        renamed.push((asked, name.clone()));
+        names.push(name);
+    }
+    names
 }
 
 #[cfg(test)]
@@ -186,5 +212,34 @@ mod tests {
                 shape.name
             );
         }
+    }
+
+    #[test]
+    fn a_line_keeps_joining_a_drawing_that_got_a_number() {
+        use crate::drawing::{End, Figure, Line, Link};
+        let board = Board::new(true);
+        let now = Instant::now();
+        let plain = |name: &str| {
+            let points = vec![[0.0, 0.0], [10.0, 10.0]];
+            let line = Line {
+                points,
+                ..Line::default()
+            };
+            Drawing::new(name, Figure::Lines(vec![line]))
+        };
+        board.add(plain("box"), now);
+        let mut joining = plain("arrow");
+        joining.link = Some(Link {
+            shape: "arrow",
+            from: End::Drawing("box".into()),
+            to: End::Place([90.0, 0.0, 90.0, 0.0]),
+            gap: 0.0,
+        });
+        let names = put_up(&board, vec![plain("box"), joining], now);
+        assert_eq!(names, ["box 2", "arrow"]);
+        let second = std::time::Duration::from_secs(1);
+        let shown = board.on_screen(now, second, second, false);
+        let link = shown[2].drawing.link.as_ref().expect("the arrow is joined");
+        assert!(link.joins("box 2") && !link.joins("box"));
     }
 }

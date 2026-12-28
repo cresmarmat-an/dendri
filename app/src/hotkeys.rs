@@ -10,6 +10,8 @@ use crate::ui_settings::UiSettings;
 pub enum HotkeyAction {
     Summon,
     Stop,
+    /// Takes everything Dendri drew off the screen, whatever else is going on.
+    Clear,
     /// Held to talk: pressing starts listening, letting go ends it.
     Voice,
     /// Asks about the text selected in whatever app is in use.
@@ -18,13 +20,20 @@ pub enum HotkeyAction {
 
 impl HotkeyAction {
     /// Every action, in the order Settings lists them.
-    pub const ALL: [Self; 4] = [Self::Summon, Self::Stop, Self::Voice, Self::Selection];
+    pub const ALL: [Self; 5] = [
+        Self::Summon,
+        Self::Stop,
+        Self::Clear,
+        Self::Voice,
+        Self::Selection,
+    ];
 
     /// The setting that holds its shortcut.
     pub fn combo(self, settings: &UiSettings) -> &str {
         match self {
             Self::Summon => &settings.summon_hotkey,
             Self::Stop => &settings.stop_hotkey,
+            Self::Clear => &settings.clear_hotkey,
             Self::Voice => &settings.voice_hotkey,
             Self::Selection => &settings.selection_hotkey,
         }
@@ -34,6 +43,7 @@ impl HotkeyAction {
         *match self {
             Self::Summon => &mut settings.summon_hotkey,
             Self::Stop => &mut settings.stop_hotkey,
+            Self::Clear => &mut settings.clear_hotkey,
             Self::Voice => &mut settings.voice_hotkey,
             Self::Selection => &mut settings.selection_hotkey,
         } = combo;
@@ -45,7 +55,11 @@ impl HotkeyAction {
             Self::Summon => ("Open the prompt bar", ""),
             Self::Stop => (
                 "Stop Dendri",
-                "Ends the current task, even while Dendri is clicking.",
+                "Ends the current task, even while Dendri is clicking, and clears what it drew.",
+            ),
+            Self::Clear => (
+                "Clear the drawings",
+                "Takes everything Dendri drew off the screen and lets it carry on.",
             ),
             Self::Voice => (
                 "Talk to Dendri",
@@ -68,6 +82,11 @@ impl HotkeyAction {
                 "Ctrl+Alt+F9",
             ],
             Self::Stop => &["Ctrl+Alt+End", "Ctrl+Alt+Pause", "Ctrl+Alt+F10"],
+            Self::Clear => &[
+                "Ctrl+Shift+Alt+Backspace",
+                "Ctrl+Alt+F11",
+                "Ctrl+Shift+Alt+E",
+            ],
             Self::Voice => &["Ctrl+Alt+M", "Ctrl+Shift+Alt+V", "Ctrl+Alt+F8"],
             Self::Selection => &["Ctrl+Alt+Q", "Ctrl+Shift+Alt+A", "Ctrl+Alt+F7"],
         }
@@ -77,6 +96,7 @@ impl HotkeyAction {
         match self {
             Self::Summon => "Open Dendri",
             Self::Stop => "Stop",
+            Self::Clear => "Clear the drawings",
             Self::Voice => "Talk",
             Self::Selection => "Ask about selected text",
         }

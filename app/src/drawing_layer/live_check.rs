@@ -66,6 +66,8 @@ fn draw(board: &Board) {
         ratio: 1.0,
         scale: f64::from(display.scale),
         controls: &controls,
+        look_closer: &|_| Err("nothing is shown larger here".to_owned()),
+        drawn: &|_| None,
     };
     let items = [
         json!({ "shape": "line", "name": "line", "x": 200, "y": 300, "to_x": 540, "to_y": 300, "color": "red", "thickness": 12 }),

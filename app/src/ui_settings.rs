@@ -121,7 +121,9 @@ pub struct UiSettings {
     pub summon_hotkey: String,
     /// Shortcut that stops whatever Dendri is doing.
     pub stop_hotkey: String,
-    /// Pressing Esc twice in quick succession stops a run, from any app.
+    /// Shortcut that takes everything Dendri drew off the screen.
+    pub clear_hotkey: String,
+    /// Pressing Esc twice in quick succession stops a run and clears the drawings, from any app.
     pub escape_twice_stops: bool,
     /// Longest gap between the two Esc presses, in milliseconds.
     pub escape_twice_ms: u64,
@@ -227,6 +229,7 @@ impl Default for UiSettings {
             peek_after_secs: 8.0,
             summon_hotkey: "Ctrl+Alt+Space".into(),
             stop_hotkey: "Ctrl+Alt+Escape".into(),
+            clear_hotkey: "Ctrl+Alt+Backspace".into(),
             escape_twice_stops: true,
             escape_twice_ms: 450,
             voice_hotkey: "Ctrl+Alt+V".into(),

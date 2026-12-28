@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- What Dendri draws can always be cleared, without the AI: with the usage limit reached, no internet or a task still running. While something is drawn, an eraser sits on Dendri and **Clear the drawings** shows in the prompt bar. `Ctrl+Alt+Backspace` clears them from any app, and `Esc` twice or the stop shortcut now stops Dendri and clears its drawings in one go; before, the first time only stopped it. "Remove the drawings", "clear the screen", "erase it" and "erase the arrow" no longer go to the AI, even while it works.
+- When a task fails, such as at the usage limit, what it drew leaves by itself after the usual time, even if it was meant to stay.
+- New drawing tools for explaining: a spotlight that dims everything else, a marker pen, numbered steps that count by themselves, part of the screen shown larger, brackets, and lines that measure in pixels.
+- Diagrams: words inside shapes, cylinders and clouds, and arrows and connectors that join shapes, buttons and places. A line follows what it joins when you move or resize it, and goes when that is erased.
+- Drawings can be turned, grouped to change or erase them together, and made to pulse for a few seconds. "Bring the drawings back" returns what was erased or left last.
+- Circles no longer show two darker dots where their line closes, and the ends of lines no longer have a darker edge.
+
 ## 0.1.2
 
 - Dendri draws anything on the screen: shapes, lines, arrows, curves, freehand outlines, words and pictures from your computer, several at once, each in its own color, thickness, size and fill. The small Dendri draws each stroke by hand. A drawing attached to a button lands exactly on it. "Make it bigger", "fill it light blue", "leave it there" and "erase the arrow" change what is there, `Esc` twice clears it, and a drawing that is not kept leaves when the window under it moves or scrolls.

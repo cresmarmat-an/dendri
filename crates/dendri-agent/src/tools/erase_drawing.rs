@@ -12,8 +12,8 @@ const TOOL: &str = "erase_drawing";
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: TOOL,
-        description: "Erase what you drew on the screen: the drawings named, or all of them \
-            when no name is given.",
+        description: "Erase what you drew on the screen: the drawings or groups named, or all \
+            of them when no name is given. Lines that join an erased drawing go with it.",
         kind: ToolKind::Show,
         schema: || {
             json!({

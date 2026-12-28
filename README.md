@@ -189,12 +189,22 @@ Ask Dendri to draw and it draws over any app, with the small Dendri's hand follo
 - Words in any size and color, with a background or bare, beside what they explain.
 - Pictures from your computer: "put logo.png next to the title". Only pictures on this computer
   are opened, never a web address.
+- Tools for explaining: a spotlight that dims the rest of the screen, a marker pen, numbered steps,
+  a part of the screen shown larger, brackets, and lines that measure in pixels. "Show me how to
+  export this, step by step", "zoom in on that error".
+- Diagrams: boxes, clouds and databases with words inside, joined by arrows that follow when you
+  move a shape. "Sketch how the app talks to the server".
 
 A drawing made on a button or a field lands exactly on it, because Dendri reads its place from
-Windows. Say "make it bigger", "move it left" or "leave it there" to change one, and "erase the
-arrow", "clear the drawings" or `Esc` twice to take them off. Anything not kept leaves after a
-few seconds, or as soon as the window under it moves, closes or scrolls. Settings, Control sets
-how long, and the colors used when you name none. Drawings are never in the model's screenshots.
+Windows. Say "make it bigger", "turn it a little", "move it left" or "leave it there" to change
+one. Anything not kept leaves after a few seconds, or as soon as the window under it moves, closes
+or scrolls. Settings, Control sets how long, and the colors used when you name none. Drawings are
+never in the model's screenshots.
+
+To clear them yourself, click the eraser that sits on Dendri while something is drawn, press
+`Ctrl+Alt+Backspace`, or press `Esc` twice, which also stops Dendri. You can also say or type
+"clear the drawings" or "erase the arrow". None of this needs the AI, so it works with your usage
+limit reached, offline or in the middle of a task. "Bring the drawings back" undoes it.
 
 ## Selected text and files
 

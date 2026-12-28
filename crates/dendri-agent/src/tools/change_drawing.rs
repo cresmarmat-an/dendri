@@ -13,15 +13,15 @@ const TOOL: &str = "change_drawing";
 pub fn register() -> ToolSpec {
     ToolSpec {
         name: TOOL,
-        description: "Change something you drew: its color, fill, thickness, size, place or \
-            words, or whether it stays, such as for \"make it bigger\", \"fill it light blue\" \
+        description: "Change something you drew, or a whole group: its color, fill, thickness, \
+            size, place, turn or words, or whether it stays, such as for \"make it bigger\", \"fill it light blue\" \
             or \"leave it there\". Give only what changes. A drawing that already left comes \
             back with the change.",
         kind: ToolKind::Show,
         schema: || {
             let mut properties = drawing::style_schema();
             let changes = json!({
-                "name": { "type": "string", "description": "Which drawing, as `draw` named it. Leave out for the newest." },
+                "name": { "type": "string", "description": "Which drawing, as `draw` named it, or a group. Leave out for the newest." },
                 "scale": { "type": "number", "exclusiveMinimum": 0, "description": "How many times as large: 1.5 is half again bigger, 0.5 half the size" },
                 "move_x": { "type": "number", "description": "Screenshot pixels to move right, negative for left" },
                 "move_y": { "type": "number", "description": "Screenshot pixels to move down, negative for up" },
@@ -56,12 +56,15 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
         .map_or(1.0, |shot| f64::from(shot.ratio));
     let changed = context
         .board
-        .change(name(args), Instant::now(), |drawing| {
-            drawing::read_change(args, drawing, ratio)
+        .change(name(args), Instant::now(), |drawings| {
+            drawing::read_change(args, drawings, ratio)
         })
         .map_err(|detail| AgentError::BadArguments {
             tool: TOOL.to_owned(),
             detail,
         })?;
-    Ok(ToolOutput::text(format!("Changed \"{changed}\".")))
+    Ok(ToolOutput::text(format!(
+        "Changed \"{}\".",
+        changed.join("\", \"")
+    )))
 }

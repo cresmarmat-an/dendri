@@ -52,6 +52,16 @@ impl Picture {
     }
 }
 
+impl From<image::RgbaImage> for Picture {
+    fn from(pixels: image::RgbaImage) -> Self {
+        Self {
+            width: pixels.width(),
+            height: pixels.height(),
+            rgba: Arc::from(pixels.into_raw()),
+        }
+    }
+}
+
 /** Opens the picture at `given`, a full path, a path from the home folder or
 only a file name, scaled down so its longest side is at most `longest`
 pixels. The error is in words for the model and the user. */
@@ -83,12 +93,7 @@ fn scaled(picture: DynamicImage, longest: u32) -> Picture {
     } else {
         picture
     };
-    let pixels = picture.into_rgba8();
-    Picture {
-        width: pixels.width(),
-        height: pixels.height(),
-        rgba: Arc::from(pixels.into_raw()),
-    }
+    Picture::from(picture.into_rgba8())
 }
 
 /** Finds the file a request names. Only files on this computer count: a web

@@ -27,9 +27,10 @@ pub fn window(title: &str) -> ViewportBuilder {
         .with_inner_size([STARTING_SIZE, STARTING_SIZE])
 }
 
-/// Moves the window over `area` and says whether it is there, so points land where they belong.
-pub fn covers(ctx: &egui::Context, title: &str, area: ScreenRect) -> bool {
-    if !dendri_desktop::cover_with_layer(title, area) {
+/** Moves the window over `area`, behind the windows titled in `in_front`, and
+says whether it is there, so points land where they belong. */
+pub fn covers(ctx: &egui::Context, title: &str, area: ScreenRect, in_front: &[&str]) -> bool {
+    if !dendri_desktop::cover_with_layer(title, area, in_front) {
         return false;
     }
     let size = ctx.viewport_rect().size() * ctx.pixels_per_point();

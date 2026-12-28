@@ -2,12 +2,14 @@
     Paints drawings on a clear window: lines with round ends and arrow heads,
     fills of any outline, writing on a note or bare, and pictures. A thin edge
     in the opposite tone goes under every line, so it reads over anything.
+    `spotlight` darkens around what stays bright, `inside` puts words in the
+    middle of shapes and lines, and `zoom` shows part of the screen larger.
 */
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dendri_agent::drawing::{Backdrop, Drawing, Figure, Spot, Style, USUAL_TEXT};
+use dendri_agent::drawing::{Backdrop, Drawing, Figure, Side, Spot, Style, USUAL_TEXT};
 use dendri_desktop::ScreenRect;
 use egui::epaint::{Mesh, TextShape, Vertex};
 use egui::{
@@ -19,6 +21,7 @@ use lyon_tessellation::path::Path;
 use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, VertexBuffers};
 
 use super::reveal::{drawn_part, strokes};
+use super::spotlight::Darkness;
 use crate::look::{color, contrasting};
 
 /// Points of the edge under a line, on each side.
@@ -39,9 +42,16 @@ const WIDEST_TEXT: f32 = 0.6;
 /// Cosine of the turn from which a line counts as going back the way it came.
 const CUSP: f32 = -0.87;
 /// Space around writing on a note, as shares of its height.
-const NOTE_PADDING: Vec2 = Vec2::new(0.6, 0.3);
+pub(super) const NOTE_PADDING: Vec2 = Vec2::new(0.6, 0.3);
 /// Offsets of the edge around bare letters, in directions around each.
 const HALO_DIRECTIONS: usize = 8;
+/// How far the rings of a pulse travel, in points, and how strong they start.
+const PULSE_REACH: f32 = 22.0;
+const PULSE_STRENGTH: f32 = 0.7;
+/// How far the line around a filled shape goes from its fill toward the color that stands out on it.
+const DEEPER: f32 = 0.35;
+/// Points along the round end of a see-through line.
+const ROUND_STEPS: usize = 8;
 
 /// The user's colors and sizes for what a drawing leaves open.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,24 +74,31 @@ pub struct Item {
     /// 0 to 1, how much of it is drawn.
     pub progress: f32,
     pub opacity: f32,
+    /// 0 to 1, how far the ring of its pulse has traveled; `None` while it does not pulse.
+    pub pulse: Option<f32>,
 }
 
-/// Pictures handed to the graphics card, by drawing.
+/// Pictures handed to the graphics card.
 #[derive(Default)]
-pub struct Textures(HashMap<u64, TextureHandle>);
+pub struct Textures {
+    /// Pictures and enlarged parts of the screen, by drawing.
+    pictures: HashMap<u64, TextureHandle>,
+    /// What is dark around the spotlights.
+    darkness: Option<Darkness>,
+}
 
 impl Textures {
     /// Lets go of pictures no longer drawn.
     pub fn keep_only(&mut self, items: &[Item]) {
-        self.0
+        self.pictures
             .retain(|id, _| items.iter().any(|item| item.drawing.id == *id));
     }
 
-    fn get(&mut self, painter: &Painter, drawing: &Drawing) -> Option<&TextureHandle> {
+    pub(super) fn get(&mut self, painter: &Painter, drawing: &Drawing) -> Option<&TextureHandle> {
         let Figure::Picture { picture, .. } = &drawing.figure else {
             return None;
         };
-        Some(self.0.entry(drawing.id).or_insert_with(|| {
+        Some(self.pictures.entry(drawing.id).or_insert_with(|| {
             let size = [picture.width as usize, picture.height as usize];
             let pixels = ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
             painter.ctx().load_texture(
@@ -103,13 +120,14 @@ pub struct Canvas<'a> {
 
 impl Canvas<'_> {
     pub fn draw(&self, items: &[Item], textures: &mut Textures) {
+        self.darken(items, &mut textures.darkness);
         for item in items {
             self.item(item, textures);
         }
         textures.keep_only(items);
     }
 
-    fn spot(&self, [x, y]: Spot) -> Pos2 {
+    pub(super) fn spot(&self, [x, y]: Spot) -> Pos2 {
         let scale = self.pixels_per_point.max(f32::EPSILON);
         Pos2::new(
             (x - self.area.x as f32) / scale,
@@ -131,6 +149,10 @@ impl Canvas<'_> {
                 self.writing(self.spot(*at), text, item.progress, opacity, &drawing.style);
                 return;
             }
+            Figure::Picture {
+                zoomed_from: Some(from),
+                ..
+            } => self.enlarged(drawing, *from, item.progress, opacity, textures),
             Figure::Picture { top_left, size, .. } => {
                 let start = self.spot(*top_left);
                 let end = self.spot([top_left[0] + size[0], top_left[1] + size[1]]);
@@ -146,8 +168,81 @@ impl Canvas<'_> {
                 rect
             }
         };
+        if let Some(phase) = item.pulse.filter(|_| item.progress >= 1.0) {
+            self.pulse(drawing, phase, opacity);
+        }
+        if !drawing.inside.is_empty() && late > 0.0 {
+            self.inside(drawing, opacity * late);
+        }
         if !drawing.label.is_empty() && late > 0.0 {
             self.label(drawing, around, opacity * late);
+        }
+    }
+
+    /// The color inside a drawing: its own, a note's under words, or the faint one of a hint.
+    pub(super) fn fill_of(&self, drawing: &Drawing) -> Option<Color32> {
+        let style = &drawing.style;
+        let note = style.note_fill.then_some(self.defaults.note_fill);
+        style.fill.map(color).or(note).or_else(|| {
+            let tint = style.color.map_or(self.defaults.line, color);
+            drawing
+                .hint
+                .then(|| tint.gamma_multiply(self.defaults.hint_fill))
+        })
+    }
+
+    /** The color of a drawing's lines: its own, else the user's. A shape with
+    words on a fill of its own gets a deeper tone of that fill, since the user's
+    color may clash with it. */
+    fn line_of(&self, drawing: &Drawing) -> Color32 {
+        let style = &drawing.style;
+        let own = style.color.map(color);
+        let deeper = || {
+            let fill = color(style.fill.filter(|_| !drawing.inside.is_empty())?);
+            Some(fill.lerp_to_gamma(contrasting(fill), DEEPER))
+        };
+        own.or_else(deeper).unwrap_or(self.defaults.line)
+    }
+
+    /// A ring that leaves the drawing's outline and fades on its way out.
+    fn pulse(&self, drawing: &Drawing, phase: f32, opacity: f32) {
+        let style = &drawing.style;
+        let line = self.line_of(drawing);
+        // A drawing without a line of its own, such as a marker, pulses in its fill's color.
+        let tint = if line.a() > 0 {
+            line
+        } else {
+            self.fill_of(drawing).unwrap_or(self.defaults.line)
+        };
+        let [red, green, blue, _] = tint.to_srgba_unmultiplied();
+        let strength = PULSE_STRENGTH * (1.0 - phase) * opacity;
+        let thickness = style.thickness.unwrap_or(self.defaults.thickness);
+        let ring = Stroke::new(
+            thickness,
+            Color32::from_rgb(red, green, blue).gamma_multiply(strength),
+        );
+        let [left, top, right, bottom] = drawing.bounds();
+        let around = Rect::from_two_pos(self.spot([left, top]), self.spot([right, bottom]));
+        let reach = thickness + PULSE_REACH * phase;
+        let outline = match &drawing.figure {
+            Figure::Lines(lines) => lines.iter().find(|line| line.closed),
+            _ => None,
+        };
+        if let Some(line) = outline {
+            // The outline itself, grown from its middle.
+            let grown =
+                Vec2::splat(1.0) + Vec2::splat(reach * 2.0) / around.size().max(Vec2::splat(1.0));
+            let points = line
+                .points
+                .iter()
+                .map(|spot| around.center() + (self.spot(*spot) - around.center()) * grown)
+                .collect();
+            self.painter.add(Shape::closed_line(points, ring));
+        } else {
+            let around = around.expand(reach);
+            let corner = (around.size().min_elem() / 2.0).min(PULSE_REACH);
+            self.painter
+                .rect_stroke(around, corner, ring, StrokeKind::Middle);
         }
     }
 
@@ -157,14 +252,10 @@ impl Canvas<'_> {
             return Rect::NOTHING;
         };
         let style = &drawing.style;
-        let tint = style.color.map_or(self.defaults.line, color);
+        let tint = self.line_of(drawing);
         let thickness = style.thickness.unwrap_or(self.defaults.thickness);
         let whole = strokes(drawing);
-        let fill = style.fill.map(color).or_else(|| {
-            drawing
-                .hint
-                .then(|| tint.gamma_multiply(self.defaults.hint_fill))
-        });
+        let fill = self.fill_of(drawing);
         if let Some(fill) = fill.filter(|fill| fill.a() > 0 && late > 0.0) {
             // An open line has no inside of its own, unless the drawing is made only of them.
             let any_closed = lines.iter().any(|line| line.closed);
@@ -242,7 +333,8 @@ impl Canvas<'_> {
                 .extend(Shape::dashed_line(&line, stroke, dash, gap));
             return;
         }
-        let round = stroke.color.a() == u8::MAX || grown > 0.0;
+        let solid = stroke.color.a() == u8::MAX;
+        let round = solid || grown > 0.0;
         let pieces = split_at_cusps(&line);
         let seam_turns_back = match line.as_slice() {
             [start, second, .., before, _] => turns_back(*before, *start, *second),
@@ -257,15 +349,45 @@ impl Canvas<'_> {
         // Round ends, unless they would show through a see-through line.
         let last = pieces.len() - 1;
         for (index, piece) in pieces.into_iter().enumerate() {
-            let bare = [index > 0 || !at_start, index < last || !at_end];
-            for (end, bare) in [piece.first(), piece.last()].into_iter().zip(bare) {
-                if let Some(end) = end.filter(|_| bare && round) {
+            // Where a line turns back on itself, one round end serves both pieces.
+            let ends = [
+                (index == 0 && !at_start, piece.first(), piece.get(1)),
+                (
+                    index < last || !at_end,
+                    piece.last(),
+                    piece.iter().rev().nth(1),
+                ),
+            ];
+            for (bare, end, before) in ends {
+                let (true, Some(end), Some(before)) = (bare && round, end, before) else {
+                    continue;
+                };
+                if solid {
                     self.painter
                         .circle_filled(*end, stroke.width / 2.0, stroke.color);
+                } else {
+                    self.half_round(*end, (*end - *before).normalized(), stroke);
                 }
             }
             self.painter.add(Shape::line(piece, stroke));
         }
+    }
+
+    /** The round end of a see-through line: only the half beyond it, because
+    what lies over the line itself would be painted twice and show darker. */
+    fn half_round(&self, end: Pos2, ahead: Vec2, stroke: Stroke) {
+        if ahead == Vec2::ZERO {
+            return;
+        }
+        let start = ahead.angle() - std::f32::consts::FRAC_PI_2;
+        let points = (0..=ROUND_STEPS)
+            .map(|step| {
+                let turn = start + std::f32::consts::PI * step as f32 / ROUND_STEPS as f32;
+                end + Vec2::angled(turn) * (stroke.width / 2.0)
+            })
+            .collect();
+        self.painter
+            .add(Shape::convex_polygon(points, stroke.color, Stroke::NONE));
     }
 
     /// Puts an arrow head on the end of `line` and shortens the line to its base.
@@ -350,7 +472,7 @@ impl Canvas<'_> {
     }
 
     /// The color of writing and what is behind it.
-    fn text_colors(&self, style: &Style, own_color: bool) -> (Color32, Option<Color32>) {
+    pub(super) fn text_colors(&self, style: &Style, own_color: bool) -> (Color32, Option<Color32>) {
         let chosen = style.color.map(color).filter(|_| own_color);
         match style.backdrop {
             Backdrop::Clear => (chosen.unwrap_or(self.defaults.line), None),
@@ -366,7 +488,7 @@ impl Canvas<'_> {
         }
     }
 
-    fn galley(&self, text: &str, size: f32, tint: Color32) -> Arc<Galley> {
+    pub(super) fn galley(&self, text: &str, size: f32, tint: Color32) -> Arc<Galley> {
         let widest = self.painter.clip_rect().width() * WIDEST_TEXT;
         self.painter
             .layout(text.to_owned(), FontId::proportional(size), tint, widest)
@@ -406,11 +528,21 @@ impl Canvas<'_> {
                     (half.x / away.x.abs().max(0.001)).min(half.y / away.y.abs().max(0.001));
                 Rect::from_center_size(start + away * (reach + gap), full)
             }
-            None => Align2::LEFT_BOTTOM.anchor_size(around.left_top() - Vec2::new(0.0, gap), full),
+            None => match drawing.label_side {
+                Side::Above => {
+                    Align2::LEFT_BOTTOM.anchor_size(around.left_top() - Vec2::new(0.0, gap), full)
+                }
+                Side::Right => Align2::LEFT_CENTER
+                    .anchor_size(around.right_center() + Vec2::new(gap, 0.0), full),
+                Side::Below => Align2::CENTER_TOP
+                    .anchor_size(around.center_bottom() + Vec2::new(0.0, gap), full),
+            },
         };
         let screen = self.painter.clip_rect();
         let place = if place.top() < screen.top() {
             Align2::LEFT_TOP.anchor_size(around.left_bottom() + Vec2::new(0.0, gap), full)
+        } else if drawing.label_side == Side::Right && place.right() > screen.right() {
+            Align2::RIGHT_CENTER.anchor_size(around.left_center() - Vec2::new(gap, 0.0), full)
         } else {
             place
         };
@@ -420,7 +552,7 @@ impl Canvas<'_> {
     }
 
     /// Letters at `at` on their note, or with a thin edge when they have none.
-    fn note(
+    pub(super) fn note(
         &self,
         at: Pos2,
         size: Vec2,
@@ -441,16 +573,32 @@ impl Canvas<'_> {
                 StrokeKind::Inside,
             );
         } else {
-            let edge = contrasting(ink).gamma_multiply(opacity * 0.8);
-            let width = (letter * 0.05).clamp(1.0, 3.0);
-            for step in 0..HALO_DIRECTIONS {
-                let turn = std::f32::consts::TAU * step as f32 / HALO_DIRECTIONS as f32;
-                let mut shape =
-                    TextShape::new(at + Vec2::angled(turn) * width, Arc::clone(&galley), edge);
-                shape.override_text_color = Some(edge);
-                self.painter.add(shape);
-            }
+            self.halo(at, &galley, ink, letter, opacity);
         }
+        self.letters(at, galley, ink, opacity);
+    }
+
+    /// A thin edge around bare letters, so they read over anything.
+    pub(super) fn halo(
+        &self,
+        at: Pos2,
+        galley: &Arc<Galley>,
+        ink: Color32,
+        letter: f32,
+        opacity: f32,
+    ) {
+        let edge = contrasting(ink).gamma_multiply(opacity * 0.8);
+        let width = (letter * 0.05).clamp(1.0, 3.0);
+        for step in 0..HALO_DIRECTIONS {
+            let turn = std::f32::consts::TAU * step as f32 / HALO_DIRECTIONS as f32;
+            let mut shape =
+                TextShape::new(at + Vec2::angled(turn) * width, Arc::clone(galley), edge);
+            shape.override_text_color = Some(edge);
+            self.painter.add(shape);
+        }
+    }
+
+    pub(super) fn letters(&self, at: Pos2, galley: Arc<Galley>, ink: Color32, opacity: f32) {
         let mut shape = TextShape::new(at, galley, ink);
         shape.override_text_color = Some(ink.gamma_multiply(opacity));
         self.painter.add(shape);
@@ -490,7 +638,7 @@ fn tail(drawing: &Drawing) -> Option<(Spot, Spot)> {
 }
 
 /// `rect` moved just far enough to be on the screen.
-fn kept_inside(rect: Rect, screen: Rect) -> Rect {
+pub(super) fn kept_inside(rect: Rect, screen: Rect) -> Rect {
     let by =
         |start: f32, end: f32, from: f32, to: f32| (from - start).max(0.0) + (to - end).min(0.0);
     rect.translate(Vec2::new(
@@ -501,7 +649,7 @@ fn kept_inside(rect: Rect, screen: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use dendri_agent::drawing::{read_item, Surface};
+    use dendri_agent::drawing::{read_item, Picture, Surface};
     use dendri_desktop::controls::Controls;
     use egui::Pos2;
     use serde_json::{json, Value};
@@ -509,6 +657,12 @@ mod tests {
     use super::*;
 
     const SIZE: [i32; 2] = [1200, 760];
+    /// Drawings other ones are joined to, and the boxes around them.
+    const NAMED: [(&str, [f32; 4]); 3] = [
+        ("app", [80.0, 120.0, 260.0, 200.0]),
+        ("store", [480.0, 60.0, 620.0, 170.0]),
+        ("web", [470.0, 260.0, 650.0, 380.0]),
+    ];
 
     fn read(item: Value) -> Arc<Drawing> {
         let controls = Controls::default();
@@ -517,6 +671,18 @@ mod tests {
             ratio: 1.0,
             scale: 1.0,
             controls: &controls,
+            look_closer: &|area| {
+                let (width, height) = (area.width as u32, area.height as u32);
+                let page = image::RgbaImage::from_fn(width, height, |x, y| {
+                    let line = y % 12 < 3 && x % 40 < 31;
+                    image::Rgba(if line { [90, 96, 110, 255] } else { [255; 4] })
+                });
+                Ok(Picture::from(page))
+            },
+            drawn: &|name| {
+                let (_, place) = NAMED.iter().find(|(known, _)| *known == name)?;
+                Some(*place)
+            },
         };
         Arc::new(read_item(&item, &surface).unwrap_or_else(|error| panic!("{item}: {error}")))
     }
@@ -583,6 +749,7 @@ mod tests {
             drawing,
             progress: 1.0,
             opacity: 1.0,
+            pulse: None,
         }
     }
 
@@ -648,6 +815,154 @@ mod tests {
         assert!(picture(&[gone], WHITE)
             .pixels()
             .all(|pixel| pixel.0 == WHITE));
+    }
+
+    #[test]
+    fn a_closed_line_is_painted_evenly_where_it_joins_up() {
+        let circle = read(json!({
+            "shape": "circle", "x": 100, "y": 100, "width": 300, "height": 200, "color": "red", "thickness": 5
+        }));
+        let picture = picture(&[whole(circle)], WHITE);
+        // The line starts and ends at the right; the left side has nothing to join.
+        for down in 0..10 {
+            for along in 0..12 {
+                let seam = picture.get_pixel(405 - along, 200 + down).0;
+                let plain = picture.get_pixel(94 + along, 200 + down).0;
+                for (seam, plain) in seam.into_iter().zip(plain) {
+                    assert!(seam.abs_diff(plain) < 24, "a mark at {along}, {down}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_line_has_no_darker_edge_than_its_side() {
+        let line = read(json!({
+            "shape": "line", "x": 100, "y": 100, "to_x": 300, "to_y": 100, "color": "red", "thickness": 20
+        }));
+        let picture = picture(&[whole(line)], WHITE);
+        let darkest = |xs: std::ops::Range<u32>| {
+            xs.flat_map(|x| (86..90).map(move |y| (x, y)))
+                .map(|(x, y)| {
+                    let [red, green, blue, _] = picture.get_pixel(x, y).0;
+                    u32::from(red) + u32::from(green) + u32::from(blue)
+                })
+                .min()
+        };
+        let (side, end) = (darkest(150..160), darkest(100..110));
+        assert!(
+            end.zip(side).is_some_and(|(end, side)| end + 30 >= side),
+            "{end:?} against {side:?}"
+        );
+    }
+
+    #[test]
+    fn a_spotlight_darkens_only_what_is_around_it() {
+        let spot =
+            read(json!({ "shape": "spotlight", "x": 300, "y": 200, "width": 200, "height": 100 }));
+        let picture = picture(&[whole(spot)], WHITE);
+        assert_eq!(picture.get_pixel(400, 250).0, WHITE);
+        let [dark, ..] = picture.get_pixel(900, 600).0;
+        assert!((95..110).contains(&dark), "{dark}");
+    }
+
+    #[test]
+    fn words_inside_a_shape_never_leave_it() {
+        let diamond = read(json!({
+            "shape": "diamond", "x": 100, "y": 100, "width": 160, "height": 120,
+            "inside": "Is the payment approved by the bank?", "fill": "white", "color": "none"
+        }));
+        let picture = picture(&[whole(diamond)], [0, 0, 255, 255]);
+        let outside =
+            |x: f32, y: f32| ((x - 180.0) / 80.0).abs() + ((y - 160.0) / 60.0).abs() > 1.05;
+        for (x, y, pixel) in picture.enumerate_pixels() {
+            if outside(x as f32, y as f32) {
+                assert_eq!(pixel.0, [0, 0, 255, 255], "ink at {x}, {y}");
+            }
+        }
+        assert!(
+            picture.pixels().any(|pixel| pixel.0[2] < 90),
+            "the words are there"
+        );
+    }
+
+    #[test]
+    fn a_pulse_shows_beyond_the_drawing_and_fades() {
+        let circle = read(
+            json!({ "shape": "circle", "x": 100, "y": 100, "width": 60, "height": 60, "pulse": true }),
+        );
+        let ink_outside = |phase| {
+            let item = Item {
+                pulse: phase,
+                ..whole(Arc::clone(&circle))
+            };
+            picture(&[item], WHITE)
+                .enumerate_pixels()
+                .filter(|(x, y, pixel)| (*x < 95 || *y < 95) && pixel.0 != WHITE)
+                .count()
+        };
+        assert_eq!(ink_outside(None), 0);
+        assert!(ink_outside(Some(0.5)) > 0);
+        assert_eq!(ink_outside(Some(1.0)), 0);
+    }
+
+    /** Draws the tools for explaining and for diagrams, as pictures to look
+    over by eye. Run it like `draw_one_of_everything_for_a_look`. */
+    #[test]
+    #[ignore = "writes pictures for a person to check"]
+    fn draw_the_explaining_tools_for_a_look() {
+        let Some(out) = std::env::var_os("DENDRI_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
+        std::fs::create_dir_all(&out).expect("the picture folder can be made");
+        let numbered = |mut item: Arc<Drawing>, id: u64| {
+            Arc::make_mut(&mut item).id = id;
+            whole(item)
+        };
+        let diagram = [
+            json!({ "shape": "rounded_box", "name": "app", "x": 80, "y": 120, "width": 180, "height": 80, "inside": "Phone app" }),
+            json!({ "shape": "cylinder", "name": "store", "x": 480, "y": 60, "width": 140, "height": 110, "inside": "Orders", "fill": "teal" }),
+            json!({ "shape": "cloud", "name": "web", "x": 470, "y": 260, "width": 180, "height": 120, "inside": "Payment service", "fill": "light blue", "color": "steelblue" }),
+            json!({ "shape": "connector", "from": "app", "to": "store", "inside": "saves" }),
+            json!({ "shape": "connector", "from": "app", "to": "web", "color": "orange", "dashed": true }),
+            json!({ "shape": "arrow", "from": "store", "to": "web", "color": "green" }),
+            json!({ "shape": "diamond", "x": 800, "y": 90, "width": 200, "height": 130, "inside": "Is it paid?", "fill": "gold" }),
+            json!({ "shape": "star", "x": 820, "y": 270, "width": 120, "height": 120, "rotate": 20, "fill": "gold", "color": "orange", "pulse": true }),
+            json!({ "shape": "bracket", "x": 80, "y": 440, "width": 300, "height": 60, "text": "All of this is new", "color": "crimson" }),
+            json!({ "shape": "bracket", "x": 460, "y": 440, "width": 60, "height": 180, "text": "Six rows", "color": "purple" }),
+            json!({ "shape": "measure", "x": 80, "y": 620, "to_x": 380, "to_y": 620 }),
+            json!({ "shape": "step", "x": 700, "y": 460, "inside": 1, "text": "Open the menu" }),
+            json!({ "shape": "step", "x": 700, "y": 510, "inside": 2, "text": "Choose Export", "fill": "green" }),
+            json!({ "shape": "step", "x": 1180, "y": 560, "inside": 12, "text": "Near the edge" }),
+            json!({ "shape": "marker", "x": 700, "y": 600, "width": 260, "height": 26 }),
+            json!({ "shape": "marker", "x": 700, "y": 640, "width": 260, "height": 26, "color": "hotpink" }),
+        ];
+        let mut diagram: Vec<Item> = diagram
+            .into_iter()
+            .zip(1..)
+            .map(|(item, id)| numbered(read(item), id))
+            .collect();
+        for item in &mut diagram {
+            item.pulse = item.drawing.style.pulse.then_some(0.45);
+        }
+        let explaining = [
+            json!({ "shape": "spotlight", "x": 120, "y": 120, "width": 260, "height": 120 }),
+            json!({ "shape": "spotlight", "x": 300, "y": 200, "width": 200, "height": 140, "color": "gold" }),
+            json!({ "shape": "zoom", "x": 420, "y": 480, "width": 160, "height": 70, "times": 3, "text": "Three times as large" }),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(|(item, id)| numbered(read(item), id))
+        .collect::<Vec<_>>();
+        for (name, items) in [("diagram", &diagram), ("explaining", &explaining)] {
+            for (tone, background) in [("light", [250, 250, 252, 255]), ("dark", [30, 30, 36, 255])]
+            {
+                picture(items, background)
+                    .save(out.join(format!("{name}-{tone}.png")))
+                    .expect("the picture is saved");
+            }
+        }
     }
 
     /** Draws one of everything on white and on dark, as pictures to look over

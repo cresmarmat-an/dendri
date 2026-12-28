@@ -11,7 +11,7 @@ use dendri_desktop::{
 };
 use serde_json::{json, Value};
 
-use crate::drawing::{Board, Surface};
+use crate::drawing::{self, Board, Drawing, Picture, Surface};
 use crate::files::Handed;
 use crate::mark::Locate;
 use crate::memory::Memory;
@@ -126,18 +126,56 @@ impl ToolContext {
         }
     }
 
-    /// The display the last screenshot shows, for placing drawings on it.
-    pub fn surface(&self) -> Result<Surface<'_>, AgentError> {
+    /** Reads the drawings of a call, placed on the display the last screenshot
+    shows. One may join another of the same call by its name. */
+    pub fn read_drawings(&self, tool: &str, items: &[&Value]) -> Result<Vec<Drawing>, AgentError> {
         let shot = self
             .last_screenshot
             .as_ref()
             .ok_or(AgentError::NoScreenshot)?;
-        Ok(Surface {
-            display: ScreenRect::from(&shot.display),
-            ratio: f64::from(shot.ratio),
-            scale: f64::from(shot.display.scale.max(0.5)),
-            controls: &self.controls,
-        })
+        let look_closer = |area| self.look_closer(shot.display.index, area);
+        let mut drawings: Vec<Drawing> = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let surface = Surface {
+                display: ScreenRect::from(&shot.display),
+                ratio: f64::from(shot.ratio),
+                scale: f64::from(shot.display.scale.max(0.5)),
+                controls: &self.controls,
+                look_closer: &look_closer,
+                drawn: &|name| {
+                    drawing::place_of(&drawings, name).or_else(|| self.board.place(name))
+                },
+            };
+            let read = drawing::read_item(item, &surface).map_err(|problem| {
+                let which = if items.len() > 1 {
+                    format!("drawing {}: ", index + 1)
+                } else {
+                    String::new()
+                };
+                AgentError::BadArguments {
+                    tool: tool.to_owned(),
+                    detail: format!("{which}{problem}"),
+                }
+            })?;
+            drawings.push(read);
+        }
+        Ok(drawings)
+    }
+
+    /// A sharp picture of `area`, taken from the screen itself rather than the smaller screenshot.
+    fn look_closer(&self, display: usize, area: ScreenRect) -> Result<Picture, String> {
+        let shot = dendri_desktop::capture(Some(display), (area.x, area.y), u32::MAX)
+            .map_err(|error| error.to_string())?;
+        let offset = |at: i32, start: i32| u32::try_from(at - start).unwrap_or_default();
+        let part = image::imageops::crop_imm(
+            &shot.image,
+            offset(area.x, shot.display.x),
+            offset(area.y, shot.display.y),
+            area.width.unsigned_abs(),
+            area.height.unsigned_abs(),
+        )
+        .to_image();
+        Ok(Picture::from(part))
     }
 
     /**

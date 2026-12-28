@@ -14,7 +14,7 @@ const MOST_SHOWN: usize = 200;
 /// How long after it left a drawing is still mentioned to the model.
 const WORTH_TELLING: Duration = Duration::from_secs(600);
 /// How many that left the screen are remembered.
-const REMEMBERED: usize = 20;
+const REMEMBERED: usize = 60;
 
 /// A drawing on the screen and how its time stands.
 #[derive(Debug, Clone)]
@@ -73,6 +73,9 @@ impl Board {
         let mut state = self.state();
         state.next_id += 1;
         drawing.id = state.next_id;
+        if drawing.counts && drawing.inside.is_empty() {
+            drawing.inside = next_number(&state.entries).to_string();
+        }
         let own_name = crate::drawing::shapes::find(&drawing.name).is_none() && !drawing.hint;
         if own_name {
             let name = drawing.name.to_lowercase();
@@ -104,46 +107,140 @@ impl Board {
         name
     }
 
-    /** Changes the drawing called `name` and brings it back when it had left.
-    `name` may be part of the name, and "it" or nothing means the newest. The
-    error lists the names there are. */
+    /** Changes the drawing called `name`, or every drawing of the group with
+    that name, and brings them back when they had left. `name` may be part of a
+    drawing's name, and "it" or nothing means the newest. Lines that join a
+    changed drawing are drawn again. The error lists the names there are. */
     pub fn change(
         &self,
         name: &str,
         now: Instant,
-        change: impl FnOnce(&mut Drawing) -> Result<(), String>,
-    ) -> Result<String, String> {
+        change: impl FnOnce(&mut [Drawing]) -> Result<(), String>,
+    ) -> Result<Vec<String>, String> {
         let mut state = self.state();
-        let index = find(&state.entries, name).ok_or_else(|| no_such(&state.entries, name))?;
-        let entry = &mut state.entries[index];
-        let mut drawing = Drawing::clone(&entry.shown.drawing);
-        change(&mut drawing)?;
-        let name = drawing.name.clone();
-        entry.shown = Shown {
-            drawing: Arc::new(drawing),
-            since: now,
-            leaving: None,
-        };
-        entry.gone = false;
-        Ok(name)
+        let chosen = find(&state.entries, name).ok_or_else(|| no_such(&state.entries, name))?;
+        let mut drawings: Vec<Drawing> = chosen
+            .iter()
+            .map(|index| Drawing::clone(&state.entries[*index].shown.drawing))
+            .collect();
+        change(&mut drawings)?;
+        let names: Vec<String> = drawings
+            .iter()
+            .map(|drawing| drawing.name.clone())
+            .collect();
+        for (index, drawing) in chosen.into_iter().zip(drawings) {
+            state.entries[index] = Entry {
+                shown: Shown {
+                    drawing: Arc::new(drawing),
+                    since: now,
+                    leaving: None,
+                },
+                gone: false,
+            };
+        }
+        follow(&mut state.entries, &names);
+        Ok(names)
     }
 
-    /// Starts fading out the drawings called `names`, and returns the ones found.
+    /** Starts fading out the drawings and groups called `names`, with the lines
+    that join them, and returns what was found. */
     pub fn erase(&self, names: &[String], now: Instant) -> Result<Vec<String>, String> {
         let mut state = self.state();
         let mut found = Vec::new();
         for name in names {
-            let index = find(&state.entries, name).ok_or_else(|| no_such(&state.entries, name))?;
-            found.push(index);
+            found.extend(find(&state.entries, name).ok_or_else(|| no_such(&state.entries, name))?);
         }
-        Ok(found
-            .into_iter()
-            .map(|index| {
-                let shown = &mut state.entries[index].shown;
-                shown.leaving.get_or_insert(now);
-                shown.drawing.name.clone()
+        Ok(leave(&mut state.entries, &found, now))
+    }
+
+    /// Starts fading out what went up last, all that went up together, and says whether there was any.
+    pub fn erase_last(&self, now: Instant) -> bool {
+        let mut state = self.state();
+        let entries = &mut state.entries;
+        let shown: Vec<usize> = (0..entries.len())
+            .filter(|index| {
+                let Entry { shown, gone } = &entries[*index];
+                !gone && shown.leaving.is_none() && !shown.drawing.hint
             })
-            .collect())
+            .collect();
+        let Some(last) = shown.iter().map(|index| entries[*index].shown.since).max() else {
+            return false;
+        };
+        let together: Vec<usize> = shown
+            .into_iter()
+            .filter(|index| entries[*index].shown.since == last)
+            .collect();
+        leave(entries, &together, now);
+        true
+    }
+
+    /// Starts fading out what is on the screen under exactly this name, and says whether there was any.
+    pub fn erase_shown(&self, name: &str, now: Instant) -> bool {
+        let mut state = self.state();
+        let shown = |index: &usize| {
+            let entry: &Entry = &state.entries[*index];
+            !entry.gone && entry.shown.leaving.is_none()
+        };
+        let exact = |index: &usize| {
+            let drawing = &state.entries[*index].shown.drawing;
+            drawing.name.eq_ignore_ascii_case(name) || drawing.group.eq_ignore_ascii_case(name)
+        };
+        let found = find(&state.entries, name)
+            .filter(|found| found.iter().any(shown) && found.iter().all(exact));
+        let Some(found) = found else {
+            return false;
+        };
+        leave(&mut state.entries, &found, now);
+        true
+    }
+
+    /// Brings back what left the screen last, all that left together, and returns the names.
+    pub fn bring_back(&self, now: Instant) -> Vec<String> {
+        let mut state = self.state();
+        let wanted = |entry: &&mut Entry| !entry.shown.drawing.hint;
+        let last = state
+            .entries
+            .iter_mut()
+            .filter(wanted)
+            .filter_map(|entry| entry.shown.leaving)
+            .max();
+        let Some(last) = last else {
+            return Vec::new();
+        };
+        state
+            .entries
+            .iter_mut()
+            .filter(wanted)
+            .filter(|entry| entry.shown.leaving == Some(last))
+            .map(|entry| {
+                entry.gone = false;
+                entry.shown.leaving = None;
+                entry.shown.since = now;
+                entry.shown.drawing.name.clone()
+            })
+            .collect()
+    }
+
+    /** Lets everything drawn or changed since `start` leave by itself after the
+    usual time, counted from `now`, kept or not. For a task that failed: nothing
+    is left to finish what it drew, or to take it down. */
+    pub fn let_go_since(&self, start: Instant, now: Instant) {
+        let mut state = self.state();
+        for entry in state.entries.iter_mut() {
+            let shown = &mut entry.shown;
+            if entry.gone || shown.leaving.is_some() || shown.since < start {
+                continue;
+            }
+            let drawing = Arc::make_mut(&mut shown.drawing);
+            drawing.keep = false;
+            drawing.seconds = None;
+            shown.since = now;
+        }
+    }
+
+    /// Where the drawing called `name` is, for a line that joins it.
+    pub fn place(&self, name: &str) -> Option<[f32; 4]> {
+        place(&self.state().entries, name)
     }
 
     /// Starts fading out everything, and returns how many there were.
@@ -257,11 +354,19 @@ impl Board {
                         )
                     })
                     .unwrap_or_default();
-                let words = match &drawing.figure {
-                    Figure::Text { text, .. } => format!(" saying \"{text}\""),
-                    _ if drawing.label.is_empty() => String::new(),
-                    _ => format!(" labeled \"{}\"", drawing.label),
-                };
+                let mut words = String::new();
+                if let Figure::Text { text, .. } = &drawing.figure {
+                    words.push_str(&format!(" saying \"{text}\""));
+                }
+                for (how, text) in [
+                    ("with", &drawing.inside),
+                    ("labeled", &drawing.label),
+                    ("in the group", &drawing.group),
+                ] {
+                    if !text.is_empty() {
+                        words.push_str(&format!(" {how} \"{text}\""));
+                    }
+                }
                 let state = match (entry.gone || entry.shown.leaving.is_some(), drawing.keep) {
                     (true, _) => ", no longer shown",
                     (false, true) => ", kept",
@@ -293,8 +398,9 @@ fn numbered(entries: &[Entry], shape: &str) -> String {
 /// Words that mean the newest drawing rather than a name.
 const NEWEST: &[&str] = &["", "it", "that", "last", "newest"];
 
-/// The newest drawing with this name, else the newest whose name holds it; shown ones first.
-fn find(entries: &[Entry], name: &str) -> Option<usize> {
+/** What `name` means: the newest drawing with this name, else every drawing of
+the group with this name, else the newest whose name holds it; shown ones first. */
+fn find(entries: &[Entry], name: &str) -> Option<Vec<usize>> {
     let wanted = name.trim().to_lowercase();
     let mut order: Vec<usize> = (0..entries.len())
         .filter(|index| !entries[*index].shown.drawing.hint)
@@ -306,21 +412,99 @@ fn find(entries: &[Entry], name: &str) -> Option<usize> {
         )
     });
     if NEWEST.contains(&wanted.as_str()) {
-        return order.first().copied();
+        return order.first().map(|index| vec![*index]);
     }
     let named = |index: &usize| entries[*index].shown.drawing.name.to_lowercase();
+    if let Some(index) = order.iter().find(|index| named(index) == wanted) {
+        return Some(vec![*index]);
+    }
+    let mut group: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|index| entries[*index].shown.drawing.group.to_lowercase() == wanted)
+        .collect();
+    // Ones that left before the rest of their group stay away.
+    if group.iter().any(|index| !entries[*index].gone) {
+        group.retain(|index| !entries[*index].gone);
+    }
+    if !group.is_empty() {
+        return Some(group);
+    }
     order
         .iter()
-        .find(|index| named(index) == wanted)
-        .or_else(|| order.iter().find(|index| named(index).contains(&wanted)))
-        .copied()
+        .find(|index| named(index).contains(&wanted))
+        .map(|index| vec![*index])
+}
+
+/// Starts fading out these entries and the lines that join them, and returns the names of the former.
+fn leave(entries: &mut [Entry], found: &[usize], now: Instant) -> Vec<String> {
+    let names: Vec<String> = found
+        .iter()
+        .map(|index| entries[*index].shown.drawing.name.clone())
+        .collect();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let joined = entry
+            .shown
+            .drawing
+            .link
+            .as_ref()
+            .is_some_and(|link| names.iter().any(|name| link.joins(name)));
+        if found.contains(&index) || (joined && !entry.gone) {
+            entry.shown.leaving.get_or_insert(now);
+        }
+    }
+    names
+}
+
+/// Draws the lines that join any of `names` again, where those are now.
+fn follow(entries: &mut [Entry], names: &[String]) {
+    let redrawn: Vec<(usize, Figure)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let link = entry.shown.drawing.link.as_ref()?;
+            names.iter().find(|name| link.joins(name))?;
+            let lines = link.lines(|name| place(entries, name))?;
+            Some((index, Figure::Lines(lines)))
+        })
+        .collect();
+    for (index, figure) in redrawn {
+        Arc::make_mut(&mut entries[index].shown.drawing).figure = figure;
+    }
+}
+
+/// Where the drawing called exactly `name` is; one on the screen before one that left.
+fn place(entries: &[Entry], name: &str) -> Option<[f32; 4]> {
+    let named = |entry: &&Entry| {
+        !entry.shown.drawing.hint && entry.shown.drawing.name.eq_ignore_ascii_case(name.trim())
+    };
+    let entry = entries
+        .iter()
+        .rev()
+        .filter(named)
+        .min_by_key(|entry| entry.gone)?;
+    Some(entry.shown.drawing.bounds())
+}
+
+/// The number a new step gets: one more than the highest on the screen.
+fn next_number(entries: &[Entry]) -> u32 {
+    entries
+        .iter()
+        .filter(|entry| !entry.gone && entry.shown.leaving.is_none())
+        .filter(|entry| entry.shown.drawing.counts)
+        .filter_map(|entry| entry.shown.drawing.inside.parse::<u32>().ok())
+        .max()
+        .unwrap_or_default()
+        .saturating_add(1)
 }
 
 fn no_such(entries: &[Entry], name: &str) -> String {
     let names: Vec<&str> = entries
         .iter()
         .filter(|entry| !entry.shown.drawing.hint)
-        .map(|entry| entry.shown.drawing.name.as_str())
+        .flat_map(|entry| [&entry.shown.drawing.name, &entry.shown.drawing.group])
+        .filter(|name| !name.is_empty())
+        .map(String::as_str)
         .collect();
     if names.is_empty() {
         "nothing is drawn on the screen".to_owned()
@@ -402,11 +586,11 @@ mod tests {
         let later = start + Duration::from_secs(5);
         assert!(names(&board, later).is_empty());
         assert!(!board.any_shown());
-        let changed = board.change("it", later, |drawing| {
-            drawing.grow(2.0);
+        let changed = board.change("it", later, |drawings| {
+            drawings[0].grow(2.0, [0.0, 0.0]);
             Ok(())
         });
-        assert_eq!(changed, Ok("arrow".to_owned()));
+        assert_eq!(changed, Ok(vec!["arrow".to_owned()]));
         assert_eq!(names(&board, later), ["arrow"]);
     }
 
@@ -415,8 +599,8 @@ mod tests {
         let board = Board::new(true);
         let now = Instant::now();
         board.add(line("arrow"), now);
-        let refused = board.change("arrow", now, |drawing| {
-            drawing.grow(9.0);
+        let refused = board.change("arrow", now, |drawings| {
+            drawings[0].grow(9.0, [0.0, 0.0]);
             Err("no".to_owned())
         });
         assert_eq!(refused, Err("no".to_owned()));
@@ -453,6 +637,119 @@ mod tests {
             board.let_go(shown.drawing.id, now);
         }
         assert_eq!(names(&board, now + FADE), ["circle"]);
+    }
+
+    #[test]
+    fn what_a_failed_task_drew_leaves_by_itself_even_when_it_was_kept() {
+        let board = Board::new(true);
+        let start = Instant::now();
+        let mut kept = line("circle");
+        kept.keep = true;
+        board.add(kept.clone(), start);
+        let task = start + Duration::from_secs(100);
+        kept.name = "star".into();
+        board.add(kept, task);
+        let failed = task + Duration::from_secs(30);
+        board.let_go_since(task, failed);
+        assert_eq!(
+            names(&board, failed),
+            ["circle", "star"],
+            "seen a moment longer"
+        );
+        board.on_screen(failed + USUAL, USUAL, FADE, false);
+        assert_eq!(names(&board, failed + USUAL + FADE), ["circle"]);
+    }
+
+    #[test]
+    fn what_left_together_comes_back_together() {
+        let board = Board::new(true);
+        let start = Instant::now();
+        assert!(board.bring_back(start).is_empty());
+        for name in ["arrow", "circle", "star"] {
+            board.add(line(name), start);
+        }
+        board.erase(&["star".into()], start).expect("a star");
+        let later = start + Duration::from_secs(1);
+        board.erase_all(later);
+        let gone = later + FADE;
+        assert!(names(&board, gone).is_empty());
+        assert_eq!(board.bring_back(gone), ["arrow", "circle"]);
+        assert_eq!(names(&board, gone), ["arrow", "circle"]);
+        assert_eq!(board.bring_back(gone), ["star"]);
+    }
+
+    #[test]
+    fn a_group_is_changed_and_erased_as_one() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        for name in ["arrow", "circle"] {
+            let mut drawing = line(name);
+            drawing.group = "plan".into();
+            board.add(drawing, now);
+        }
+        board.add(line("star"), now);
+        let mut count = 0;
+        let changed = board.change("Plan", now, |drawings| {
+            count = drawings.len();
+            Ok(())
+        });
+        assert_eq!((count, changed.map(|names| names.len())), (2, Ok(2)));
+        assert!(board.erase_shown("plan", now));
+        assert_eq!(names(&board, now + FADE), ["star"]);
+    }
+
+    #[test]
+    fn a_line_follows_the_drawings_it_joins_and_leaves_with_them() {
+        use crate::drawing::{End, Link};
+        let board = Board::new(true);
+        let now = Instant::now();
+        board.add(line("server"), now);
+        let mut joining = line("connector");
+        joining.link = Some(Link {
+            shape: "connector",
+            from: End::Drawing("server".into()),
+            to: End::Place([200.0, 0.0, 200.0, 0.0]),
+            gap: 0.0,
+        });
+        board.add(joining, now);
+        let start = || {
+            let shown = board.on_screen(now, USUAL, FADE, false);
+            shown[1].drawing.start()
+        };
+        board
+            .change("server", now, |drawings| {
+                drawings[0].shift([50.0, 0.0]);
+                Ok(())
+            })
+            .expect("the server moves");
+        assert_eq!(start(), [60.0, 10.0]);
+        board.erase(&["server".into()], now).expect("a server");
+        assert!(names(&board, now + FADE).is_empty());
+    }
+
+    #[test]
+    fn steps_count_up_from_what_is_on_the_screen() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        let step = || {
+            let mut step = line("step");
+            step.counts = true;
+            step
+        };
+        let mut seventh = step();
+        seventh.inside = "7".into();
+        board.add(step(), now);
+        board.add(seventh, now);
+        board.add(step(), now);
+        let inside: Vec<String> = board
+            .on_screen(now, USUAL, FADE, false)
+            .iter()
+            .map(|shown| shown.drawing.inside.clone())
+            .collect();
+        assert_eq!(inside, ["1", "7", "8"]);
+        board.erase_all(now);
+        board.add(step(), now);
+        assert!(board.describe(now, |_, _| None).ends_with("with \"1\""));
     }
 
     #[test]

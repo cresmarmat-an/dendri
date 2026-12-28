@@ -509,7 +509,7 @@ impl PointerLayer {
             let ctx = ui.ctx().clone();
             // Keeps animating; the window closes as soon as nothing is left to show.
             ctx.request_repaint();
-            if !overlay::covers(&ctx, TITLE, area) {
+            if !overlay::covers(&ctx, TITLE, area, &[]) {
                 return;
             }
             let painter = ctx.layer_painter(egui::LayerId::background());

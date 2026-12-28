@@ -4,7 +4,6 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use crate::drawing;
 use crate::tool::{place, ToolContext, ToolKind, ToolOutput, ToolSpec, CONTROL};
 use crate::AgentError;
 
@@ -58,16 +57,13 @@ fn run(context: &mut ToolContext, args: &Value) -> Result<ToolOutput, AgentError
             item[key] = value.clone();
         }
     }
-    let mut drawing = drawing::read_item(&item, &context.surface()?).map_err(|detail| {
-        AgentError::BadArguments {
-            tool: TOOL.to_owned(),
-            detail,
-        }
-    })?;
-    drawing.hint = true;
+    let drawings = context.read_drawings(TOOL, &[&item])?;
     // A system that cannot show the box loses nothing the task depends on.
     if context.board.can_show() {
-        context.board.add(drawing, Instant::now());
+        for mut drawing in drawings {
+            drawing.hint = true;
+            context.board.add(drawing, Instant::now());
+        }
     }
     Ok(ToolOutput::text("Shown to the user."))
 }

@@ -12,12 +12,15 @@ use dendri_desktop::ScreenRect;
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 use serde_json::{json, Map, Value};
 
+use super::link::{End, Link};
 use super::shapes::{self, Build, Heads, MOST_POINTS};
-use super::{color, picture, Backdrop, Drawing, Figure, Style};
+use super::{color, middle_of, picture, Backdrop, Drawing, Figure, Picture, Side, Style};
 use crate::tool::CONTROL;
 
 /// Longest text of one drawing, in characters.
 pub const LONGEST_TEXT: usize = 600;
+/// Longest text inside a shape, in characters.
+const LONGEST_INSIDE: usize = 120;
 /// Longest SVG path data taken, in characters.
 const LONGEST_PATH: usize = 60_000;
 /// Space kept between a control and what is drawn around or beside it, in points.
@@ -38,6 +41,28 @@ const TEXT_SIZE: (f64, f64) = (6.0, 240.0);
 const SECONDS: (f64, f64) = (1.0, 3600.0);
 /// Smallest and largest resize of a drawing in one change.
 const SCALE: (f64, f64) = (0.05, 20.0);
+/// Space kept between a line and a drawing it joins, in points.
+const LINK_GAP: f64 = 5.0;
+/// Width of a step's circle when no size is given, in points.
+const STEP_SIZE: f64 = 30.0;
+/// Depth of a bracket, in points.
+const BRACKET_DEPTH: f64 = 18.0;
+/// Color and strength of a marker pen when none is named.
+const MARKER_COLOR: Rgba = Rgba {
+    r: 255,
+    g: 214,
+    b: 10,
+    a: u8::MAX,
+};
+const MARKER_OPACITY: f64 = 0.42;
+/// How dark everything outside a spotlight becomes, and the range a request may ask for.
+const SPOTLIGHT_DIM: f32 = 0.6;
+const DIM: (f64, f64) = (0.1, 0.95);
+/// How many times as large a zoom shows its part of the screen, and the range allowed.
+const ZOOM_TIMES: f64 = 2.0;
+const TIMES: (f64, f64) = (1.2, 8.0);
+/// Most of the display's width or height an enlarged part may take.
+const ZOOM_SHARE: f64 = 0.45;
 
 /// The screen as the model last saw it: how its pixels map to the real ones.
 pub struct Surface<'a> {
@@ -47,22 +72,15 @@ pub struct Surface<'a> {
     /// Screen pixels per point on this display.
     pub scale: f64,
     pub controls: &'a Controls,
+    /// A sharp picture of part of the screen, for showing it larger.
+    pub look_closer: &'a dyn Fn(ScreenRect) -> Result<Picture, String>,
+    /// The box around the drawing with a given name, for lines that join drawings.
+    pub drawn: &'a dyn Fn(&str) -> Option<[f32; 4]>,
 }
 
 impl Surface<'_> {
     fn area(&self) -> Rect {
-        let ScreenRect {
-            x,
-            y,
-            width,
-            height,
-        } = self.display;
-        Rect::new(
-            f64::from(x),
-            f64::from(y),
-            f64::from(x) + f64::from(width),
-            f64::from(y) + f64::from(height),
-        )
+        rect_of(self.display)
     }
 
     /// A screenshot point in screen pixels, pulled back when it is far off the display.
@@ -117,6 +135,16 @@ fn best_named<'a>(controls: &'a [Control], wanted: &str) -> Option<&'a Control> 
         })
 }
 
+fn rect_of(area: ScreenRect) -> Rect {
+    let (left, top) = (f64::from(area.x), f64::from(area.y));
+    Rect::new(
+        left,
+        top,
+        left + f64::from(area.width),
+        top + f64::from(area.height),
+    )
+}
+
 /// One drawing as the model wrote it, with the lookups every shape shares.
 struct Item<'a> {
     fields: &'a Value,
@@ -144,15 +172,7 @@ impl Item<'_> {
         if given.as_str().is_some_and(|name| name.trim().is_empty()) {
             return Ok(None);
         }
-        let area = self.surface.control(given)?.rect;
-        let left = f64::from(area.x);
-        let top = f64::from(area.y);
-        Ok(Some(Rect::new(
-            left,
-            top,
-            left + f64::from(area.width),
-            top + f64::from(area.height),
-        )))
+        Ok(Some(rect_of(self.surface.control(given)?.rect)))
     }
 
     /// The point at two keys in screen pixels, when both are given.
@@ -194,25 +214,34 @@ impl Item<'_> {
         format!("`{}` needs {what}", self.text("shape"))
     }
 
+    /// The box a shape that goes around something fits.
+    fn boxed(&self) -> Result<Rect, String> {
+        self.area()?
+            .ok_or_else(|| self.needs("x, y, width and height, or a `control`"))
+    }
+
     fn figure(&self, build: Build) -> Result<Figure, String> {
         let lines = match build {
-            Build::Around(outline) => {
-                let area = self
-                    .area()?
-                    .ok_or_else(|| self.needs("x, y, width and height, or a `control`"))?;
-                shapes::flatten(&outline(area), Heads::None)
+            Build::Around(outline) | Build::Marker(outline) | Build::Spotlight(outline) => {
+                shapes::flatten(&outline(self.boxed()?), Heads::None)
             }
-            Build::Between(outline, heads) => {
-                let (from, to) = self.ends()?;
-                shapes::flatten(&outline(from, to), heads)
+            Build::Beside(outline) => {
+                shapes::flatten(&outline(self.strip_beside(self.boxed()?)), Heads::None)
+            }
+            Build::Between(..) | Build::Measure(_) => {
+                let link = self.joined()?;
+                link.lines(self.surface.drawn)
+                    .ok_or_else(|| self.needs("two places to join"))?
             }
             Build::Through(outline) => {
                 let points = self.points()?;
                 shapes::flatten(&outline(&points), Heads::None)
             }
             Build::Path => shapes::flatten(&self.path()?, Heads::None),
+            Build::Step => shapes::flatten(&self.step()?, Heads::None),
             Build::Text => return self.words(),
             Build::Picture => return self.picture(),
+            Build::Zoom => return self.zoomed(),
         };
         let first = lines.first().and_then(|line| line.points.first());
         if lines
@@ -225,21 +254,132 @@ impl Item<'_> {
         Ok(Figure::Lines(lines))
     }
 
-    /// Where a line starts and ends. Pointing at a control needs no coordinates.
-    fn ends(&self) -> Result<(Point, Point), String> {
+    /** What a line goes between: two things named with `from` and `to`, two
+    points, or a control it points at, which needs no coordinates. */
+    fn joined(&self) -> Result<Link, String> {
+        let shape = shapes::find(self.text("shape")).map_or("line", |shape| shape.name);
+        let link = |from: End, to: End| Link {
+            shape,
+            from,
+            to,
+            gap: LINK_GAP * self.surface.scale,
+        };
+        let point = |at: Point| End::Place([at.x, at.y, at.x, at.y]);
         let start = self.point("x", "y")?;
+        let end = self.point("to_x", "to_y")?;
+        let (from, to) = (self.end("from")?, self.end("to")?);
+        let named = from.is_some() || to.is_some();
+        if named {
+            return from
+                .or(start.map(point))
+                .zip(to.or(end.map(point)))
+                .map(|(from, to)| link(from, to))
+                .ok_or_else(|| self.needs("both `from` and `to`, or a place for the other end"));
+        }
         if let Some(control) = self.control()? {
             let target = control.inflate(self.gap(), self.gap());
             let start = start.unwrap_or_else(|| {
                 let reach = ARROW_REACH * self.surface.scale;
                 open_side(target, self.surface.area(), Vec2::new(reach, reach)).0
             });
-            return Ok((start, nearest(target, start)));
+            return Ok(link(point(start), point(nearest(target, start))));
         }
-        let end = self.point("to_x", "to_y")?;
         start
             .zip(end)
-            .ok_or_else(|| self.needs("x, y, to_x and to_y, or a `control` to point at"))
+            .map(|(start, end)| link(point(start), point(end)))
+            .ok_or_else(|| {
+                self.needs("x, y, to_x and to_y, `from` and `to`, or a `control` to point at")
+            })
+    }
+
+    /// The drawing or control named at `key`: a drawing's name first, then a control.
+    fn end(&self, key: &str) -> Result<Option<End>, String> {
+        let Some(given) = self.fields.get(key).filter(|given| !given.is_null()) else {
+            return Ok(None);
+        };
+        let name = given.as_str().unwrap_or_default().trim();
+        if given.is_string() && name.is_empty() {
+            return Ok(None);
+        }
+        if !name.is_empty() && (self.surface.drawn)(name).is_some() {
+            return Ok(Some(End::Drawing(name.to_owned())));
+        }
+        let control = self.surface.control(given).map_err(|_| {
+            format!("`{key}` is {given}, which is neither a drawing nor a listed control")
+        })?;
+        let area = rect_of(control.rect);
+        Ok(Some(End::Place([area.x0, area.y0, area.x1, area.y1])))
+    }
+
+    /// The strip a bracket fills: right of a tall box, under a wide one.
+    fn strip_beside(&self, area: Rect) -> Rect {
+        let depth = BRACKET_DEPTH * self.surface.scale;
+        if area.height() >= area.width() {
+            Rect::new(area.x1, area.y0, area.x1 + depth, area.y1)
+        } else {
+            Rect::new(area.x0, area.y1, area.x1, area.y1 + depth)
+        }
+    }
+
+    /// A circle around the place given, or over the top left corner of the control.
+    fn step(&self) -> Result<BezPath, String> {
+        let middle = match (self.point("x", "y")?, self.control()?) {
+            (Some(at), _) => at,
+            (None, Some(control)) => control.origin(),
+            (None, None) => return Err(self.needs("x and y of its middle, or a `control`")),
+        };
+        let size = match self.number("width")? {
+            Some(width) if width > 0.0 => width * self.surface.ratio,
+            Some(_) => return Err("`width` must be above 0".to_owned()),
+            None => STEP_SIZE * self.surface.scale,
+        };
+        Ok(shapes::ellipse(Rect::from_center_size(
+            middle,
+            (size, size),
+        )))
+    }
+
+    /// Part of the screen shown larger, where there is most room beside it or at `to_x`, `to_y`.
+    fn zoomed(&self) -> Result<Figure, String> {
+        let display = self.surface.area();
+        let source = self.boxed()?.intersect(display);
+        if source.width() < 1.0 || source.height() < 1.0 {
+            return Err(self.needs("a part of the screen in the screenshot"));
+        }
+        let wanted = number(self.fields, "times")?
+            .unwrap_or(ZOOM_TIMES)
+            .clamp(TIMES.0, TIMES.1);
+        let times = wanted
+            .min(display.width() * ZOOM_SHARE / source.width())
+            .min(display.height() * ZOOM_SHARE / source.height());
+        if times < TIMES.0 {
+            return Err("that part is too large to show larger; choose a smaller one".to_owned());
+        }
+        let size = source.size().to_vec2() * times;
+        let at = match self.point("to_x", "to_y")? {
+            Some(at) => kept_on(display, at, size),
+            None => {
+                let apart = ARROW_REACH * self.surface.scale / 2.0;
+                open_side(source.inflate(apart, apart), display, size).1
+            }
+        };
+        let picture = (self.surface.look_closer)(ScreenRect {
+            x: source.x0.floor() as i32,
+            y: source.y0.floor() as i32,
+            width: source.width().ceil() as i32,
+            height: source.height().ceil() as i32,
+        })?;
+        Ok(Figure::Picture {
+            top_left: [at.x as f32, at.y as f32],
+            size: [size.x as f32, size.y as f32],
+            picture: Arc::new(picture),
+            zoomed_from: Some([
+                source.x0 as f32,
+                source.y0 as f32,
+                source.x1 as f32,
+                source.y1 as f32,
+            ]),
+        })
     }
 
     fn points(&self) -> Result<Vec<Point>, String> {
@@ -359,6 +499,7 @@ impl Item<'_> {
             top_left: [at.x as f32, at.y as f32],
             size: [size.x as f32, size.y as f32],
             picture: Arc::new(opened),
+            zoomed_from: None,
         })
     }
 }
@@ -411,6 +552,18 @@ fn nearest(area: Rect, from: Point) -> Point {
     }
 }
 
+/// The top left corner nearest to `corner` that keeps something of this size on the display.
+fn kept_on(display: Rect, corner: Point, size: Vec2) -> Point {
+    Point::new(
+        corner
+            .x
+            .clamp(display.x0, (display.x1 - size.x).max(display.x0)),
+        corner
+            .y
+            .clamp(display.y0, (display.y1 - size.y).max(display.y0)),
+    )
+}
+
 /** The side of `target` with the most room on `display`: a point `size` away
 from it for an arrow to come from, and the top left corner of something of
 `size` placed there. */
@@ -432,16 +585,7 @@ fn open_side(target: Rect, display: Rect, size: Vec2) -> (Point, Point) {
             .max_by(|left, right| left.1.total_cmp(right.1));
         best.map_or(0, |(index, _)| index)
     };
-    let inside = |corner: Point| {
-        Point::new(
-            corner
-                .x
-                .clamp(display.x0, (display.x1 - size.x).max(display.x0)),
-            corner
-                .y
-                .clamp(display.y0, (display.y1 - size.y).max(display.y0)),
-        )
-    };
+    let inside = |corner| kept_on(display, corner, size);
     match side {
         0 => (
             Point::new(target.x1 + size.x, middle.y - size.y * 0.4),
@@ -510,11 +654,21 @@ fn read_color(fields: &Value, key: &str) -> Result<Option<Option<Rgba>>, String>
 
 /// Applies the looks named in `fields` to `style`, leaving the rest as it was.
 fn read_style(fields: &Value, style: &mut Style) -> Result<(), String> {
-    if let Some(color) = read_color(fields, "color")? {
+    let color = read_color(fields, "color")?;
+    let fill_opacity = number(fields, "fill_opacity")?;
+    if style.marker {
+        // A marker pen has no line, so its color is that of its ink.
+        if let Some(Some(ink)) = color {
+            let strength = style.fill.map_or(MARKER_OPACITY, |fill| {
+                f64::from(fill.a) / f64::from(u8::MAX)
+            });
+            style.fill = Some(faded(ink, fill_opacity.unwrap_or(strength)));
+        }
+    } else if let Some(color) = color {
         style.color = Some(color.unwrap_or(NO_LINE));
     }
-    let fill_opacity = number(fields, "fill_opacity")?;
     if let Some(fill) = read_color(fields, "fill")? {
+        style.note_fill = false;
         style.fill = fill.map(|fill| {
             // A hex value with its own transparency is taken as written.
             if fill.a == u8::MAX || fill_opacity.is_some() {
@@ -538,6 +692,14 @@ fn read_style(fields: &Value, style: &mut Style) -> Result<(), String> {
     if let Some(dashed) = fields.get("dashed").and_then(Value::as_bool) {
         style.dashed = dashed;
     }
+    if let Some(pulse) = fields.get("pulse").and_then(Value::as_bool) {
+        style.pulse = pulse;
+    }
+    if style.dim.is_some() {
+        if let Some(dim) = limited(fields, "dim", DIM)? {
+            style.dim = Some(dim);
+        }
+    }
     if let Some(background) = read_color(fields, "background")? {
         style.backdrop = background.map_or(Backdrop::Clear, Backdrop::Color);
     }
@@ -549,6 +711,72 @@ fn faded(color: Rgba, opacity: f64) -> Rgba {
         a: (opacity.clamp(0.0, 1.0) * f64::from(u8::MAX)).round() as u8,
         ..color
     }
+}
+
+/// How a shape looks before the request says anything about it.
+fn usual_style(build: Build) -> Style {
+    match build {
+        Build::Marker(_) => Style {
+            marker: true,
+            color: Some(NO_LINE),
+            fill: Some(faded(MARKER_COLOR, MARKER_OPACITY)),
+            ..Style::default()
+        },
+        Build::Spotlight(_) => Style {
+            color: Some(NO_LINE),
+            dim: Some(SPOTLIGHT_DIM),
+            ..Style::default()
+        },
+        _ => Style::default(),
+    }
+}
+
+/** Where a shape's words go, and what follows from the words inside it: a
+closed shape with words gets a solid fill, so they can be read. */
+fn place_words(build: Build, fields: &Value, drawing: &mut Drawing) -> Result<(), String> {
+    match build {
+        Build::Step => {
+            drawing.counts = true;
+            drawing.label_side = Side::Right;
+        }
+        Build::Beside(_) => {
+            let [left, top, right, bottom] = drawing.bounds();
+            drawing.label_side = if bottom - top >= right - left {
+                Side::Right
+            } else {
+                Side::Below
+            };
+        }
+        Build::Measure(_) if drawing.inside.is_empty() => {
+            drawing.inside = measured(drawing);
+        }
+        _ => {}
+    }
+    let closed =
+        matches!(&drawing.figure, Figure::Lines(lines) if lines.iter().any(|line| line.closed));
+    if closed && (drawing.counts || !drawing.inside.is_empty()) {
+        if fields.get("fill").is_none() {
+            drawing.style.note_fill = true;
+        } else if number(fields, "fill_opacity")?.is_none() {
+            drawing.style.fill = drawing.style.fill.map(|fill| faded(fill, 1.0));
+        }
+    }
+    Ok(())
+}
+
+/// How long a measuring line is, in the screen's pixels.
+fn measured(drawing: &Drawing) -> String {
+    let Figure::Lines(lines) = &drawing.figure else {
+        return String::new();
+    };
+    // The mark at one end comes first, then the line itself.
+    let long = lines
+        .get(1)
+        .map_or(0.0, |line| match line.points.as_slice() {
+            [[from_x, from_y], .., [to_x, to_y]] => (to_x - from_x).hypot(to_y - from_y),
+            _ => 0.0,
+        });
+    format!("{} px", long.round())
 }
 
 /// How long a drawing stays, when the call says.
@@ -588,35 +816,107 @@ pub fn read_item(item: &Value, surface: &Surface<'_>) -> Result<Drawing, String>
     }
     if !matches!(shape.build, Build::Text) {
         drawing.label = clipped(item.text("text"));
+        drawing.inside = inside_words(fields);
     }
+    if matches!(shape.build, Build::Between(..) | Build::Measure(_)) {
+        // Only a line that joins a drawing has anything to follow.
+        drawing.link = Some(item.joined()?).filter(|link| {
+            [&link.from, &link.to]
+                .into_iter()
+                .any(|end| matches!(end, End::Drawing(_)))
+        });
+    }
+    read_group(fields, &mut drawing);
+    drawing.style = usual_style(shape.build);
     read_style(fields, &mut drawing.style)?;
+    place_words(shape.build, fields, &mut drawing)?;
     read_stay(fields, &mut drawing)?;
+    if let Some(degrees) = number(fields, "rotate")? {
+        turn(std::slice::from_mut(&mut drawing), degrees);
+    }
     Ok(drawing)
 }
 
-/// Applies a `change_drawing` call to a drawing already on the board.
-pub fn read_change(fields: &Value, drawing: &mut Drawing, ratio: f64) -> Result<(), String> {
-    read_style(fields, &mut drawing.style)?;
-    read_stay(fields, drawing)?;
+/// The words in the middle of a shape, which models may give as a number.
+fn inside_words(fields: &Value) -> String {
+    let words = match fields.get("inside") {
+        Some(Value::String(words)) => words.trim().to_owned(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => String::new(),
+    };
+    words.chars().take(LONGEST_INSIDE).collect()
+}
+
+/// The group a drawing belongs to, when the call names one.
+pub fn read_group(fields: &Value, drawing: &mut Drawing) {
+    if let Some(group) = fields.get("group").and_then(Value::as_str) {
+        drawing.group = clipped(group.trim());
+    }
+}
+
+/// Turns drawings around the middle of all of them. One turned by hand joins nothing any more.
+fn turn(drawings: &mut [Drawing], degrees: f64) {
+    let middle = middle_of(drawings);
+    for drawing in drawings {
+        drawing.turn((degrees % 360.0) as f32, middle);
+        drawing.link = None;
+    }
+}
+
+/** Applies a `change_drawing` call to drawings already on the board: one, or
+all of a group, which grow and turn around the middle they share. */
+pub fn read_change(fields: &Value, drawings: &mut [Drawing], ratio: f64) -> Result<(), String> {
+    let several = drawings.len() > 1;
+    for drawing in drawings.iter_mut() {
+        read_style(fields, &mut drawing.style)?;
+        read_stay(fields, drawing)?;
+        read_group(fields, drawing);
+    }
     if let Some(text) = fields.get("text").and_then(Value::as_str) {
-        let new = clipped(text.trim());
-        match &mut drawing.figure {
-            Figure::Text { text, .. } if !new.is_empty() => *text = new,
-            Figure::Text { .. } => return Err("text cannot be empty; erase it instead".to_owned()),
-            _ => drawing.label = new,
-        }
+        reword(drawings, text.trim())?;
+    }
+    if fields.get("inside").is_some() {
+        let [drawing] = drawings else {
+            return Err(ONE_AT_A_TIME.to_owned());
+        };
+        drawing.inside = inside_words(fields);
     }
     if let Some(scale) = limited(fields, "scale", SCALE)? {
-        drawing.grow(scale);
-        // Lines get bolder with the shape, or a grown arrow would look thin.
-        drawing.style.thickness = drawing.style.thickness.map(|thickness| {
-            (thickness * scale.sqrt()).clamp(THICKNESS.0 as f32, THICKNESS.1 as f32)
-        });
+        let middle = middle_of(drawings);
+        for drawing in drawings.iter_mut() {
+            drawing.grow(scale, middle);
+            drawing.link = drawing.link.take().filter(|_| several);
+            // Lines get bolder with the shape, or a grown arrow would look thin.
+            drawing.style.thickness = drawing.style.thickness.map(|thickness| {
+                (thickness * scale.sqrt()).clamp(THICKNESS.0 as f32, THICKNESS.1 as f32)
+            });
+        }
+    }
+    if let Some(degrees) = number(fields, "rotate")? {
+        turn(drawings, degrees);
     }
     let across = number(fields, "move_x")?.unwrap_or_default() * ratio;
     let down = number(fields, "move_y")?.unwrap_or_default() * ratio;
     if across != 0.0 || down != 0.0 {
-        drawing.shift([across as f32, down as f32]);
+        for drawing in drawings {
+            drawing.shift([across as f32, down as f32]);
+            drawing.link = drawing.link.take().filter(|_| several);
+        }
+    }
+    Ok(())
+}
+
+const ONE_AT_A_TIME: &str = "words are changed one drawing at a time; name one of the group";
+
+fn reword(drawings: &mut [Drawing], words: &str) -> Result<(), String> {
+    let [drawing] = drawings else {
+        return Err(ONE_AT_A_TIME.to_owned());
+    };
+    let new = clipped(words);
+    match &mut drawing.figure {
+        Figure::Text { text, .. } if !new.is_empty() => *text = new,
+        Figure::Text { .. } => return Err("text cannot be empty; erase it instead".to_owned()),
+        _ => drawing.label = new,
     }
     Ok(())
 }
@@ -632,7 +932,12 @@ pub fn style_schema() -> Map<String, Value> {
         "text_size": { "type": "number", "description": "Text height in points: 13 is small, 18 normal, 40 a headline" },
         "background": { "type": "string", "description": "Color behind text, or none for bare letters" },
         "opacity": { "type": "number", "minimum": 0.05, "maximum": 1 },
-        "text": { "type": "string", "maxLength": LONGEST_TEXT, "description": "The words of a text, or a label beside any other shape" }
+        "text": { "type": "string", "maxLength": LONGEST_TEXT, "description": "The words of a text, or a label beside any other shape" },
+        "inside": { "type": "string", "maxLength": LONGEST_INSIDE, "description": "A few words in the middle of a shape, which is then filled so they can be read, or on the middle of a line. A step's number, when it should not count by itself." },
+        "group": { "type": "string", "description": "A name several drawings share, to change or erase them together" },
+        "rotate": { "type": "number", "description": "Degrees to turn it clockwise. Words and pictures stay level." },
+        "pulse": { "type": "boolean", "description": "Rings travel out from it for a few seconds, to catch the eye" },
+        "dim": { "type": "number", "minimum": DIM.0, "maximum": DIM.1, "description": "How dark a spotlight makes the rest of the screen" }
     });
     match entries {
         Value::Object(entries) => entries,
@@ -669,6 +974,8 @@ mod tests {
         }
     }
 
+    const SERVER: [f32; 4] = [200.0, 200.0, 400.0, 300.0];
+
     fn surface(controls: &Controls) -> Surface<'_> {
         Surface {
             display: ScreenRect {
@@ -680,6 +987,14 @@ mod tests {
             ratio: 2.0,
             scale: 1.0,
             controls,
+            look_closer: &|area| {
+                Ok(Picture::solid(
+                    area.width as u32,
+                    area.height as u32,
+                    [9; 4],
+                ))
+            },
+            drawn: &|name| (name == "server").then_some(SERVER),
         }
     }
 
@@ -688,7 +1003,7 @@ mod tests {
     }
 
     fn change(drawing: &mut Drawing, fields: Value) -> Result<(), String> {
-        read_change(&fields, drawing, 2.0)
+        read_change(&fields, std::slice::from_mut(drawing), 2.0)
     }
 
     #[test]
@@ -878,5 +1193,167 @@ mod tests {
         assert_eq!(words.style.backdrop, Backdrop::Clear);
         assert!(matches!(&words.figure, Figure::Text { text, .. } if text == "Hello"));
         assert!(change(&mut words, json!({ "text": " " })).is_err());
+    }
+
+    fn lines(drawing: &Drawing) -> &[super::super::Line] {
+        match &drawing.figure {
+            Figure::Lines(lines) => lines,
+            _ => panic!("{} is not made of lines", drawing.name),
+        }
+    }
+
+    #[test]
+    fn a_line_joins_drawings_controls_and_places() {
+        let joined = read(json!({ "shape": "connector", "from": "server", "to": 2 }))
+            .expect("a drawing joined to a control");
+        // From the server's right side to the control's left one.
+        assert_eq!(joined.start(), [405.0, 250.0]);
+        assert_eq!(lines(&joined)[0].points.last(), Some(&[1795.0, 40.0]));
+        assert!(joined.link.is_some());
+        let to_place =
+            read(json!({ "shape": "arrow", "from": "server", "to_x": 400, "to_y": 125 }))
+                .expect("a drawing joined to a place");
+        assert_eq!(to_place.start(), [405.0, 250.0]);
+        assert_eq!(lines(&to_place)[0].points.last(), Some(&[800.0, 250.0]));
+        let plain = read(json!({ "shape": "arrow", "x": 1, "y": 1, "to_x": 9, "to_y": 9 }))
+            .expect("a plain arrow");
+        assert_eq!(plain.link, None, "nothing to follow");
+        for (item, words) in [
+            (
+                json!({ "shape": "arrow", "from": "server" }),
+                "both `from` and `to`",
+            ),
+            (
+                json!({ "shape": "arrow", "from": "server", "to": "router" }),
+                "neither a drawing nor a listed control",
+            ),
+        ] {
+            let problem = read(item).expect_err("an end is missing");
+            assert!(problem.contains(words), "{problem}");
+        }
+    }
+
+    #[test]
+    fn a_marker_takes_its_color_as_ink() {
+        let mark = json!({ "shape": "marker", "x": 0, "y": 0, "width": 90, "height": 10 });
+        let mut plain = read(mark.clone()).expect("a marker");
+        assert_eq!(plain.style.color, Some(NO_LINE));
+        assert_eq!(plain.style.fill, Some(faded(MARKER_COLOR, MARKER_OPACITY)));
+        change(&mut plain, json!({ "color": "red" })).expect("another ink");
+        assert_eq!(
+            plain.style.fill.map(|fill| (fill.r, fill.g, fill.a)),
+            Some((255, 0, 107))
+        );
+        assert_eq!(plain.style.color, Some(NO_LINE), "still no line");
+    }
+
+    #[test]
+    fn a_spotlight_dims_the_rest_as_much_as_asked() {
+        let spot = read(json!({ "shape": "spotlight", "control": 1 })).expect("a spotlight");
+        assert_eq!(spot.style.dim, Some(SPOTLIGHT_DIM));
+        assert_eq!(spot.style.color, Some(NO_LINE));
+        let dark = read(json!({ "shape": "spotlight", "control": 1, "dim": 7, "color": "red" }))
+            .expect("a darker one");
+        assert_eq!(dark.style.dim, Some(DIM.1 as f32));
+        assert_eq!(dark.style.color, color::parse("red"));
+        let plain = read(json!({ "shape": "box", "control": 1, "dim": 0.5 })).expect("a box");
+        assert_eq!(plain.style.dim, None, "only a spotlight dims");
+    }
+
+    #[test]
+    fn words_inside_a_closed_shape_get_something_to_be_read_on() {
+        let shape = |more: Value| {
+            let mut item = json!({ "shape": "cylinder", "x": 0, "y": 0, "width": 90, "height": 50, "inside": "Orders" });
+            for (key, value) in more.as_object().expect("fields") {
+                item[key] = value.clone();
+            }
+            read(item).expect("a cylinder")
+        };
+        assert!(shape(json!({})).style.note_fill);
+        let own = shape(json!({ "fill": "blue" })).style;
+        assert_eq!(
+            (own.note_fill, own.fill.map(|fill| fill.a)),
+            (false, Some(255))
+        );
+        let faint = shape(json!({ "fill": "blue", "fill_opacity": 0.5 })).style;
+        assert_eq!(faint.fill.map(|fill| fill.a), Some(128));
+        assert!(!shape(json!({ "fill": "none" })).style.note_fill);
+    }
+
+    #[test]
+    fn a_step_sits_at_its_spot_with_a_number_of_its_own_or_the_next() {
+        let step =
+            read(json!({ "shape": "step", "x": 100, "y": 50, "text": "Open it" })).expect("a step");
+        assert_eq!(step.bounds(), [185.0, 85.0, 215.0, 115.0]);
+        assert!(step.counts && step.inside.is_empty() && step.style.note_fill);
+        assert_eq!(
+            (step.label.as_str(), step.label_side),
+            ("Open it", Side::Right)
+        );
+        let given = read(json!({ "shape": "step", "control": 1, "inside": 4 })).expect("a step");
+        assert_eq!(given.inside, "4");
+        assert_eq!(super::super::center_of(given.bounds()), [400.0, 300.0]);
+    }
+
+    #[test]
+    fn a_measuring_line_says_how_long_it_is_on_the_screen() {
+        let line = json!({ "shape": "measure", "x": 10, "y": 10, "to_x": 160, "to_y": 10 });
+        assert_eq!(read(line.clone()).expect("a line").inside, "300 px");
+        let mut worded = line;
+        worded["inside"] = json!("one card");
+        assert_eq!(read(worded).expect("a line").inside, "one card");
+    }
+
+    #[test]
+    fn a_bracket_runs_along_the_longer_side() {
+        let tall = read(json!({ "shape": "bracket", "x": 0, "y": 0, "width": 50, "height": 200 }))
+            .expect("a bracket");
+        assert!(tall.bounds()[0] >= 99.0 && tall.label_side == Side::Right);
+        let wide = read(json!({ "shape": "bracket", "x": 0, "y": 0, "width": 200, "height": 50 }))
+            .expect("a bracket");
+        assert!(wide.bounds()[1] >= 99.0 && wide.label_side == Side::Below);
+    }
+
+    #[test]
+    fn a_zoom_shows_its_part_larger_beside_it_and_on_the_screen() {
+        let zoom = read(
+            json!({ "shape": "zoom", "x": 700, "y": 300, "width": 100, "height": 50, "times": 3 }),
+        )
+        .expect("a zoom");
+        let [left, top, right, bottom] = zoom.bounds();
+        assert_eq!([right - left, bottom - top], [600.0, 300.0]);
+        assert!(right <= 1400.0, "it does not cover what it shows");
+        assert!(left >= 0.0 && top >= 0.0 && bottom <= 1080.0);
+        assert_eq!(zoom.footprint()[2], 1600.0);
+        let placed = read(json!({
+            "shape": "zoom", "x": 700, "y": 300, "width": 100, "height": 50, "to_x": 940, "to_y": 20
+        }))
+        .expect("a zoom put near the edge");
+        assert_eq!(placed.bounds(), [1520.0, 40.0, 1920.0, 240.0]);
+        let capped = read(
+            json!({ "shape": "zoom", "x": 0, "y": 0, "width": 300, "height": 50, "times": 8 }),
+        )
+        .expect("as large as fits");
+        assert!(capped.bounds()[2] - capped.bounds()[0] <= 1920.0 * 0.45 + 1.0);
+        let whole = read(json!({ "shape": "zoom", "x": 0, "y": 0, "width": 960, "height": 540 }));
+        assert!(whole.expect_err("too large").contains("smaller"));
+    }
+
+    #[test]
+    fn a_group_grows_and_turns_around_its_own_middle() {
+        let mut pair = [0, 100].map(|x| {
+            read(json!({ "shape": "box", "x": x, "y": 0, "width": 50, "height": 50 }))
+                .expect("a box")
+        });
+        read_change(&json!({ "scale": 2 }), &mut pair, 2.0).expect("both grow");
+        assert_eq!(pair[0].bounds(), [-150.0, -50.0, 50.0, 150.0]);
+        assert_eq!(pair[1].bounds(), [250.0, -50.0, 450.0, 150.0]);
+        read_change(&json!({ "rotate": 180 }), &mut pair, 2.0).expect("both turn");
+        assert!(
+            (pair[0].bounds()[0] - 250.0).abs() < 0.1,
+            "they swap places"
+        );
+        let words = read_change(&json!({ "text": "Hi" }), &mut pair, 2.0);
+        assert!(words.is_err(), "one label for two drawings");
     }
 }
