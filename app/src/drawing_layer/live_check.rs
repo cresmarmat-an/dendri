@@ -17,6 +17,7 @@ use winit::platform::windows::EventLoopBuilderExtWindows;
 use super::{DrawingLayer, DrawingView};
 use crate::look::Look;
 use crate::pointer_layer::{LayerView, PointerLayer};
+use crate::sketch::{Sketch, SketchSettings};
 use crate::state::Conversation;
 use crate::ui_settings::UiSettings;
 
@@ -33,6 +34,7 @@ struct Check {
     look: Look,
     settings: UiSettings,
     board: Board,
+    sketch: Sketch,
     drawings: DrawingLayer,
     pointer: PointerLayer,
     conversation: Conversation,
@@ -183,6 +185,7 @@ fn drawings_land_on_their_pixels_and_leave_with_their_window() {
             ..Look::built_in(dendri_core::Shade::Light)
         },
         board: Board::new(true),
+        sketch: Sketch::new(SketchSettings::default()),
         drawings: DrawingLayer::default(),
         pointer: PointerLayer::default(),
         conversation: Conversation::default(),
