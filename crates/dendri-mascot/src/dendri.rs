@@ -237,6 +237,15 @@ pub fn draw_pointer(pose: &Pose, palette: &Palette) -> Vec<Shape> {
     shapes
 }
 
+/// Where the middle of Dendri's body is in this pose, with every bob and lean, and half its width.
+pub fn body(pose: &Pose, palette: &Palette) -> (Point, f32) {
+    let motion = motion(pose, palette);
+    (
+        placed(pose, &motion, motion.center),
+        BODY_RADIUS_X * motion.squash_x * hover_zoom(pose),
+    )
+}
+
 fn draw_parts(pose: &Pose, palette: &Palette, grounded: bool) -> Vec<Shape> {
     let motion = motion(pose, palette);
     let mut shapes = Vec::with_capacity(64);
@@ -248,7 +257,7 @@ fn draw_parts(pose: &Pose, palette: &Palette, grounded: bool) -> Vec<Shape> {
     feet(&mut shapes, &motion, palette);
     arms(&mut shapes, &motion, palette);
     antenna(&mut shapes, pose, &motion, palette);
-    body(&mut shapes, &motion, palette);
+    torso(&mut shapes, &motion, palette);
     face(&mut shapes, pose, &motion, palette);
     hand(&mut shapes, pose, &motion, palette);
     effects(&mut shapes, pose, &motion, palette);
@@ -820,7 +829,7 @@ fn glow(shapes: &mut Vec<Shape>, center: Point, radius: f32, color: Color, stren
     });
 }
 
-fn body(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
+fn torso(shapes: &mut Vec<Shape>, motion: &Motion, palette: &Palette) {
     let center = motion.center;
     let radius_x = BODY_RADIUS_X * motion.squash_x;
     let radius_y = BODY_RADIUS_Y * motion.squash_y;

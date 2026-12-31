@@ -6,7 +6,8 @@
     own; Enter sends and Shift+Enter starts a new line.
 
     The window keeps one size and place while Dendri stays put, because resizing
-    a transparent window shows a blank frame. Clicks on its empty parts fall
+    a transparent window shows a blank frame. It also covers Dendri, so the
+    buttons can come out of it, see `emerge`. Clicks on its empty parts fall
     through to whatever is underneath.
 */
 
@@ -28,7 +29,10 @@ use egui::{
 use crate::agenda::Due;
 use crate::alerts::AlertAnswer;
 use crate::attachments::{self, Suggestion};
+use crate::click_through::{self, ClickThrough};
+use crate::emerge::{self, Emergence, Parts};
 use crate::feed::{FeedMemory, FeedView};
+use crate::goo::Skin;
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
 use crate::paint;
@@ -49,10 +53,6 @@ feed keeps room; past this the text scrolls inside the field. */
 const ROW_SHARE: f32 = 0.6;
 /// The most height the feed may take; longer feeds scroll.
 const FEED_ROOM: f32 = 520.0;
-/// How often the bar looks at the cursor while clicks pass through it.
-const PASSTHROUGH_POLL: std::time::Duration = std::time::Duration::from_millis(60);
-/// Points around each control that still count as the control for clicks.
-const HIT_SLOP: f32 = 4.0;
 
 /// What the user did in the bar.
 pub enum PromptAction {
@@ -100,6 +100,8 @@ pub struct PromptView<'a> {
     pub speech: &'a SpeechSettings,
     /// Dendri's window and side, to sit beside it.
     pub anchor: Rect,
+    /// The middle of Dendri's body on the screen this moment and half its width, which the buttons come out of.
+    pub body: (Pos2, f32),
     pub side: DockSide,
     pub screen: Vec2,
     pub width: f32,
@@ -124,14 +126,22 @@ pub struct PromptBar {
     /** Whether the window took the keyboard as it opened. Kept while it is
     open, because the windowing library remakes a window when this changes. */
     opened_active: bool,
-    passthrough: bool,
+    clicks: ClickThrough,
     feed: FeedMemory,
+    /// Where the Settings button rests on the screen.
+    settings_button: Option<Rect>,
+    /// How far the row has come out of Dendri. It is still going back in for a moment after closing.
+    emergence: Emergence,
+    /// Whether the window reaches over Dendri, for the buttons to come out of it.
+    reaches: bool,
 }
 
 /// Where the window goes and which way the feed grows from the row.
 pub(crate) struct Placement {
     pub position: Pos2,
     pub size: Vec2,
+    /// The row and the feed, inside the window.
+    pub content: Rect,
     pub feed_above: bool,
 }
 
@@ -155,35 +165,59 @@ impl PromptBar {
 
     /// Opens the bar and puts the cursor in the text field.
     pub fn show_bar(&mut self) {
-        if !self.open {
-            self.open = true;
-            self.opened_active = true;
-        }
+        self.open_window(true);
         self.focus_pending = true;
     }
 
     /// Opens the bar for news, without taking the keyboard from what the user is typing in.
     pub fn show_quietly(&mut self) {
-        if !self.open {
-            self.open = true;
-            self.opened_active = false;
-        }
+        self.open_window(false);
     }
 
+    fn open_window(&mut self, active: bool) {
+        if !self.open && self.emergence.is_inside() {
+            self.opened_active = active;
+            // A new window starts out catching clicks.
+            self.clicks = ClickThrough::default();
+            /* Where the system does not say where the cursor is, the window catches
+            every click over all of it, so it must not lie over Dendri. */
+            self.reaches = click_through::works();
+        }
+        self.open = true;
+    }
+
+    /// Where the Settings button is on the screen, while the bar is open.
+    pub fn settings_button(&self) -> Option<Rect> {
+        self.settings_button.filter(|_| self.open)
+    }
+
+    /// Closes the bar at once. Its buttons go back into Dendri on their own time and take no clicks.
     pub fn close(&mut self) {
         self.open = false;
-        // A reopened window starts out catching clicks.
-        self.passthrough = false;
+        self.focus_pending = false;
     }
 
     /// Shows the bar's window when open and returns what the user did.
     pub fn show(&mut self, ctx: &egui::Context, mut view: PromptView<'_>) -> Vec<PromptAction> {
         let mut actions = Vec::new();
-        if !self.open {
+        let at = if self.reaches {
+            self.emergence.step(ctx, view.look, self.open)
+        } else {
+            self.emergence.jump(self.open)
+        };
+        if !self.open && self.emergence.is_inside() {
             return actions;
         }
         let room = shadow_room(view.look);
-        let placement = placement(view.anchor, view.side, view.screen, view.width, room);
+        let place = Place {
+            anchor: view.anchor,
+            side: view.side,
+            screen: view.screen,
+            width: view.width,
+            room,
+            reaches: self.reaches,
+        };
+        let placement = place.window();
         let builder = ViewportBuilder::default()
             .with_title(TITLE)
             .with_decorations(false)
@@ -207,19 +241,25 @@ impl PromptBar {
             if !dropped.is_empty() {
                 actions.push(PromptAction::Attach(dropped));
             }
-            let content = Rect::from_min_size(Pos2::ZERO, placement.size).shrink(room);
             let mut hits = Vec::new();
             self.contents(
                 ui,
                 &mut view,
-                content,
-                placement.feed_above,
+                &placement,
+                at,
                 focus,
                 &mut hits,
                 &mut actions,
             );
-            self.update_passthrough(ui.ctx(), &hits);
+            if !self.open {
+                // Only the picture of the bar is left.
+                hits.clear();
+            }
+            self.clicks.update(ui.ctx(), TITLE, &hits);
         });
+        if !self.open {
+            actions.clear();
+        }
         actions
     }
 
@@ -228,13 +268,14 @@ impl PromptBar {
         &mut self,
         ui: &mut Ui,
         view: &mut PromptView<'_>,
-        content: Rect,
-        feed_above: bool,
+        placement: &Placement,
+        at: f32,
         focus: bool,
         hits: &mut Vec<Rect>,
         actions: &mut Vec<PromptAction>,
     ) {
         let look = view.look;
+        let (content, feed_above) = (placement.content, placement.feed_above);
         let gap = look.theme.spacing.normal;
         let sketching = view.sketch.is_on();
         if sketching {
@@ -251,13 +292,21 @@ impl PromptBar {
             Pos2::new(content.left(), row_top),
             Vec2::new(content.width(), row_height),
         );
-        let (wanted, pencil) = ui
+        let row = ui
             .scope_builder(UiBuilder::new().max_rect(row_rect), |ui| {
-                row(ui, view, row_height, feed_above, focus, hits, actions)
+                let mut parts = Parts::new(ui, ROW_HEIGHT);
+                let done = row(
+                    ui, view, row_height, feed_above, focus, &mut parts, hits, actions,
+                );
+                let (body, girth) = view.body;
+                let dendri = (body - placement.position.to_vec2(), girth);
+                parts.emerge(ui, look, at, dendri);
+                done
             })
             .inner;
-        if (wanted - self.field_height).abs() > 0.5 {
-            self.field_height = wanted;
+        self.settings_button = Some(row.settings.translate(placement.position.to_vec2()));
+        if (row.field_height - self.field_height).abs() > 0.5 {
+            self.field_height = row.field_height;
             ui.ctx().request_repaint();
         }
         let mut feed_area = if feed_above {
@@ -282,14 +331,17 @@ impl PromptBar {
                 board: view.board,
                 area,
                 button: ROW_HEIGHT,
-                from: pencil,
+                from: row.pencil,
             };
             if sketch::show_strip(ui, &strip, hits) {
                 // The keyboard goes back to the text field, for the question about the drawing.
                 self.focus_pending = true;
             }
         }
-        self.feed_area(ui, view, feed_area, feed_above, hits, actions);
+        ui.scope(|ui| {
+            ui.multiply_opacity(emerge::feed_opacity(at));
+            self.feed_area(ui, view, feed_area, feed_above, hits, actions);
+        });
         if ui.input(|input| input.key_pressed(Key::Escape)) {
             actions.push(PromptAction::Close);
         }
@@ -376,67 +428,67 @@ impl PromptBar {
             ui.ctx().request_repaint();
         }
     }
-
-    /** Lets clicks fall through the clear parts of the window. The window gets no
-    pointer events while they fall through, so the cursor is read from the system. */
-    fn update_passthrough(&mut self, ctx: &egui::Context, hits: &[Rect]) {
-        let over_content = cursor_in_window(ctx)
-            .map(|cursor| hits.iter().any(|hit| hit.expand(HIT_SLOP).contains(cursor)));
-        let holding = ctx.input(|input| input.pointer.any_down());
-        // Without a system cursor reading the window keeps every click, as before.
-        let passthrough = over_content == Some(false) && !holding;
-        /* Set only on a change: the window keeps it even when the windowing library
-        restyles it. On Windows the library's own switch blanks the window, so a window
-        that is not ready yet is simply tried again on the next pass. */
-        if passthrough != self.passthrough {
-            let applied = dendri_desktop::set_click_through(TITLE, passthrough);
-            if !applied && !cfg!(windows) {
-                ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
-            }
-            if applied || !cfg!(windows) {
-                self.passthrough = passthrough;
-            }
-        }
-        if self.passthrough {
-            ctx.request_repaint_after(PASSTHROUGH_POLL);
-        }
-    }
 }
 
-/** The bar's window: as wide as the setting, tall enough for the row and a full
-feed, beside Dendri with the row level with the middle of its body, growing
-down from the row or up from it, whichever side of the screen has more room.
-It only moves when Dendri does. */
-pub(crate) fn placement(
-    anchor: Rect,
-    side: DockSide,
-    screen: Vec2,
-    bar_width: f32,
-    room: f32,
-) -> Placement {
-    let width = bar_width + room * 2.0;
-    let x = match side {
-        DockSide::Right => anchor.left() - width - GAP + room,
-        DockSide::Left => anchor.right() + GAP - room,
-    };
-    let x = x.clamp(-room, (screen.x - width + room).max(-room));
-    let body = paint::mascot_point(anchor, dendri_mascot::BODY_CENTER);
-    let row_top = (body.y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
-    let wanted = ROW_HEIGHT + FEED_ROOM;
-    // The feed ends above the taskbar, which would cover its last lines.
-    let below = (screen.y - panel::SCREEN_MARGIN - row_top).max(ROW_HEIGHT);
-    let above = row_top + ROW_HEIGHT;
-    let feed_above = below < wanted && above > below;
-    let (top, height) = if feed_above {
-        let height = wanted.min(above);
-        (row_top + ROW_HEIGHT - height, height)
-    } else {
-        (row_top, wanted.min(below))
-    };
-    Placement {
-        position: Pos2::new(x.round(), (top - room).round()),
-        size: Vec2::new(width, height + room * 2.0).round(),
-        feed_above,
+/// What decides where the bar's window goes.
+pub(crate) struct Place {
+    /// Dendri's window.
+    pub anchor: Rect,
+    pub side: DockSide,
+    pub screen: Vec2,
+    pub width: f32,
+    /// Clear room for shadows on every side.
+    pub room: f32,
+    /// Whether the window also covers Dendri, so what comes out of it crosses no window edge.
+    pub reaches: bool,
+}
+
+impl Place {
+    /** The bar's window: as wide as the setting, tall enough for the row and a full
+    feed, beside Dendri with the row level with the middle of its body, growing
+    down from the row or up from it, whichever side of the screen has more room.
+    It only moves when Dendri does. */
+    pub fn window(&self) -> Placement {
+        let Self {
+            anchor,
+            screen,
+            room,
+            ..
+        } = *self;
+        let width = self.width + room * 2.0;
+        let x = match self.side {
+            DockSide::Right => anchor.left() - width - GAP + room,
+            DockSide::Left => anchor.right() + GAP - room,
+        };
+        let x = x.clamp(-room, (screen.x - width + room).max(-room));
+        let body = paint::mascot_point(anchor, dendri_mascot::BODY_CENTER);
+        let row_top = (body.y - ROW_HEIGHT / 2.0).clamp(0.0, (screen.y - ROW_HEIGHT).max(0.0));
+        let wanted = ROW_HEIGHT + FEED_ROOM;
+        // The feed ends above the taskbar, which would cover its last lines.
+        let below = (screen.y - panel::SCREEN_MARGIN - row_top).max(ROW_HEIGHT);
+        let above = row_top + ROW_HEIGHT;
+        let feed_above = below < wanted && above > below;
+        let (top, height) = if feed_above {
+            let height = wanted.min(above);
+            (row_top + ROW_HEIGHT - height, height)
+        } else {
+            (row_top, wanted.min(below))
+        };
+        let bar = Rect::from_min_size(
+            Pos2::new(x, top - room).round(),
+            Vec2::new(width, height + room * 2.0).round(),
+        );
+        let mut window = bar;
+        if self.reaches {
+            window.min.x = window.min.x.min(anchor.left().round());
+            window.max.x = window.max.x.max(anchor.right().round());
+        }
+        Placement {
+            position: window.min,
+            size: window.size(),
+            content: bar.shrink(room).translate(-window.min.to_vec2()),
+            feed_above,
+        }
     }
 }
 
@@ -445,11 +497,19 @@ fn row_height(wanted: f32, room: f32) -> f32 {
     wanted.min(room * ROW_SHARE).max(ROW_HEIGHT)
 }
 
+/// What the bar needs to know of its row once it is laid out.
+struct Row {
+    /// The height the field's text wants.
+    field_height: f32,
+    /// The middle of the drawing button, where the drawing tools come from.
+    pencil: Pos2,
+    settings: Rect,
+}
+
 /** Text field, send, drawing, voice and settings, left to right. The row fills from the
 right so the buttons keep their size and the field takes what is left. The
 buttons sit on the row's edge nearest Dendri: the top, or the bottom when the
-feed is above. Returns the height the field's text wants, and the middle of the
-drawing button, where the drawing tools come from. */
+feed is above. */
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut Ui,
@@ -457,9 +517,10 @@ fn row(
     height: f32,
     feed_above: bool,
     focus: bool,
+    parts: &mut Parts,
     hits: &mut Vec<Rect>,
     actions: &mut Vec<PromptAction>,
-) -> (f32, Pos2) {
+) -> Row {
     let look = view.look;
     let running = view.conversation.is_running();
     let listening = view.conversation.voice.is_listening();
@@ -468,8 +529,11 @@ fn row(
     let align = if feed_above { Align::Max } else { Align::Min };
     let mut wanted = ROW_HEIGHT;
     let mut pencil = Pos2::ZERO;
+    let mut settings_button = Rect::NOTHING;
     let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(align), |ui| {
         let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
+        settings_button = settings.rect;
+        parts.add(ui, settings.rect, widgets::skin(look, Tone::Raised));
         if settings.on_hover_text(t("Settings")).clicked() {
             actions.push(PromptAction::OpenSettings);
         }
@@ -490,6 +554,7 @@ fn row(
             0.0
         };
         widgets::ripples(ui, look, voice.rect.center(), ROW_HEIGHT / 2.0, live);
+        parts.add(ui, voice.rect, widgets::skin(look, voice_tone(listening)));
         let voice_hint = tr!("Talk to Dendri. Click, or hold {}", view.voice_hotkey);
         if voice.on_hover_text(voice_hint).clicked() {
             actions.push(PromptAction::ToggleVoice);
@@ -507,6 +572,7 @@ fn row(
             });
             let button = button.inner;
             pencil = button.rect.center();
+            parts.add(ui, button.rect, widgets::skin(look, tone));
             let hint = if sketching {
                 t("Done drawing")
             } else {
@@ -526,6 +592,7 @@ fn row(
             ("send", Tone::Accent, t("Send"))
         };
         let send = widgets::icon_button(ui, look, send_icon, ROW_HEIGHT, send_tone, stops);
+        parts.add(ui, send.rect, widgets::skin(look, send_tone));
         if send.on_hover_text(hint).clicked() {
             actions.push(if stops {
                 PromptAction::Stop
@@ -547,7 +614,13 @@ fn row(
             .id_salt("dendri-prompt")
             .hint_text(hint_text)
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+        let pill = Rect::from_min_size(
+            ui.available_rect_before_wrap().min,
+            Vec2::new(ui.available_width(), height),
+        );
         let (field, field_wants) = widgets::field_pill(ui, look, ROW_HEIGHT, height, edit);
+        let (top, bottom) = paint::card_colors(look);
+        parts.add(ui, pill, Skin { top, bottom });
         wanted = field_wants;
         if focus {
             field.request_focus();
@@ -564,7 +637,11 @@ fn row(
         }
     });
     hits.push(row.response.rect);
-    (wanted, pencil)
+    Row {
+        field_height: wanted,
+        pencil,
+        settings: settings_button,
+    }
 }
 
 /// Bubbles and controls hug the side Dendri is on.
@@ -589,34 +666,33 @@ fn voice_tone(listening: bool) -> Tone {
     }
 }
 
-/// Where the system cursor is inside this window, in points.
-fn cursor_in_window(ctx: &egui::Context) -> Option<Pos2> {
-    let (x, y) = dendri_desktop::global_cursor()?;
-    let (inner, scale) = ctx.input(|input| {
-        let info = input.viewport();
-        (info.inner_rect, info.native_pixels_per_point)
-    });
-    let inner = inner?;
-    let scale = scale.unwrap_or(1.0).max(0.1);
-    let cursor = Pos2::new(x as f32 / scale, y as f32 / scale);
-    Some(cursor - inner.min.to_vec2())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dock::Dock;
     use crate::feed::WORDS_HEIGHT;
     use crate::page_stage::{self, Stage};
+    use crate::software_render::SoftwareRenderer;
     use crate::ui_settings::UiSettings;
     use dendri_core::Shade;
 
     const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
     const ROOM: f32 = 20.0;
 
+    fn place(anchor: Rect, side: DockSide, reaches: bool) -> Place {
+        Place {
+            anchor,
+            side,
+            screen: SCREEN,
+            width: 560.0,
+            room: ROOM,
+            reaches,
+        }
+    }
+
     fn at(y: f32) -> Placement {
         let anchor = Rect::from_center_size(Pos2::new(1800.0, y), Vec2::splat(120.0));
-        placement(anchor, DockSide::Right, SCREEN, 560.0, ROOM)
+        place(anchor, DockSide::Right, false).window()
     }
 
     #[test]
@@ -645,12 +721,12 @@ mod tests {
                         ..UiSettings::default()
                     };
                     let anchor = Dock::new(&settings).window_rect(&settings);
-                    let placed = placement(anchor, dock_side, SCREEN, 560.0, ROOM);
+                    let placed = place(anchor, dock_side, true).window();
                     let row_top = if placed.feed_above {
-                        placed.position.y + placed.size.y - ROOM - ROW_HEIGHT
+                        placed.content.bottom() - ROW_HEIGHT
                     } else {
-                        placed.position.y + ROOM
-                    };
+                        placed.content.top()
+                    } + placed.position.y;
                     let body = anchor.top()
                         + anchor.height() * dendri_mascot::BODY_CENTER.y
                             / dendri_mascot::DESIGN_SIZE;
@@ -664,6 +740,26 @@ mod tests {
             }
         }
         assert_eq!(stacked, [true, true], "both ways of stacking were tried");
+    }
+
+    #[test]
+    fn a_window_that_reaches_dendri_covers_it_and_moves_nothing_in_the_bar() {
+        for side in [DockSide::Left, DockSide::Right] {
+            let settings = UiSettings {
+                dock_side: side,
+                ..UiSettings::default()
+            };
+            let anchor = Dock::new(&settings).window_rect(&settings);
+            let [short, long] = [false, true].map(|reaches| place(anchor, side, reaches).window());
+            let on_screen =
+                |placed: &Placement| placed.content.translate(placed.position.to_vec2());
+            assert_eq!(on_screen(&short), on_screen(&long));
+            let window = Rect::from_min_size(long.position, long.size);
+            assert!(window
+                .expand(0.5)
+                .contains_rect(anchor.with_max_y(anchor.top())));
+            assert!(long.size.x > short.size.x);
+        }
     }
 
     #[test]
@@ -712,8 +808,15 @@ mod tests {
             DockSide::Left => 60.0,
         };
         let anchor = Rect::from_center_size(Pos2::new(x, y), Vec2::splat(109.0));
-        let room = shadow_room(&stage.look);
-        let placed = placement(anchor, side, screen, 560.0, room);
+        let placed = Place {
+            anchor,
+            side,
+            screen,
+            width: 560.0,
+            room: shadow_room(&stage.look),
+            reaches: false,
+        }
+        .window();
         let mut bar = PromptBar::default();
         let agent = AgentSettings {
             provider: "byok:x".into(),
@@ -733,6 +836,7 @@ mod tests {
                 setup_problem: None,
                 speech: &SpeechSettings::default(),
                 anchor,
+                body: (anchor.center(), 0.0),
                 side,
                 screen,
                 width: 560.0,
@@ -742,12 +846,11 @@ mod tests {
                 sketch: &Sketch::default(),
                 board: &Board::new(true),
             };
-            let content = Rect::from_min_size(Pos2::ZERO, placed.size).shrink(room);
             bar.contents(
                 ui,
                 &mut view,
-                content,
-                placed.feed_above,
+                &placed,
+                1.0,
                 false,
                 &mut hits,
                 &mut Vec::new(),
@@ -804,6 +907,136 @@ mod tests {
                 picture
                     .save(out.join(format!("bar-{name}-{side:?}-{height}-{place}.png")))
                     .expect("the picture is written");
+            }
+        }
+    }
+
+    /** The bar and Dendri at moment `at`, on a plain desktop of `desktop` gray,
+    as pixels `scale` to a point. `crop` is the part of the screen shown. */
+    fn moment(look: &Look, at: f32, side: DockSide, crop: Rect, scale: f32) -> image::RgbaImage {
+        let settings = UiSettings {
+            dock_side: side,
+            ..UiSettings::default()
+        };
+        let anchor = Dock::new(&settings).window_rect(&settings);
+        let pose = dendri_mascot::Pose {
+            hover: 0.0,
+            ..dendri_mascot::Pose::still(dendri_mascot::Mood::Listening)
+        };
+        let palette = dendri_mascot::theme::palette(&look.theme.mascot);
+        let (middle, half) = dendri_mascot::body(&pose, &palette);
+        let body = (
+            paint::mascot_point(anchor, middle),
+            half * anchor.width() / dendri_mascot::DESIGN_SIZE,
+        );
+        let placement = place(anchor, side, true).window();
+        let mut conversation = Conversation::default();
+        let agent = AgentSettings {
+            provider: "claude-cli".into(),
+            model: "Sonnet".into(),
+            ..AgentSettings::default()
+        };
+        let speech = SpeechSettings::default();
+        let ctx = egui::Context::default();
+        look.apply(&ctx);
+        ctx.set_pixels_per_point(scale);
+        let mut renderer = SoftwareRenderer::default();
+        let mut bar = PromptBar::default();
+        let mut picture = image::RgbaImage::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let shift = placement.position.to_vec2();
+                let here = Placement {
+                    position: Pos2::ZERO,
+                    content: placement.content.translate(shift),
+                    ..placement
+                };
+                let shapes = dendri_mascot::draw(&pose, &palette);
+                paint::mascot(ui.painter(), anchor, &shapes);
+                let mut view = PromptView {
+                    look,
+                    conversation: &mut conversation,
+                    agent: &agent,
+                    mode: ControlMode::Ask,
+                    stop_keys: "",
+                    voice_hotkey: "",
+                    show_glimpse: false,
+                    setup_problem: None,
+                    speech: &speech,
+                    anchor,
+                    body,
+                    side,
+                    screen: SCREEN,
+                    width: 560.0,
+                    reminders: &[],
+                    tasks: &[],
+                    drawings: false,
+                    sketch: &Sketch::default(),
+                    board: &Board::new(true),
+                };
+                let (mut hits, mut actions) = (Vec::new(), Vec::new());
+                bar.contents(ui, &mut view, &here, at, false, &mut hits, &mut actions);
+                let list = ui.layer_id();
+                ui.ctx().graphics_mut(|graphics| {
+                    let to_crop = egui::emath::TSTransform::from_translation(-crop.min.to_vec2());
+                    graphics.entry(list).transform(to_crop);
+                });
+            });
+            renderer.update(&output.textures_delta);
+            output.textures_delta.clear();
+            let shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
+            let size = (crop.size() * scale).round();
+            let gray = match look.shade {
+                Shade::Light => 236,
+                Shade::Dark => 27,
+            };
+            picture = renderer.render(
+                &shapes,
+                output.pixels_per_point,
+                size.x as u32,
+                size.y as u32,
+                [gray, gray, gray, 255],
+            );
+        }
+        picture
+    }
+
+    /** Writes the moments of the buttons coming out of Dendri, to look over by
+    eye. Run it with `DENDRI_SNAPSHOT_DIR` set to a folder and `--ignored`. */
+    #[test]
+    #[ignore = "writes pictures for a person to check"]
+    fn draw_the_buttons_coming_out_for_a_look() {
+        let Some(out) = page_stage::picture_folder() else {
+            return;
+        };
+        const MOMENTS: usize = 17;
+        for (name, shade, side) in [
+            ("dark-right", Shade::Dark, DockSide::Right),
+            ("light-left", Shade::Light, DockSide::Left),
+        ] {
+            if !page_stage::wanted(name) {
+                continue;
+            }
+            let look = Look::built_in(shade);
+            let settings = UiSettings {
+                dock_side: side,
+                ..UiSettings::default()
+            };
+            let anchor = Dock::new(&settings).window_rect(&settings);
+            let mut crop = anchor.expand2(Vec2::new(6.0, 0.0));
+            match side {
+                DockSide::Right => crop.min.x -= 420.0,
+                DockSide::Left => crop.max.x += 620.0,
+            }
+            for step in 0..=MOMENTS {
+                let at = step as f32 / MOMENTS as f32;
+                moment(&look, at, side, crop, 2.0)
+                    .save(out.join(format!("{name}-{step:02}.png")))
+                    .expect("the picture is saved");
             }
         }
     }

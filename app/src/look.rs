@@ -169,6 +169,23 @@ impl Look {
         value
     }
 
+    /** Moves a share from 0 to 1 one frame on, `seconds` for the whole way at a
+    `pace` of 1 and back at a negative one. For a move that can turn around
+    halfway. The first frame of a new window can take long, so a step is
+    capped and nothing is skipped. */
+    pub fn travel(&self, ctx: &egui::Context, share: f32, pace: f32, seconds: f32) -> f32 {
+        let end = if pace > 0.0 { 1.0 } else { 0.0 };
+        let seconds = self.seconds(seconds);
+        if seconds <= 0.0 || share == end {
+            return end;
+        }
+        ctx.request_repaint();
+        let dt = ctx
+            .input(|input| input.stable_dt)
+            .clamp(0.0, MAX_FRAME_STEP);
+        (share + dt * pace / seconds).clamp(0.0, 1.0)
+    }
+
     /** Runs from 0 to 1 over `seconds` starting the first frame `id` is asked
     about, landing softly. For things arriving, such as a new bubble; unlike
     `ease`, it animates on the very first frame. */
@@ -311,6 +328,26 @@ mod tests {
             assert_eq!(glide.value, 100.0);
             assert!(elapsed < 2.0, "{fps} fps took {elapsed}s");
         }
+    }
+
+    #[test]
+    fn a_move_turns_around_where_it_is_and_reduced_motion_skips_it() {
+        let ctx = egui::Context::default();
+        let mut look = Look::built_in(Shade::Dark);
+        look.reduce_motion = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx();
+            let on = look.travel(ctx, 0.5, 1.0, 0.6);
+            let back = look.travel(ctx, on, -1.0, 0.6);
+            assert!(on > 0.5 && on < 0.6, "one frame is a small step: {on}");
+            assert!((back - 0.5).abs() < 1e-4, "it goes back the way it came");
+            assert_eq!(look.travel(ctx, 0.999, 1.0, 0.6), 1.0);
+            look.reduce_motion = true;
+            assert_eq!(look.travel(ctx, 0.2, 1.0, 0.6), 1.0);
+            assert_eq!(look.travel(ctx, 0.9, -1.0, 0.6), 0.0);
+        });
+        // Nothing is drawn, so the textures are not needed.
+        output.textures_delta.clear();
     }
 
     #[test]

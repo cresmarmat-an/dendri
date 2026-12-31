@@ -44,6 +44,8 @@ inner_highlight = "#FFFFFFB3"
 fast = 0.12
 normal = 0.22
 slow = 0.45
+# The buttons bubbling out of Dendri, and Settings out of its button.
+bubble = 0.6
 hover_lift = 2.0
 press_sink = 1.0
 

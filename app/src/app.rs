@@ -48,6 +48,7 @@ use crate::state::{
 };
 use crate::task::Task;
 use crate::ui_settings::{Setup, UiSettings, POINTER_SPEED_RANGE};
+use crate::unfold::Origin;
 use crate::usage;
 use crate::voice::{follow_up, spoken_command, AfterHeard, Spoken, Talk, Voice, VoicePolicy};
 use crate::welcome::WelcomeWindow;
@@ -1587,6 +1588,7 @@ impl eframe::App for DendriApp {
             setup_problem: self.services.bridge_error.as_deref(),
             speech: &self.speech,
             anchor: self.dock.window_rect(&self.ui_settings),
+            body: self.dock.body(),
             side: self.ui_settings.dock_side,
             screen: self.dock.screen(),
             width: self.ui_settings.prompt_width,
@@ -1625,7 +1627,15 @@ impl eframe::App for DendriApp {
             self.services.pointer_reached(call);
         }
 
-        if self.settings_window.open || self.welcome.open {
+        if self.settings_window.is_shown() || self.welcome.open {
+            let origin = match self.prompt.settings_button() {
+                Some(button) => Origin::Button(button),
+                None => {
+                    let (middle, girth) = self.dock.body();
+                    Origin::Dendri(middle, girth)
+                }
+            };
+            let dendri = self.dock.window_rect(&self.ui_settings);
             let mut page = PageContext {
                 look: &self.look,
                 settings: &mut self.settings,
@@ -1646,7 +1656,8 @@ impl eframe::App for DendriApp {
                 notice: &mut self.settings_notice,
             };
             let screen = self.dock.screen();
-            self.settings_window.show(&ctx, &mut page, screen);
+            self.settings_window
+                .show(&ctx, &mut page, screen, origin, dendri);
             self.welcome.show(&ctx, &mut page, screen);
             if self.settings.is_dirty() {
                 self.reload_sections();

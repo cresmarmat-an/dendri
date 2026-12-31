@@ -12,6 +12,7 @@ use egui::{
 };
 
 use crate::edge_mask::{self, EdgeMask};
+use crate::goo::Skin;
 use crate::icon::{self, IconFrame};
 use crate::look::{color, radius, Look};
 use crate::paint::{self, Raised};
@@ -86,6 +87,12 @@ fn tone_colors(look: &Look, tone: Tone, hover: f32) -> (Color32, Color32, Color3
     };
     let brighten = |rgba: Rgba| color(rgba.mix(WHITE, 0.12 * hover));
     (brighten(top), brighten(bottom), color(ink))
+}
+
+/// The fill of a control of this tone while nobody touches it.
+pub fn skin(look: &Look, tone: Tone) -> Skin {
+    let (top, bottom, _) = tone_colors(look, tone, 0.0);
+    Skin { top, bottom }
 }
 
 /// Keeps looping icon animations moving while the pointer is on them.

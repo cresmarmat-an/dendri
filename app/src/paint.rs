@@ -14,7 +14,9 @@ use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
 use crate::look::{color, radius, Look};
 
+/// Straight pieces in a small rounded corner; a larger one gets more, so it stays smooth.
 const CORNER_SEGMENTS: usize = 8;
+const SEGMENTS_PER_ROOT_POINT: f32 = 2.0;
 const CIRCLE_SEGMENTS: usize = 48;
 const GRADIENT_RINGS: usize = 3;
 const GLOW_RINGS: usize = 5;
@@ -40,10 +42,11 @@ pub fn rounded_rect_points(rect: Rect, corner: f32) -> Vec<Pos2> {
             FRAC_PI_2,
         ),
     ];
-    let mut points = Vec::with_capacity(4 * (CORNER_SEGMENTS + 1));
+    let segments = ((corner.sqrt() * SEGMENTS_PER_ROOT_POINT) as usize).max(CORNER_SEGMENTS);
+    let mut points = Vec::with_capacity(4 * (segments + 1));
     for (center, start) in centers {
-        for step in 0..=CORNER_SEGMENTS {
-            let angle = start + FRAC_PI_2 * step as f32 / CORNER_SEGMENTS as f32;
+        for step in 0..=segments {
+            let angle = start + FRAC_PI_2 * step as f32 / segments as f32;
             points.push(center + Vec2::angled(angle) * corner);
         }
     }
@@ -511,6 +514,8 @@ mod tests {
             10.0,
         );
         assert_eq!(points.len(), 4 * (CORNER_SEGMENTS + 1));
+        let large = rounded_rect_points(Rect::from_min_size(Pos2::ZERO, Vec2::splat(500.0)), 200.0);
+        assert!(large.len() > 2 * points.len());
         assert!(points.iter().all(|point| point.x >= -0.01
             && point.x <= 100.01
             && point.y >= -0.01

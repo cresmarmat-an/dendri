@@ -90,6 +90,8 @@ pub struct Dock {
     /// The mood before this one, which Dendri eases out of.
     previous: Mood,
     mood_since: Instant,
+    /// The middle of Dendri's body and half its width as last drawn, in its window.
+    body: (Pos2, f32),
 }
 
 impl Dock {
@@ -104,6 +106,7 @@ impl Dock {
             mood: Mood::Idle,
             previous: Mood::Idle,
             mood_since: Instant::now(),
+            body: (Pos2::ZERO, 0.0),
         }
     }
 
@@ -127,6 +130,14 @@ impl Dock {
             _ => rest_position(settings, self.screen, size),
         };
         Rect::from_min_size(position, Vec2::splat(size))
+    }
+
+    /** Where the middle of Dendri's body is on the screen as last drawn, sliding
+    and bobbing included, and half its width. */
+    pub fn body(&self) -> (Pos2, f32) {
+        let (middle, girth) = self.body;
+        let window = self.sent.unwrap_or_default();
+        (window + middle.to_vec2(), girth)
     }
 
     /** Where Dendri's hands are on the screen, in physical pixels: the small
@@ -410,6 +421,9 @@ impl Dock {
         let palette = dendri_mascot::theme::palette(&look.theme.mascot);
         let shapes = dendri_mascot::draw(&pose, &palette);
         paint::mascot(painter, window, &shapes);
+        let (middle, half) = dendri_mascot::body(&pose, &palette);
+        let middle = paint::mascot_point(window, middle);
+        self.body = (middle, half * window.width() / dendri_mascot::DESIGN_SIZE);
         mic_badge(ui, view, window);
         eraser_badge(ui, view, window, response);
     }

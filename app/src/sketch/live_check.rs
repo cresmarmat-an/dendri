@@ -17,10 +17,11 @@ use winit::platform::windows::EventLoopBuilderExtWindows;
 
 use super::tools::{Act, TOOLS};
 use super::{Sketch, SketchSettings};
+use crate::click_through;
 use crate::drawing_layer::{DrawingLayer, DrawingView};
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
-use crate::prompt_bar::{self, PromptBar, PromptView, ROW_HEIGHT};
+use crate::prompt_bar::{self, Place, PromptBar, PromptView, ROW_HEIGHT};
 use crate::state::Conversation;
 use crate::ui_settings::{DockSide, UiSettings};
 
@@ -77,6 +78,7 @@ impl eframe::App for Check {
                 setup_problem: None,
                 speech: &SpeechSettings::default(),
                 anchor: anchor(),
+                body: (anchor().center(), DENDRI.1 / 4.0),
                 side: DockSide::Right,
                 screen,
                 width: BAR,
@@ -120,8 +122,16 @@ struct Space {
 /// The middle of the button for the eraser, in screen pixels.
 fn eraser_button(space: Space, screen: Vec2, scale: f32) -> (i32, i32) {
     let Space { room, gap } = space;
-    let placed = prompt_bar::placement(anchor(), DockSide::Right, screen, BAR, room);
-    let content = Rect::from_min_size(placed.position, placed.size).shrink(room);
+    let placed = Place {
+        anchor: anchor(),
+        side: DockSide::Right,
+        screen,
+        width: BAR,
+        room,
+        reaches: click_through::works(),
+    }
+    .window();
+    let content = placed.content.translate(placed.position.to_vec2());
     let last = TOOLS.last().expect("tools");
     assert_eq!(last.act, Act::Erase, "the eraser is in the last column");
     let y = if placed.feed_above {

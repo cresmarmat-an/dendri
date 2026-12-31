@@ -156,6 +156,8 @@ pub struct Motion {
     pub fast: f32,
     pub normal: f32,
     pub slow: f32,
+    /// How long the buttons take to bubble out of Dendri, and Settings out of its button.
+    pub bubble: f32,
     pub hover_lift: f32,
     pub press_sink: f32,
 }

@@ -13,12 +13,14 @@ use egui::{
     ViewportCommand, ViewportId,
 };
 
+use crate::click_through::ClickThrough;
 use crate::icon::{self, IconFrame};
 use crate::look::{color, Look};
 use crate::page::{self, Command, PageContext};
 use crate::paint::{self, Raised};
 use crate::panel;
 use crate::settings_search::{self, Entry};
+use crate::unfold::{Origin, Unfolding};
 use crate::widgets::{self, Tone};
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
@@ -31,9 +33,15 @@ const NAV_GAP: f32 = 4.0;
 /// Height of the search box above the navigation.
 const SEARCH_HEIGHT: f32 = 40.0;
 
+/// The window's title. The taskbar shows it, and the app finds the window by it.
+const TITLE: &str = "Dendri settings";
+
 #[derive(Default)]
 pub struct SettingsWindow {
     pub open: bool,
+    /// How far it has come out of its button. It is still going back in for a moment after closing.
+    unfolding: Unfolding,
+    clicks: ClickThrough,
     current: usize,
     focus_pending: bool,
     /// What the user typed in the search box.
@@ -75,21 +83,42 @@ impl SettingsWindow {
                 .is_some_and(|page| page.id == id)
     }
 
-    /// Shows the window, centered on a screen of `screen` points, while it is open.
-    pub fn show(&mut self, ctx: &egui::Context, page: &mut PageContext<'_>, screen: Vec2) {
-        if !self.open {
-            return;
-        }
+    /// Whether any of the window is on the screen, a closing one included.
+    pub fn is_shown(&self) -> bool {
+        self.open || self.unfolding.is_shown()
+    }
+
+    /** Shows the window, centered on a screen of `screen` points, while it is
+    open. It comes out of `origin` and goes back into it; `dendri` is Dendri's
+    window. */
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        page: &mut PageContext<'_>,
+        screen: Vec2,
+        origin: Origin,
+        dendri: Rect,
+    ) {
         let size = panel::fitted(SIZE, MIN_SIZE, screen);
         let position = ((screen - size) / 2.0).max(Vec2::ZERO).to_pos2();
+        let opens = Rect::from_min_size(position.round(), size);
+        let look = page.look;
+        let shown = self
+            .unfolding
+            .step(ctx, look, self.open, opens, origin, dendri);
+        let Some(shown) = shown else {
+            // A new window starts out catching clicks.
+            self.clicks = ClickThrough::default();
+            return;
+        };
         let builder = ViewportBuilder::default()
-            .with_title("Dendri settings")
+            .with_title(TITLE)
             .with_icon(window_icon())
             .with_decorations(false)
             .with_transparent(true)
             .with_resizable(false)
-            .with_inner_size(size)
-            .with_position(position.round());
+            .with_inner_size(shown.window.size())
+            .with_position(shown.window.min);
         let focus = std::mem::take(&mut self.focus_pending);
         ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
             if focus {
@@ -97,9 +126,25 @@ impl SettingsWindow {
             }
             if ui.ctx().input(|input| input.viewport().close_requested()) {
                 self.open = false;
-                return;
             }
-            self.frame(ui, page);
+            // The user may have moved the window.
+            let window = ui
+                .ctx()
+                .input(|input| input.viewport().inner_rect)
+                .map_or(shown.window.min, |window| window.min);
+            let bubble = self.unfolding.paint(ui, look, shown.inner(), window);
+            if self.unfolding.is_filled() {
+                let place = UiBuilder::new().max_rect(shown.inner());
+                ui.scope_builder(place, |ui| {
+                    ui.shrink_clip_rect(bubble.rect);
+                    self.frame(ui, page);
+                });
+                self.unfolding.cover(ui, look, &bubble);
+            }
+            // A closing window is only a picture, so nothing in it takes a click.
+            let hits = [bubble.rect];
+            let hits: &[Rect] = if self.open { &hits } else { &[] };
+            self.clicks.update(ui.ctx(), TITLE, hits);
         });
     }
 
