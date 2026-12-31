@@ -1,7 +1,7 @@
 /*!
     The prompt bar, beside Dendri with nothing behind it: one row with the text
-    field, send, the voice toggle and settings, which grows as a long request
-    wraps, and the activity feed as separate bubbles under the row, or above it
+    field, send, drawing, the voice toggle and settings, which grows as a long
+    request wraps, the drawing tools while the user draws, and the activity feed as separate bubbles under the row, or above it
     when Dendri sits low on the screen. The field has no length limit of its
     own; Enter sends and Shift+Enter starts a new line.
 
@@ -11,7 +11,9 @@
 */
 
 use std::path::PathBuf;
+use std::time::Instant;
 
+use dendri_agent::drawing::Board;
 use dendri_agent::plans::Reminder;
 use dendri_agent::{AgentSettings, ControlMode};
 use dendri_core::i18n::t;
@@ -31,6 +33,7 @@ use crate::look::Look;
 use crate::narrator::SpeechSettings;
 use crate::paint;
 use crate::panel;
+use crate::sketch::{self, Sketch, StripView};
 use crate::state::{Conversation, VoiceState};
 use crate::ui_settings::DockSide;
 use crate::widgets::{self, Tone};
@@ -40,7 +43,7 @@ pub const TITLE: &str = "Dendri prompt bar";
 /// Space between Dendri and the bar.
 const GAP: f32 = 2.0;
 /// Height of the row with one line of text; every button in it is this tall.
-const ROW_HEIGHT: f32 = 36.0;
+pub(crate) const ROW_HEIGHT: f32 = 36.0;
 /** Most of the window the row may take as a long request grows it, so the
 feed keeps room; past this the text scrolls inside the field. */
 const ROW_SHARE: f32 = 0.6;
@@ -74,8 +77,10 @@ pub enum PromptAction {
     Suggested(&'static Suggestion),
     /// Answers a reminder or a scheduled task.
     Answered(AlertAnswer),
-    /// Takes everything Dendri drew off the screen.
+    /// Takes everything drawn off the screen.
     ClearDrawings,
+    /// Starts or ends drawing on the screen.
+    ToggleSketch,
 }
 
 /// What the bar shows this frame.
@@ -101,8 +106,11 @@ pub struct PromptView<'a> {
     /// Reminders ringing and scheduled tasks waiting for a yes.
     pub reminders: &'a [Reminder],
     pub tasks: &'a [Due],
-    /// Something Dendri drew is on the screen.
+    /// Something is drawn on the screen.
     pub drawings: bool,
+    /// The user's own drawing, and what is drawn.
+    pub sketch: &'a Sketch,
+    pub board: &'a Board,
 }
 
 #[derive(Default)]
@@ -121,14 +129,14 @@ pub struct PromptBar {
 }
 
 /// Where the window goes and which way the feed grows from the row.
-struct Placement {
-    position: Pos2,
-    size: Vec2,
-    feed_above: bool,
+pub(crate) struct Placement {
+    pub position: Pos2,
+    pub size: Vec2,
+    pub feed_above: bool,
 }
 
 /// Transparent room around everything so shadows fade out before the window edge.
-fn shadow_room(look: &Look) -> f32 {
+pub(crate) fn shadow_room(look: &Look) -> f32 {
     paint::shadow_room(&paint::card_shadow(look))
 }
 
@@ -228,6 +236,10 @@ impl PromptBar {
     ) {
         let look = view.look;
         let gap = look.theme.spacing.normal;
+        let sketching = view.sketch.is_on();
+        if sketching {
+            self.sketch_keys(ui, view, actions);
+        }
         // A long request grows the row away from Dendri, so the buttons stay put.
         let row_height = row_height(self.field_height, content.height());
         let row_top = if feed_above {
@@ -239,7 +251,7 @@ impl PromptBar {
             Pos2::new(content.left(), row_top),
             Vec2::new(content.width(), row_height),
         );
-        let wanted = ui
+        let (wanted, pencil) = ui
             .scope_builder(UiBuilder::new().max_rect(row_rect), |ui| {
                 row(ui, view, row_height, feed_above, focus, hits, actions)
             })
@@ -248,14 +260,54 @@ impl PromptBar {
             self.field_height = wanted;
             ui.ctx().request_repaint();
         }
-        let feed_area = if feed_above {
+        let mut feed_area = if feed_above {
             Rect::from_min_max(content.min, Pos2::new(content.right(), row_top - gap))
         } else {
             Rect::from_min_max(Pos2::new(content.left(), row_rect.bottom()), content.max)
         };
+        if sketching {
+            let height = sketch::strip_height(ROW_HEIGHT, gap);
+            let mut area = feed_area;
+            if feed_above {
+                area.min.y = area.bottom() - height;
+                feed_area.max.y = area.top() - gap;
+            } else {
+                area.min.y += gap;
+                area.max.y = area.top() + height;
+                feed_area.min.y = area.bottom();
+            }
+            let strip = StripView {
+                look,
+                sketch: view.sketch,
+                board: view.board,
+                area,
+                button: ROW_HEIGHT,
+                from: pencil,
+            };
+            if sketch::show_strip(ui, &strip, hits) {
+                // The keyboard goes back to the text field, for the question about the drawing.
+                self.focus_pending = true;
+            }
+        }
         self.feed_area(ui, view, feed_area, feed_above, hits, actions);
         if ui.input(|input| input.key_pressed(Key::Escape)) {
             actions.push(PromptAction::Close);
+        }
+    }
+
+    /** Keys that work while the user draws: Delete takes what the eraser picked,
+    Ctrl+Z undoes a drawing while there are no words to undo, and Esc ends
+    drawing and leaves the bar open. */
+    fn sketch_keys(&mut self, ui: &Ui, view: &PromptView<'_>, actions: &mut Vec<PromptAction>) {
+        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if !view.sketch.picked().is_empty() && pressed(Modifiers::NONE, Key::Delete) {
+            view.sketch.delete(view.board, Instant::now());
+        }
+        if view.conversation.draft.is_empty() && pressed(Modifiers::COMMAND, Key::Z) {
+            view.sketch.undo(view.board, Instant::now());
+        }
+        if pressed(Modifiers::NONE, Key::Escape) {
+            actions.push(PromptAction::ToggleSketch);
         }
     }
 
@@ -297,7 +349,8 @@ impl PromptBar {
             speech: view.speech,
             reminders: view.reminders,
             tasks: view.tasks,
-            drawings: view.drawings,
+            // The drawing tools have a button for it already.
+            drawings: view.drawings && !view.sketch.is_on(),
             above,
         };
         let feed = &mut self.feed;
@@ -354,7 +407,13 @@ impl PromptBar {
 feed, beside Dendri with the row level with the middle of its body, growing
 down from the row or up from it, whichever side of the screen has more room.
 It only moves when Dendri does. */
-fn placement(anchor: Rect, side: DockSide, screen: Vec2, bar_width: f32, room: f32) -> Placement {
+pub(crate) fn placement(
+    anchor: Rect,
+    side: DockSide,
+    screen: Vec2,
+    bar_width: f32,
+    room: f32,
+) -> Placement {
     let width = bar_width + room * 2.0;
     let x = match side {
         DockSide::Right => anchor.left() - width - GAP + room,
@@ -386,10 +445,11 @@ fn row_height(wanted: f32, room: f32) -> f32 {
     wanted.min(room * ROW_SHARE).max(ROW_HEIGHT)
 }
 
-/** Text field, send, voice and settings, left to right. The row fills from the
+/** Text field, send, drawing, voice and settings, left to right. The row fills from the
 right so the buttons keep their size and the field takes what is left. The
 buttons sit on the row's edge nearest Dendri: the top, or the bottom when the
-feed is above. Returns the height the field's text wants. */
+feed is above. Returns the height the field's text wants, and the middle of the
+drawing button, where the drawing tools come from. */
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut Ui,
@@ -399,7 +459,7 @@ fn row(
     focus: bool,
     hits: &mut Vec<Rect>,
     actions: &mut Vec<PromptAction>,
-) -> f32 {
+) -> (f32, Pos2) {
     let look = view.look;
     let running = view.conversation.is_running();
     let listening = view.conversation.voice.is_listening();
@@ -407,6 +467,7 @@ fn row(
     let size = Vec2::new(ui.available_width(), height);
     let align = if feed_above { Align::Max } else { Align::Min };
     let mut wanted = ROW_HEIGHT;
+    let mut pencil = Pos2::ZERO;
     let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(align), |ui| {
         let settings = widgets::icon_button(ui, look, "sliders", ROW_HEIGHT, Tone::Raised, false);
         if settings.on_hover_text(t("Settings")).clicked() {
@@ -433,6 +494,28 @@ fn row(
         if voice.on_hover_text(voice_hint).clicked() {
             actions.push(PromptAction::ToggleVoice);
         }
+        if view.board.can_show() {
+            let sketching = view.sketch.is_on();
+            let tone = if sketching {
+                Tone::Accent
+            } else {
+                Tone::Raised
+            };
+            // Dendri needs the screen while it works, and moving the mouse stops it.
+            let button = ui.add_enabled_ui(!running, |ui| {
+                widgets::icon_button(ui, look, "pen", ROW_HEIGHT, tone, sketching)
+            });
+            let button = button.inner;
+            pencil = button.rect.center();
+            let hint = if sketching {
+                t("Done drawing")
+            } else {
+                t("Draw on the screen to show Dendri something")
+            };
+            if button.on_hover_text(hint).clicked() {
+                actions.push(PromptAction::ToggleSketch);
+            }
+        }
         // While Dendri works, typed words turn Stop into Send, which hands them to the run.
         let stops = running && view.conversation.draft.trim().is_empty();
         let (send_icon, send_tone, hint) = if stops {
@@ -454,6 +537,8 @@ fn row(
             t("Listening")
         } else if !view.conversation.attachments.is_empty() {
             t("What should Dendri do with it?")
+        } else if !running && view.board.unseen_mark().is_some() {
+            t("Ask about what you drew")
         } else {
             t("Ask Dendri to do something")
         };
@@ -479,7 +564,7 @@ fn row(
         }
     });
     hits.push(row.response.rect);
-    wanted
+    (wanted, pencil)
 }
 
 /// Bubbles and controls hug the side Dendri is on.
@@ -654,6 +739,8 @@ mod tests {
                 reminders: &[],
                 tasks: &[],
                 drawings: false,
+                sketch: &Sketch::default(),
+                board: &Board::new(true),
             };
             let content = Rect::from_min_size(Pos2::ZERO, placed.size).shrink(room);
             bar.contents(

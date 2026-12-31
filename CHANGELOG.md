@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Draw on the screen yourself to show Dendri something: circle a number, point an arrow at a button and ask "what is this?". The pen beside Send opens the tools: pen, marker, line, arrow, box, circle, triangle, check mark and cross, in six colors and three thicknesses. Dendri sees your drawings in its picture of the screen and takes what they mark as what you mean.
+- An eraser for the drawings on the screen, yours and Dendri's: click one or drag a box over several, then delete them together. A double click erases one at once, and undo brings them back.
 - A new font: everything Dendri writes, in every window and in its drawings, is in Urbanist, medium for text and bolder for names and titles. It is built in, so there is nothing to install. `weight`, `strong_weight` and `heading_weight` in `theme.toml` change how heavy it is.
 - The peso sign, emoji and other alphabets, such as Chinese, Japanese, Korean and Arabic, show in answers instead of empty boxes. What Dendri's fonts lack comes from Windows.
 - What Dendri draws can always be cleared, without the AI: with the usage limit reached, no internet or a task still running. While something is drawn, an eraser sits on Dendri and **Clear the drawings** shows in the prompt bar. `Ctrl+Alt+Backspace` clears them from any app, and `Esc` twice or the stop shortcut now stops Dendri and clears its drawings in one go; before, the first time only stopped it. "Remove the drawings", "clear the screen", "erase it" and "erase the arrow" no longer go to the AI, even while it works.

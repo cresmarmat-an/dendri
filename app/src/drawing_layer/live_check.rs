@@ -113,6 +113,7 @@ impl eframe::App for Check {
                 look: &self.look,
                 settings: &self.settings,
                 board: &self.board,
+                sketch: &self.sketch,
                 hold: false,
                 hand_at: &|spot| self.pointer.stands_at(spot),
             },

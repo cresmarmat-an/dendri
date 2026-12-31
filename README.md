@@ -198,10 +198,23 @@ Ask Dendri to draw and it draws over any app, with the small Dendri's hand follo
 A drawing made on a button or a field lands exactly on it, because Dendri reads its place from
 Windows. Say "make it bigger", "turn it a little", "move it left" or "leave it there" to change
 one. Anything not kept leaves after a few seconds, or as soon as the window under it moves, closes
-or scrolls. Settings, Control sets how long, and the colors used when you name none. Drawings are
-never in the model's screenshots.
+or scrolls. Settings, Control sets how long, and the colors used when you name none. What Dendri
+draws is never in the model's screenshots.
 
-To clear them yourself, click the eraser that sits on Dendri while something is drawn, press
+You can draw too, to show Dendri what you mean. Press the pen beside Send, circle something and ask
+"what is this?":
+
+- A pen, a marker, a line, an arrow, a box, a circle, a triangle, a check mark and a cross, in six
+  colors and three thicknesses. Dendri remembers the ones you used last.
+- The eraser picks drawings, yours and Dendri's: click one, or drag a box over several, then press
+  the bin or `Delete`. A double click erases one at once, and `Ctrl+Z` or the undo button brings
+  things back.
+- While the pen is on, a frame shows around the screen and your clicks draw instead of reaching
+  your apps. Sending the request, `Esc`, or the pen again gives the mouse back.
+- Your drawings go to your AI inside the next screenshot. They stay until Dendri has answered, then
+  leave like its own; if the answer fails, they stay so you can ask again.
+
+To clear the drawings yourself, click the eraser that sits on Dendri while something is drawn, press
 `Ctrl+Alt+Backspace`, or press `Esc` twice, which also stops Dendri. You can also say or type
 "clear the drawings" or "erase the arrow". None of this needs the AI, so it works with your usage
 limit reached, offline or in the middle of a task. "Bring the drawings back" undoes it.

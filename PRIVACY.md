@@ -8,7 +8,7 @@ Dendri is a desktop app for Windows made by Cresmar Mat-an. This policy says wha
 
 Dendri needs an AI model to work, and you choose which one in Settings > Models. When you make a request, Dendri sends it to that model, together with:
 
-- screenshots of your screen, or of the part that changed, taken while it works on your request;
+- screenshots of your screen, or of the part that changed, with what you drew on it, taken while it works on your request;
 - a list of the controls in the window you are using (their names and positions), read from Windows UI Automation;
 - the recent conversation, and an older part summed up in a few lines;
 - the memory notes that fit the request;

@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use dendri_agent::drawing::{Drawing, Figure, Shown};
+use dendri_agent::drawing::{Author, Drawing, Figure, Shown};
 
 /// Points a stroke covers in a second.
 const PEN_SPEED: f32 = 1_500.0;
@@ -132,9 +132,19 @@ impl Reveal {
     fn keep_up(&mut self, shown: &[Shown], instant: bool) {
         self.tracks
             .retain(|track| shown.iter().any(|shown| shown.drawing.id == track.id));
-        let new: Vec<(u64, f32)> = shown
+        // What the user drew is there already, stroke by stroke.
+        let (users, new): (Vec<&Shown>, Vec<&Shown>) = shown
             .iter()
             .filter(|shown| self.tracks.iter().all(|track| track.id != shown.drawing.id))
+            .partition(|shown| shown.drawing.by == Author::User);
+        self.tracks.extend(users.into_iter().map(|shown| Track {
+            id: shown.drawing.id,
+            stage: Stage::Done,
+            seconds: 0.0,
+            hurry: 1.0,
+        }));
+        let new: Vec<(u64, f32)> = new
+            .into_iter()
             .map(|shown| (shown.drawing.id, seconds_for(&shown.drawing)))
             .collect();
         let total: f32 = new.iter().map(|(_, seconds)| seconds + HOP_SECONDS).sum();

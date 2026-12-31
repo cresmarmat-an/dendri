@@ -9,9 +9,10 @@ use dendri_desktop::mouse_watch::moved_beyond;
 use dendri_desktop::{
     Desktop, DesktopError, HiddenOwnWindows, Reach, Route, ScreenRect, Screenshot, Ways, WindowAt,
 };
+use image::RgbaImage;
 use serde_json::{json, Value};
 
-use crate::drawing::{self, Board, Drawing, Picture, Surface};
+use crate::drawing::{self, marks, Author, Board, Drawing, Picture, Surface};
 use crate::files::Handed;
 use crate::mark::Locate;
 use crate::memory::Memory;
@@ -224,9 +225,11 @@ impl ToolContext {
         )))
     }
 
+    /// Takes a picture of `display`, or of the one the user just drew on, or the one under the pointer.
     fn shoot(&self, display: Option<usize>) -> Result<Screenshot, AgentError> {
-        let pointer = match self.hand_at {
-            Some(hand) => hand,
+        let marked = self.board.unseen_mark().map(|[x, y]| (x as i32, y as i32));
+        let pointer = match marked.or(self.hand_at) {
+            Some(spot) => spot,
             None => self.desktop.pointer()?,
         };
         Ok(dendri_desktop::capture(
@@ -261,6 +264,26 @@ impl ToolContext {
         Ok(shot)
     }
 
+    /** The picture of `shot` with what the user drew on that display painted in,
+    or nothing when they drew nothing there. When Dendri's windows are left in
+    screenshots, the drawings already are. */
+    fn with_marks(&self, shot: &Screenshot) -> Option<RgbaImage> {
+        if dendri_desktop::own_windows_shown_in_captures() {
+            return None;
+        }
+        let drawn = self.board.users_marks();
+        if drawn.is_empty() {
+            return None;
+        }
+        let mut picture = shot.image.clone();
+        let view = marks::View {
+            corner: [shot.display.x as f32, shot.display.y as f32],
+            ratio: shot.ratio,
+        };
+        marks::paint(&mut picture, drawn.iter().map(AsRef::as_ref), view);
+        Some(picture)
+    }
+
     /// Remembers `shot` and turns it into what the model sees, whole or only the part in `change`.
     fn present(
         &mut self,
@@ -271,6 +294,9 @@ impl ToolContext {
     ) -> Result<ToolOutput, AgentError> {
         let format = self.control.image_format;
         let (width, height) = shot.image.dimensions();
+        // Only what is sent has the user's drawings in it, so they never count as the screen changing.
+        let marked = self.with_marks(&shot);
+        let picture = marked.as_ref().unwrap_or(&shot.image);
         let mut text = String::new();
         let image = match change {
             Some(change) if change.is_still() => {
@@ -296,7 +322,7 @@ impl ToolContext {
                     part.y,
                 ));
                 Some(dendri_desktop::encode(
-                    &change::crop(&shot.image, part),
+                    &change::crop(picture, part),
                     format,
                     self.control.jpeg_quality,
                 )?)
@@ -306,7 +332,11 @@ impl ToolContext {
                     "Screenshot of display {} ({}), {width}x{height} pixels.",
                     shot.display.index, shot.display.name,
                 ));
-                Some(shot.encode(format, self.control.jpeg_quality)?)
+                Some(dendri_desktop::encode(
+                    picture,
+                    format,
+                    self.control.jpeg_quality,
+                )?)
             }
         };
         let encoded = started.elapsed();
@@ -327,13 +357,24 @@ impl ToolContext {
             self.control.controls_listed,
         );
         text.push_str(&controls_text(&self.controls, &shot));
-        let drawn = self
-            .board
-            .describe(Instant::now(), |x, y| shot.from_screen(x as i32, y as i32));
-        if !drawn.is_empty() {
-            text.push_str(&format!(
-                "\nDrawn on the user's screen, not in the picture:\n{drawn}"
-            ));
+        for (by, heading) in [
+            (
+                Author::Dendri,
+                "Drawn on the user's screen, not in the picture",
+            ),
+            (
+                Author::User,
+                "Drawn by the user to show you something, and in the picture",
+            ),
+        ] {
+            let place = |x, y| shot.from_screen(x as i32, y as i32);
+            let drawn = self.board.describe(Instant::now(), by, place);
+            if !drawn.is_empty() {
+                text.push_str(&format!("\n{heading}:\n{drawn}"));
+            }
+        }
+        if image.is_some() {
+            self.board.marks_seen();
         }
         tracing::info!(
             capture_ms = captured.as_millis(),
@@ -343,7 +384,7 @@ impl ToolContext {
             sent = image.as_ref().map_or(0, Vec::len),
             "looked at the screen"
         );
-        self.glimpse = Some(glimpse(&shot, self.control.live_view_edge));
+        self.glimpse = Some(glimpse(picture, self.control.live_view_edge));
         self.last_screenshot = Some(shot);
         Ok(ToolOutput {
             text,
@@ -561,13 +602,13 @@ fn short_name(name: &str) -> String {
 }
 
 /// Shrinks a screenshot for the live view, keeping its shape.
-fn glimpse(shot: &Screenshot, edge: u32) -> Glimpse {
-    let (width, height) = shot.image.dimensions();
+fn glimpse(picture: &RgbaImage, edge: u32) -> Glimpse {
+    let (width, height) = picture.dimensions();
     let longest = width.max(height).max(1);
     let scale = (edge.max(1) as f32 / longest as f32).min(1.0);
     let small_width = ((width as f32 * scale).round() as u32).max(1);
     let small_height = ((height as f32 * scale).round() as u32).max(1);
-    let small = image::imageops::thumbnail(&shot.image, small_width, small_height);
+    let small = image::imageops::thumbnail(picture, small_width, small_height);
     Glimpse {
         width: small.width(),
         height: small.height(),

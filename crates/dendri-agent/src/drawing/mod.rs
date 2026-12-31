@@ -7,13 +7,20 @@
     `board` keeps them so they can be changed or erased later. `order` clears
     them on a plain request, without a model. The app draws what is on the
     board on a layer clicks pass through.
+
+    The user draws on the same board, to show Dendri something: `by_hand` makes
+    a drawing from the pull of their pointer, `pick` finds the ones their eraser
+    is on, and `marks` paints theirs into the picture Dendri gets of the screen.
 */
 
 mod board;
+mod by_hand;
 mod color;
 mod color_names;
 mod link;
+pub mod marks;
 mod order;
+mod pick;
 pub mod picture;
 mod read;
 pub mod shapes;
@@ -23,8 +30,10 @@ use std::sync::Arc;
 use dendri_core::Rgba;
 
 pub use board::{Board, Shown};
+pub use by_hand::{by_hand, Ink};
 pub use color::parse as parse_color;
 pub use link::{End, Link};
+pub use pick::Area;
 pub use picture::Picture;
 pub(crate) use read::{read_change, read_group, read_stay, style_schema};
 pub use read::{read_item, Surface};
@@ -123,11 +132,21 @@ impl Default for Style {
     }
 }
 
+/// Who made a drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Author {
+    #[default]
+    Dendri,
+    /// The user, to show Dendri something.
+    User,
+}
+
 /// One thing on the board.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
     /// Set by the board; stays the same when the drawing is changed.
     pub id: u64,
+    pub by: Author,
     /// What the user and the model call it, such as "arrow 2".
     pub name: String,
     pub figure: Figure,
@@ -158,12 +177,19 @@ pub struct Drawing {
 const LETTER_WIDTH: f32 = 0.55;
 /// Height of text that sets none, in points.
 pub const USUAL_TEXT: f32 = 16.0;
+/// Thickness taken for a line that sets none, in points, where the user's own is not at hand.
+const USUAL_LINE: f32 = 2.5;
+/// Length of an arrow head, as a share of the line's thickness and in points beside that.
+pub const HEAD: (f32, f32) = (2.4, 7.0);
+/// Half the width of an arrow head, as a share of its length.
+pub const HEAD_SPREAD: f32 = 0.48;
 
 impl Drawing {
     /// A drawing with nothing set but its figure, before the board names it.
     pub fn new(name: &str, figure: Figure) -> Self {
         Self {
             id: 0,
+            by: Author::default(),
             name: name.to_owned(),
             figure,
             style: Style::default(),

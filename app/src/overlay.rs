@@ -2,7 +2,7 @@
     Clear windows that cover a whole display and let every click through, for
     what Dendri shows over other apps. Each is created tiny, made click-through
     and only then moved over its display, so it never catches a click or shows
-    a frame on the way.
+    a frame on the way. One the user draws on catches clicks until they are done.
 */
 
 use dendri_desktop::ScreenRect;
@@ -28,12 +28,24 @@ pub fn window(title: &str) -> ViewportBuilder {
 }
 
 /** Moves the window over `area`, behind the windows titled in `in_front`, and
-says whether it is there, so points land where they belong. */
-pub fn covers(ctx: &egui::Context, title: &str, area: ScreenRect, in_front: &[&str]) -> bool {
-    if !dendri_desktop::cover_with_layer(title, area, in_front) {
+says whether it is there, so points land where they belong. It `catches` clicks
+only when asked to. */
+pub fn covers(
+    ctx: &egui::Context,
+    title: &str,
+    area: ScreenRect,
+    in_front: &[&str],
+    catches: bool,
+) -> bool {
+    if !dendri_desktop::cover_with_layer(title, area, in_front, catches) {
         return false;
     }
     let size = ctx.viewport_rect().size() * ctx.pixels_per_point();
     (size.x - area.width as f32).abs() <= SIZE_SLACK
         && (size.y - area.height as f32).abs() <= SIZE_SLACK
+}
+
+/// Lets clicks through the window again at once, without waiting for it to be drawn.
+pub fn release(title: &str) {
+    dendri_desktop::set_click_through(title, true);
 }

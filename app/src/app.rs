@@ -41,6 +41,7 @@ use crate::prompt_bar::{PromptAction, PromptBar, PromptView};
 use crate::saved_data::SavedData;
 use crate::services::{RunSpec, Services};
 use crate::settings_window::SettingsWindow;
+use crate::sketch::{Sketch, SketchSettings};
 use crate::start_guard::StartGuard;
 use crate::state::{
     Conversation, ModelCatalog, Outcome, ProviderTest, Step, StepState, VoiceState,
@@ -135,6 +136,8 @@ pub struct DendriApp {
     prompt: PromptBar,
     pointer: PointerLayer,
     drawings: DrawingLayer,
+    /// The user's own drawing on the screen.
+    sketch: Sketch,
     /// Watches for Esc pressed twice while a run is going.
     escape: Option<EscapeWatch>,
     /// The Esc watch could not start, so it is not retried until the setting changes.
@@ -233,6 +236,7 @@ impl DendriApp {
             "services started"
         );
         let dock = Dock::new(&ui_settings);
+        let sketch = Sketch::new(settings.get());
         let history = History::new(saved.archive.clone());
         let activity = Activity::new(saved.archive.clone());
         if let Err(error) = activity.tidy(kept.keep_for, when::seconds_now()) {
@@ -284,6 +288,7 @@ impl DendriApp {
             prompt: PromptBar::default(),
             pointer: PointerLayer::default(),
             drawings: DrawingLayer::default(),
+            sketch,
             escape: None,
             escape_failed: false,
             notifier,
@@ -451,11 +456,29 @@ impl DendriApp {
     /** What Esc twice and the stop shortcut do: Dendri stops and the screen is
     clear again, all with one press, whatever it was doing. */
     fn stop_and_clear(&mut self) {
+        self.sketch.end();
         self.stop_run();
         self.clear_drawings();
     }
 
-    /// Takes everything Dendri drew off the screen. Needs no model, so it always works.
+    /** Ends drawing as soon as the bar with its tools closes or Dendri needs the
+    screen, so the pointer is never kept from the user's apps, and remembers the
+    tool, color and thickness used last. */
+    fn keep_sketch(&mut self) {
+        if !self.sketch.is_on() {
+            return;
+        }
+        if !self.prompt.open || self.conversation.is_running() {
+            self.sketch.end();
+        }
+        self.sketch.keep_up(self.services.board());
+        let used = self.sketch.settings();
+        if self.settings.get::<SketchSettings>() != used {
+            self.update_settings(|stored: &mut SketchSettings| *stored = used);
+        }
+    }
+
+    /// Takes everything drawn off the screen. Needs no model, so it always works.
     fn clear_drawings(&mut self) {
         let count = self.services.board().erase_all(Instant::now());
         if count > 0 {
@@ -622,6 +645,10 @@ impl DendriApp {
             self.announce(&line);
         }
         let stopped = matches!(self.conversation.outcome, Some((Outcome::Stopped, _)));
+        let answered = matches!(self.conversation.outcome, Some((Outcome::Finished, _)));
+        self.services
+            .board()
+            .marks_answered(answered, Instant::now());
         if matches!(self.conversation.outcome, Some((Outcome::Failed, _))) {
             // With the usage limit reached or the connection lost, the model cannot tidy up.
             self.services
@@ -1249,10 +1276,11 @@ impl DendriApp {
     }
 
     /** Watches for Esc pressed twice only while a run is going, Dendri is
-    talking or a drawing is on the screen, so the keyboard is never observed when there is nothing to stop. */
+    talking, the user draws or a drawing is on the screen, so the keyboard is never observed when there is nothing to stop. */
     fn watch_escape(&mut self) {
         let busy = self.conversation.is_running()
             || self.narrator.is_speaking()
+            || self.sketch.is_on()
             || self.services.board().any_shown();
         let wanted = self.ui_settings.escape_twice_stops && busy;
         if !self.ui_settings.escape_twice_stops {
@@ -1399,9 +1427,16 @@ impl DendriApp {
                     self.send();
                 }
                 PromptAction::Stop => self.stop_run(),
-                PromptAction::OpenSettings => self.settings_window.show_window(),
+                PromptAction::OpenSettings => {
+                    // The drawing layer would be in front of the window.
+                    self.sketch.end();
+                    self.settings_window.show_window();
+                }
                 PromptAction::Close => self.prompt.close(),
-                PromptAction::OpenModels => self.settings_window.show_page("models"),
+                PromptAction::OpenModels => {
+                    self.sketch.end();
+                    self.settings_window.show_page("models");
+                }
                 PromptAction::Answer(allowed) => {
                     if let Some(approval) = self.conversation.approval.take() {
                         approval.answer(allowed);
@@ -1437,6 +1472,15 @@ impl DendriApp {
                 }
                 PromptAction::Answered(answer) => self.answered(answer),
                 PromptAction::ClearDrawings => self.clear_drawings(),
+                PromptAction::ToggleSketch => {
+                    if self.sketch.is_on() {
+                        self.sketch.end();
+                    } else {
+                        self.sketch.start();
+                    }
+                    // The next thing the user does is ask about it.
+                    self.prompt.show_bar();
+                }
             }
         }
     }
@@ -1518,7 +1562,10 @@ impl eframe::App for DendriApp {
         let (action, moved) = self.dock.show(ui, &view);
         match action {
             Some(DockAction::TogglePrompt) => self.prompt.toggle(),
-            Some(DockAction::OpenSettings) => self.settings_window.show_window(),
+            Some(DockAction::OpenSettings) => {
+                self.sketch.end();
+                self.settings_window.show_window();
+            }
             Some(DockAction::ClearDrawings) => self.clear_drawings(),
             Some(DockAction::Attach(files)) => self.attach(files),
             None => {}
@@ -1546,14 +1593,18 @@ impl eframe::App for DendriApp {
             reminders: &self.ringing,
             tasks: &tasks,
             drawings,
+            sketch: &self.sketch,
+            board: self.services.board(),
         };
         let actions = self.prompt.show(&ctx, prompt_view);
         self.handle_prompt(actions);
+        self.keep_sketch();
 
         let drawing_view = DrawingView {
             look: &self.look,
             settings: &self.ui_settings,
             board: self.services.board(),
+            sketch: &self.sketch,
             hold: self.narrator.is_speaking(),
             hand_at: &|spot| self.pointer.stands_at(spot),
         };

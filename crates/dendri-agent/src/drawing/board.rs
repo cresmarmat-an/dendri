@@ -7,12 +7,14 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use super::{Drawing, Figure};
+use super::{Area, Author, Drawing, Figure, Spot};
 
 /// Most drawings on the screen at once; the oldest make room for new ones.
 const MOST_SHOWN: usize = 200;
 /// How long after it left a drawing is still mentioned to the model.
 const WORTH_TELLING: Duration = Duration::from_secs(600);
+/// Longest the user's marks wait for an answer once Dendri has seen them, in seconds.
+const LONGEST_ANSWER: f32 = 24.0 * 60.0 * 60.0;
 /// How many that left the screen are remembered.
 const REMEMBERED: usize = 60;
 
@@ -31,6 +33,18 @@ struct Entry {
     shown: Shown,
     /// It has faded out and is only remembered.
     gone: bool,
+}
+
+impl Entry {
+    /// Whether the user can point at it: on the screen, and not a box around what Dendri is about to use.
+    fn to_pick(&self) -> bool {
+        !self.gone && self.shown.leaving.is_none() && !self.shown.drawing.hint
+    }
+
+    /// Whether it is on the screen and the user drew it.
+    fn is_mark(&self) -> bool {
+        self.to_pick() && self.shown.drawing.by == Author::User
+    }
 }
 
 #[derive(Debug, Default)]
@@ -67,16 +81,28 @@ impl Board {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Puts up what the user drew and returns its id, to undo it by.
+    pub fn draw(&self, drawing: Drawing, now: Instant) -> u64 {
+        self.put(drawing, now).0
+    }
+
     /** Puts a drawing up and returns its name. One with the name of a drawing
     the model named itself replaces it; a plain shape name gets a number. */
-    pub fn add(&self, mut drawing: Drawing, now: Instant) -> String {
+    pub fn add(&self, drawing: Drawing, now: Instant) -> String {
+        self.put(drawing, now).1
+    }
+
+    /// Puts a drawing up and returns its id and name.
+    fn put(&self, mut drawing: Drawing, now: Instant) -> (u64, String) {
         let mut state = self.state();
         state.next_id += 1;
         drawing.id = state.next_id;
         if drawing.counts && drawing.inside.is_empty() {
             drawing.inside = next_number(&state.entries).to_string();
         }
-        let own_name = crate::drawing::shapes::find(&drawing.name).is_none() && !drawing.hint;
+        let own_name = drawing.by == Author::Dendri
+            && !drawing.hint
+            && crate::drawing::shapes::find(&drawing.name).is_none();
         if own_name {
             let name = drawing.name.to_lowercase();
             state
@@ -85,7 +111,7 @@ impl Board {
         } else {
             drawing.name = numbered(&state.entries, &drawing.name);
         }
-        let name = drawing.name.clone();
+        let (id, name) = (drawing.id, drawing.name.clone());
         state.entries.push(Entry {
             shown: Shown {
                 drawing: Arc::new(drawing),
@@ -104,7 +130,7 @@ impl Board {
         {
             entry.shown.leaving.get_or_insert(now);
         }
-        name
+        (id, name)
     }
 
     /** Changes the drawing called `name`, or every drawing of the group with
@@ -268,6 +294,143 @@ impl Board {
         }
     }
 
+    /** The drawing at `at` that the user means: the newest whose line is within
+    `reach` pixels, or else the smallest shape around it. */
+    pub fn pick_at(&self, at: Spot, reach: f32) -> Option<u64> {
+        let state = self.state();
+        let shown = || state.entries.iter().rev().filter(|entry| entry.to_pick());
+        let size = |entry: &Entry| {
+            let [left, top, right, bottom] = entry.shown.drawing.bounds();
+            (right - left) * (bottom - top)
+        };
+        shown()
+            .find(|entry| entry.shown.drawing.is_under(at, reach))
+            .or_else(|| {
+                shown()
+                    .filter(|entry| entry.shown.drawing.surrounds(at))
+                    .min_by(|one, other| size(one).total_cmp(&size(other)))
+            })
+            .map(|entry| entry.shown.drawing.id)
+    }
+
+    /// Every drawing with a part of it in `area`, oldest first.
+    pub fn pick_in(&self, area: Area) -> Vec<u64> {
+        self.state()
+            .entries
+            .iter()
+            .filter(|entry| entry.to_pick() && entry.shown.drawing.is_in(area))
+            .map(|entry| entry.shown.drawing.id)
+            .collect()
+    }
+
+    /// Every drawing on the screen, oldest first.
+    pub fn shown_ids(&self) -> Vec<u64> {
+        self.state()
+            .entries
+            .iter()
+            .filter(|entry| entry.to_pick())
+            .map(|entry| entry.shown.drawing.id)
+            .collect()
+    }
+
+    /// The box around the drawing with this id, while it is on the screen.
+    pub fn area_of(&self, id: u64) -> Option<Area> {
+        self.state()
+            .entries
+            .iter()
+            .find(|entry| entry.to_pick() && entry.shown.drawing.id == id)
+            .map(|entry| entry.shown.drawing.bounds())
+    }
+
+    /// The ones of `ids` still on the screen.
+    pub fn still_shown(&self, ids: &[u64]) -> Vec<u64> {
+        let mut shown = self.shown_ids();
+        shown.retain(|id| ids.contains(id));
+        shown
+    }
+
+    /** Starts fading out these drawings, with the lines that join them, and
+    returns the ids of all that leave, to `restore` them by. */
+    pub fn erase_picked(&self, ids: &[u64], now: Instant) -> Vec<u64> {
+        let before = self.shown_ids();
+        let mut state = self.state();
+        let found: Vec<usize> = (0..state.entries.len())
+            .filter(|index| {
+                let entry = &state.entries[*index];
+                entry.to_pick() && ids.contains(&entry.shown.drawing.id)
+            })
+            .collect();
+        leave(&mut state.entries, &found, now);
+        drop(state);
+        let after = self.shown_ids();
+        before
+            .into_iter()
+            .filter(|id| !after.contains(id))
+            .collect()
+    }
+
+    /// Brings these drawings back, those still remembered, and says whether there was any.
+    pub fn restore(&self, ids: &[u64], now: Instant) -> bool {
+        let mut any = false;
+        for entry in self.state().entries.iter_mut() {
+            if ids.contains(&entry.shown.drawing.id) {
+                entry.gone = false;
+                entry.shown.leaving = None;
+                entry.shown.since = now;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// What the user drew that is on the screen now, oldest first.
+    pub fn users_marks(&self) -> Vec<Arc<Drawing>> {
+        self.state()
+            .entries
+            .iter()
+            .filter(|entry| entry.is_mark())
+            .map(|entry| Arc::clone(&entry.shown.drawing))
+            .collect()
+    }
+
+    /** The middle of what the user drew last, while Dendri has not looked at it
+    yet, so its first look is at the display they drew on. */
+    pub fn unseen_mark(&self) -> Option<Spot> {
+        let state = self.state();
+        let newest = state
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.is_mark() && entry.shown.drawing.keep)?;
+        Some(super::center_of(newest.shown.drawing.bounds()))
+    }
+
+    /** Dendri has the user's marks in a picture now. They stay until it has
+    answered, but leave when what is under them moves, since they would then
+    point at something else. */
+    pub fn marks_seen(&self) {
+        for entry in self.state().entries.iter_mut() {
+            if entry.is_mark() {
+                let drawing = Arc::make_mut(&mut entry.shown.drawing);
+                drawing.keep = false;
+                drawing.seconds = Some(LONGEST_ANSWER);
+            }
+        }
+    }
+
+    /** The user's request is over. Once `answered`, their marks leave by
+    themselves after the usual time; otherwise they stay, to ask again. */
+    pub fn marks_answered(&self, answered: bool, now: Instant) {
+        for entry in self.state().entries.iter_mut() {
+            if entry.is_mark() {
+                let drawing = Arc::make_mut(&mut entry.shown.drawing);
+                drawing.keep = !answered;
+                drawing.seconds = None;
+                entry.shown.since = now;
+            }
+        }
+    }
+
     /// Whether a drawing is on the screen now, fading ones not counted.
     pub fn any_shown(&self) -> bool {
         self.state()
@@ -320,19 +483,34 @@ impl Board {
     /** What a request needs to know about the drawings, so "make it bigger" is
     understood without a look at the screen. Nothing when there are none. */
     pub fn note(&self, now: Instant) -> Option<String> {
-        let drawn = self.describe(now, |_, _| None);
-        (!drawn.is_empty()).then(|| format!("What you drew on the user's screen:\n{drawn}"))
+        let own = self.describe(now, Author::Dendri, |_, _| None);
+        let marks = self.describe(now, Author::User, |_, _| None);
+        let own = (!own.is_empty()).then(|| format!("What you drew on the user's screen:\n{own}"));
+        let marks = (!marks.is_empty()).then(|| {
+            format!(
+                "The user drew on their screen to show you something. A screenshot has their drawings in it, so take one first; \"this\", \"here\" and \"it\" mean what they marked:\n{marks}"
+            )
+        });
+        let notes: Vec<String> = own.into_iter().chain(marks).collect();
+        (!notes.is_empty()).then(|| notes.join("\n\n"))
     }
 
-    /** One line for each drawing, for the model: its name, what it is and
-    where it is, with `place` turning screen pixels into what the model uses.
-    Ones that left a while ago are not worth telling. */
-    pub fn describe(&self, now: Instant, place: impl Fn(f32, f32) -> Option<(f32, f32)>) -> String {
+    /** One line for each drawing `by` one of them, for the model: its name, what
+    it is and where it is, with `place` turning screen pixels into what the model
+    uses. Ones that left a while ago are not worth telling, nor marks of the
+    user's that are gone: they rubbed them out, or were answered. */
+    pub fn describe(
+        &self,
+        now: Instant,
+        by: Author,
+        place: impl Fn(f32, f32) -> Option<(f32, f32)>,
+    ) -> String {
         let state = self.state();
         let lines: Vec<String> = state
             .entries
             .iter()
-            .filter(|entry| !entry.shown.drawing.hint)
+            .filter(|entry| !entry.shown.drawing.hint && entry.shown.drawing.by == by)
+            .filter(|entry| by == Author::Dendri || entry.is_mark())
             .filter(|entry| {
                 entry
                     .shown
@@ -369,8 +547,8 @@ impl Board {
                 }
                 let state = match (entry.gone || entry.shown.leaving.is_some(), drawing.keep) {
                     (true, _) => ", no longer shown",
-                    (false, true) => ", kept",
-                    (false, false) => "",
+                    (false, true) if by == Author::Dendri => ", kept",
+                    (false, _) => "",
                 };
                 format!("- {}{words}{at}{state}", drawing.name)
             })
@@ -749,7 +927,9 @@ mod tests {
         assert_eq!(inside, ["1", "7", "8"]);
         board.erase_all(now);
         board.add(step(), now);
-        assert!(board.describe(now, |_, _| None).ends_with("with \"1\""));
+        assert!(board
+            .describe(now, Author::Dendri, |_, _| None)
+            .ends_with("with \"1\""));
     }
 
     #[test]
@@ -776,12 +956,126 @@ mod tests {
         let mut hint = line("box");
         hint.hint = true;
         board.add(hint, now);
-        let text = board.describe(now, |x, y| Some((x / 2.0, y / 2.0)));
+        let text = board.describe(now, Author::Dendri, |x, y| Some((x / 2.0, y / 2.0)));
         assert_eq!(text, "- arrow labeled \"Save\" from (0, 0) to (5, 10)");
         board.erase_all(now);
         assert!(board
             .note(now)
             .is_some_and(|note| note.ends_with("no longer shown")));
         assert_eq!(board.note(now + WORTH_TELLING), None);
+    }
+
+    fn mark(name: &str, points: Vec<Spot>) -> Drawing {
+        let mut drawing = Drawing::new(
+            name,
+            Figure::Lines(vec![Line {
+                points,
+                closed: true,
+                ..Line::default()
+            }]),
+        );
+        drawing.by = Author::User;
+        drawing.keep = true;
+        drawing
+    }
+
+    fn square(name: &str, from: f32, to: f32) -> Drawing {
+        mark(name, vec![[from, from], [to, from], [to, to], [from, to]])
+    }
+
+    #[test]
+    fn the_eraser_finds_the_line_under_it_and_else_the_smallest_shape_around_it() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        let small = board.draw(square("box", 40.0, 60.0), now);
+        let large = board.draw(square("box", 0.0, 100.0), now);
+        assert_eq!(board.pick_at([50.0, 50.0], 4.0), Some(small));
+        assert_eq!(board.pick_at([20.0, 20.0], 4.0), Some(large));
+        assert_eq!(board.pick_at([98.0, 50.0], 4.0), Some(large));
+        assert_eq!(board.pick_at([150.0, 50.0], 4.0), None);
+        assert_eq!(board.pick_in([-5.0, -5.0, 45.0, 45.0]), [small, large]);
+        assert_eq!(board.pick_in([20.0, 20.0, 45.0, 45.0]), [small]);
+    }
+
+    #[test]
+    fn several_picked_drawings_leave_together_and_can_be_restored() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        let ids: Vec<u64> = (0..3)
+            .map(|_| board.draw(square("circle", 0.0, 10.0), now))
+            .collect();
+        assert_eq!(names(&board, now), ["circle", "circle 2", "circle 3"]);
+        assert_eq!(board.erase_picked(&ids[..2], now), &ids[..2]);
+        assert_eq!(board.still_shown(&ids), &ids[2..]);
+        assert!(
+            board.erase_picked(&ids[..2], now).is_empty(),
+            "they are gone"
+        );
+        let later = now + FADE;
+        assert_eq!(names(&board, later), ["circle 3"]);
+        assert!(board.restore(&ids[..2], later));
+        assert!(!board.restore(&[999], later));
+        assert_eq!(names(&board, later).len(), 3);
+    }
+
+    #[test]
+    fn a_users_mark_never_replaces_one_of_the_same_name() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        for _ in 0..2 {
+            board.draw(square("pen line", 0.0, 10.0), now);
+        }
+        assert_eq!(names(&board, now), ["pen line", "pen line 2"]);
+    }
+
+    #[test]
+    fn a_users_marks_stay_until_they_are_answered() {
+        let board = Board::new(true);
+        let start = Instant::now();
+        board.draw(square("circle", 0.0, 10.0), start);
+        assert_eq!(board.unseen_mark(), Some([5.0, 5.0]));
+        let asked = start + USUAL * 10;
+        assert_eq!(names(&board, asked), ["circle"]);
+        board.marks_seen();
+        assert_eq!(board.unseen_mark(), None);
+        let working = asked + USUAL * 10;
+        assert_eq!(names(&board, working), ["circle"], "still being answered");
+        board.marks_answered(false, working);
+        assert_eq!(
+            names(&board, working + USUAL * 2),
+            ["circle"],
+            "to ask again"
+        );
+        board.marks_answered(true, working);
+        board.on_screen(working + USUAL, USUAL, FADE, false);
+        assert!(names(&board, working + USUAL + FADE).is_empty());
+    }
+
+    #[test]
+    fn a_seen_mark_leaves_when_what_is_under_it_moves() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        let id = board.draw(square("circle", 0.0, 10.0), now);
+        board.let_go(id, now);
+        assert_eq!(names(&board, now), ["circle"], "Dendri has not seen it yet");
+        board.marks_seen();
+        board.let_go(id, now);
+        assert!(names(&board, now + FADE).is_empty());
+    }
+
+    #[test]
+    fn the_model_hears_which_drawings_are_the_users() {
+        let board = Board::new(true);
+        let now = Instant::now();
+        board.add(line("arrow"), now);
+        board.draw(square("circle", 0.0, 10.0), now);
+        let note = board.note(now).expect("a note");
+        let (own, users) = note.split_once("\n\n").expect("two parts");
+        assert!(
+            own.ends_with("- arrow") && users.ends_with("- circle"),
+            "{note}"
+        );
+        board.erase_all(now);
+        assert!(!board.note(now).expect("the arrow").contains("circle"));
     }
 }

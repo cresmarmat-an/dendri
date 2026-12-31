@@ -10,7 +10,7 @@ use crate::ui_settings::UiSettings;
 pub enum HotkeyAction {
     Summon,
     Stop,
-    /// Takes everything Dendri drew off the screen, whatever else is going on.
+    /// Takes everything drawn off the screen, whatever else is going on.
     Clear,
     /// Held to talk: pressing starts listening, letting go ends it.
     Voice,
@@ -59,7 +59,7 @@ impl HotkeyAction {
             ),
             Self::Clear => (
                 "Clear the drawings",
-                "Takes everything Dendri drew off the screen and lets it carry on.",
+                "Takes everything drawn on the screen away, yours too, and lets Dendri carry on.",
             ),
             Self::Voice => (
                 "Talk to Dendri",

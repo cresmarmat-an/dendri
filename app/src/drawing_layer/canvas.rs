@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dendri_agent::drawing::{Backdrop, Drawing, Figure, Side, Spot, Style, USUAL_TEXT};
+use dendri_agent::drawing::{
+    Backdrop, Drawing, Figure, Side, Spot, Style, HEAD, HEAD_SPREAD, USUAL_TEXT,
+};
 use dendri_desktop::ScreenRect;
 use egui::epaint::{Mesh, TextShape, Vertex};
 use egui::{
@@ -28,10 +30,6 @@ use crate::look::{color, contrasting};
 const EDGE: f32 = 1.2;
 /// Strength of that edge.
 const EDGE_STRENGTH: f32 = 0.45;
-/// Length of an arrow head, as a share of the line's thickness and in points beside that.
-const HEAD: (f32, f32) = (2.4, 7.0);
-/// Half the width of an arrow head, as a share of its length.
-const HEAD_SPREAD: f32 = 0.48;
 /// Dash and gap lengths, as shares of the line's thickness and in points beside that.
 const DASH: (f32, f32) = (2.0, 5.0);
 const GAP: (f32, f32) = (1.6, 4.0);
@@ -127,7 +125,8 @@ impl Canvas<'_> {
         textures.keep_only(items);
     }
 
-    pub(super) fn spot(&self, [x, y]: Spot) -> Pos2 {
+    /// Where a screen pixel is in the window.
+    pub fn spot(&self, [x, y]: Spot) -> Pos2 {
         let scale = self.pixels_per_point.max(f32::EPSILON);
         Pos2::new(
             (x - self.area.x as f32) / scale,
@@ -135,7 +134,16 @@ impl Canvas<'_> {
         )
     }
 
-    fn item(&self, item: &Item, textures: &mut Textures) {
+    /// The screen pixel under a point of the window.
+    pub fn pixels(&self, at: Pos2) -> Spot {
+        [
+            self.area.x as f32 + at.x * self.pixels_per_point,
+            self.area.y as f32 + at.y * self.pixels_per_point,
+        ]
+    }
+
+    /// Paints one drawing over what is there.
+    pub fn item(&self, item: &Item, textures: &mut Textures) {
         let drawing = &*item.drawing;
         let opacity = item.opacity * drawing.style.opacity;
         if opacity <= 0.0 || item.progress <= 0.0 {

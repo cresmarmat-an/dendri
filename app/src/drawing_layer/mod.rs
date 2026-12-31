@@ -1,15 +1,16 @@
 /*!
-    Shows what Dendri has drawn, over every other app. Each display with
-    something on it gets one clear window that clicks pass through; it is
-    painted again only when a drawing changes, so what is kept on the screen
-    costs next to nothing.
+    Shows what Dendri and the user have drawn, over every other app. Each
+    display with something on it gets one clear window that clicks pass through;
+    it is painted again only when a drawing changes, so what is kept on the
+    screen costs next to nothing. While the user draws, every display has one
+    and it catches the pointer instead.
 
     `reveal` decides how much of each drawing shows, `canvas` paints it, and
     the watch from `dendri_desktop::underlay` takes a drawing down when what
     it was drawn over moves.
 */
 
-mod canvas;
+pub mod canvas;
 mod inside;
 #[cfg(all(test, windows))]
 mod live_check;
@@ -28,6 +29,7 @@ use egui::{Color32, ViewportId};
 use crate::look::{self, Look};
 use crate::overlay;
 use crate::prompt_bar;
+use crate::sketch::{self, Sketch};
 use crate::ui_settings::UiSettings;
 use canvas::{Canvas, Defaults, Item, Textures};
 use reveal::{Manner, Reveal};
@@ -47,6 +49,8 @@ const IN_FRONT: [&str; 2] = [crate::WINDOW_TITLE, prompt_bar::TITLE];
 /// What one window shows, shared with its paint callback.
 struct Sheet {
     area: ScreenRect,
+    /// The window's title. Nothing shows it; the app finds the window by it.
+    title: String,
     content: Arc<Mutex<Content>>,
 }
 
@@ -55,6 +59,8 @@ struct Content {
     items: Vec<Item>,
     defaults: Option<Defaults>,
     textures: Textures,
+    /// The state of the user's drawing last painted; nothing while it is off.
+    sketched: Option<u64>,
 }
 
 /// What the layer needs from the app each frame.
@@ -62,6 +68,8 @@ pub struct DrawingView<'a> {
     pub look: &'a Look,
     pub settings: &'a UiSettings,
     pub board: &'a Board,
+    /// The user's own drawing.
+    pub sketch: &'a Sketch,
     /// Dendri is still talking, perhaps about what it drew, so drawings stay.
     pub hold: bool,
     /// Whether the small Dendri stands at a spot, ready to draw.
@@ -76,6 +84,8 @@ pub struct DrawingLayer {
     watch: Option<UnderlayWatch>,
     /// Where the hand was last sent, to tell whether it got there.
     sent_to: Option<[f32; 2]>,
+    /// The windows catch the pointer, for the user to draw.
+    catching: bool,
 }
 
 impl DrawingLayer {
@@ -99,7 +109,15 @@ impl DrawingLayer {
         if !view.settings.show_pointer {
             shown.retain(|shown| !shown.drawing.hint);
         }
-        if shown.is_empty() {
+        let sketching = view.sketch.is_on();
+        if self.catching && !sketching {
+            // At once: the apps underneath get the pointer back before anything is painted.
+            self.sheets
+                .iter()
+                .for_each(|sheet| overlay::release(&sheet.title));
+        }
+        self.catching = sketching;
+        if shown.is_empty() && !sketching {
             self.close();
             return None;
         }
@@ -127,7 +145,7 @@ impl DrawingLayer {
         let moving = pen.is_some()
             || shown.iter().any(|shown| shown.leaving.is_some())
             || items.iter().any(|item| item.pulse.is_some());
-        self.paint(ctx, &items, &defaults(look, view.settings));
+        self.paint(ctx, &items, view);
         if moving {
             ctx.request_repaint();
         } else if let Some(wait) = next_to_leave(&shown, usual, now) {
@@ -142,6 +160,7 @@ impl DrawingLayer {
         self.reveal = Reveal::default();
         self.watch = None;
         self.sent_to = None;
+        self.catching = false;
     }
 
     /// Watches what is under every drawing that is not kept.
@@ -190,6 +209,7 @@ impl DrawingLayer {
             if self.sheets.iter().all(|sheet| sheet.area != area) {
                 self.sheets.push(Sheet {
                     area,
+                    title: format!("Dendri drawing layer {} {}", area.x, area.y),
                     content: Arc::default(),
                 });
             }
@@ -197,32 +217,42 @@ impl DrawingLayer {
     }
 
     /// Hands each display its drawings, and has its window painted again when they changed.
-    fn paint(&self, ctx: &egui::Context, items: &[Item], defaults: &Defaults) {
-        for (index, sheet) in self.sheets.iter().enumerate() {
+    fn paint(&self, ctx: &egui::Context, items: &[Item], view: &DrawingView<'_>) {
+        let defaults = defaults(view.look, view.settings);
+        let guide = view.look.accent();
+        let sketched = view.sketch.is_on().then(|| view.sketch.version());
+        for sheet in &self.sheets {
             let here: Vec<Item> = items
                 .iter()
                 .filter(|item| touches(rect_of(item.drawing.footprint()), sheet.area))
                 .cloned()
                 .collect();
-            if here.is_empty() {
+            if here.is_empty() && sketched.is_none() {
                 continue;
             }
-            let id = ViewportId::from_hash_of(("dendri-drawing-layer", index));
+            let id = ViewportId::from_hash_of(&sheet.title);
             {
                 let mut content = lock(&sheet.content);
-                if content.items != here || content.defaults.as_ref() != Some(defaults) {
+                if content.items != here
+                    || content.defaults.as_ref() != Some(&defaults)
+                    || content.sketched != sketched
+                {
                     content.items = here;
                     content.defaults = Some(defaults.clone());
+                    content.sketched = sketched;
                     ctx.request_repaint_of(id);
                 }
             }
-            let title = format!("Dendri drawing layer {index}");
+            let title = sheet.title.clone();
             let builder = overlay::window(&title);
             let content = Arc::clone(&sheet.content);
             let area = sheet.area;
+            let sketch = view.sketch.clone();
+            let board = view.board.clone();
             ctx.show_viewport_deferred(id, builder, move |ui, _class| {
                 let ctx = ui.ctx().clone();
-                if !overlay::covers(&ctx, &title, area, &IN_FRONT) {
+                let sketching = sketch.is_on();
+                if !overlay::covers(&ctx, &title, area, &IN_FRONT, sketching) {
                     // Not over its display yet; the next frame finds it there.
                     ctx.request_repaint();
                     return;
@@ -232,13 +262,22 @@ impl DrawingLayer {
                     return;
                 };
                 let painter = ctx.layer_painter(egui::LayerId::background());
-                Canvas {
+                let canvas = Canvas {
                     painter: &painter,
                     defaults,
                     area,
                     pixels_per_point: ctx.pixels_per_point(),
+                };
+                if sketching {
+                    let place = |at| canvas.pixels(at);
+                    if sketch::take_pointer(&ctx, &sketch, &board, place) {
+                        ctx.request_repaint_of(ViewportId::ROOT);
+                    }
                 }
-                .draw(&content.items, &mut content.textures);
+                canvas.draw(&content.items, &mut content.textures);
+                if sketching {
+                    sketch::guides(&ctx, &canvas, &sketch, &board, &content.items, guide);
+                }
             });
         }
     }

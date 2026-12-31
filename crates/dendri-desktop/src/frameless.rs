@@ -373,17 +373,17 @@ mod imp {
         guarded_titled(title).is_some_and(|hwnd| set_through(hwnd, through))
     }
 
-    /** Turns the window with this title into a layer that clicks pass through
-    and that never takes focus, then keeps it over `area` (physical pixels). The
-    style is written once; later calls only move the window back if something
-    else moved or resized it. Each time it is moved, the windows titled in
-    `in_front` go back in front of it. */
-    pub fn layer(title: &str, area: crate::ScreenRect, in_front: &[&str]) -> bool {
+    /** Turns the window with this title into a layer that never takes focus and
+    that clicks pass through, unless it `catches` them, then keeps it over `area`
+    (physical pixels). The style is written only when it changes; other calls
+    only move the window back if something else moved or resized it. Each time it
+    is moved, the windows titled in `in_front` go back in front of it. */
+    pub fn layer(title: &str, area: crate::ScreenRect, in_front: &[&str], catches: bool) -> bool {
         let Some(hwnd) = guarded_titled(title) else {
             return false;
         };
         let styled = set_ex(hwnd, |entry| {
-            entry.click_through = Some(true);
+            entry.click_through = Some(!catches);
             entry.no_activate = true;
         });
         styled && cover(hwnd, area, in_front)
@@ -480,7 +480,12 @@ mod imp {
         false
     }
 
-    pub fn layer(_title: &str, _area: crate::ScreenRect, _in_front: &[&str]) -> bool {
+    pub fn layer(
+        _title: &str,
+        _area: crate::ScreenRect,
+        _in_front: &[&str],
+        _catches: bool,
+    ) -> bool {
         false
     }
 }
@@ -505,11 +510,17 @@ pub fn set_click_through(title: &str, through: bool) -> bool {
 
 /**
     Makes the Dendri window with this title a layer over `area` that never takes
-    focus and lets every click through, and keeps it there. Returns false until
-    the window is shown, and always where this system has no such layer.
+    focus and lets every click through, or `catches` them all, and keeps it
+    there. Returns false until the window is shown, and always where this system
+    has no such layer.
 */
-pub fn cover_with_layer(title: &str, area: crate::ScreenRect, in_front: &[&str]) -> bool {
-    imp::layer(title, area, in_front)
+pub fn cover_with_layer(
+    title: &str,
+    area: crate::ScreenRect,
+    in_front: &[&str],
+    catches: bool,
+) -> bool {
+    imp::layer(title, area, in_front, catches)
 }
 
 #[cfg(all(test, windows))]
@@ -784,7 +795,7 @@ mod tests {
             height: area.height - imp::FULL_SCREEN_GAP,
             ..area
         };
-        assert!(imp::layer(TITLE, area, &[]));
+        assert!(imp::layer(TITLE, area, &[], false));
         let wanted = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
         assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
         assert_eq!(rect_of(hwnd), covered);
@@ -799,8 +810,16 @@ mod tests {
             wanted,
             "a restyle dropped the layer bits"
         );
-        assert!(imp::layer(TITLE, area, &[]));
+        assert!(imp::layer(TITLE, area, &[], false));
         assert_eq!(rect_of(hwnd), covered, "the layer went back over its area");
+
+        // While the user draws on it, it catches clicks and still never takes focus.
+        assert!(imp::layer(TITLE, area, &[], true));
+        let style = imp::style_of(hwnd).1 .0;
+        assert_eq!(style & WS_EX_TRANSPARENT.0, 0);
+        assert_ne!(style & WS_EX_NOACTIVATE.0, 0);
+        assert!(imp::click_through(TITLE, true));
+        assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
 
         // SAFETY: destroying the test window on its own thread.
         unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
@@ -819,7 +838,7 @@ mod tests {
             width: 640,
             height: 360,
         };
-        assert!(imp::layer(LAYER, area, &[FRONT]));
+        assert!(imp::layer(LAYER, area, &[FRONT], false));
         assert!(is_above(front, layer));
         assert_eq!(rect_of(layer).x, area.x);
 

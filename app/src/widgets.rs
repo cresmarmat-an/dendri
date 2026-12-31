@@ -444,6 +444,20 @@ pub fn icon_button(
     tone: Tone,
     active: bool,
 ) -> Response {
+    round_button(ui, look, diameter, tone, active, |painter, frame| {
+        icon::paint(painter, icon_id, frame);
+    })
+}
+
+/// A round button that shows what `paint` draws, such as a color to pick.
+pub fn round_button(
+    ui: &mut Ui,
+    look: &Look,
+    diameter: f32,
+    tone: Tone,
+    active: bool,
+    paint: impl FnOnce(&egui::Painter, &IconFrame),
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
@@ -464,7 +478,7 @@ pub fn icon_button(
             .gamma_multiply(feel.hover.max(active_amount * 0.7));
         painter.circle_filled(rect.center(), diameter / 2.0, fill);
     } else {
-        paint::raised(
+        crate::paint::raised(
             painter,
             look,
             &Raised {
@@ -491,7 +505,7 @@ pub fn icon_button(
         active: active_amount,
         time: look.clock(ui.ctx()),
     };
-    icon::paint(painter, icon_id, &frame);
+    paint(painter, &frame);
     keep_alive(ui, look, response.hovered() || active);
     response
 }

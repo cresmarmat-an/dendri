@@ -38,6 +38,7 @@ mod services;
 mod settings_search;
 mod settings_window;
 mod shared_rows;
+mod sketch;
 #[cfg(test)]
 mod software_render;
 mod start_guard;
