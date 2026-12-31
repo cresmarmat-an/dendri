@@ -19,15 +19,15 @@ mod imp {
     use std::time::Duration;
 
     use windows::Wdk::System::SystemServices::RtlGetVersion;
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, GetWindowRect, IsWindowVisible, SetWindowDisplayAffinity, ShowWindow,
-        GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        WindowFromPoint, GWL_EXSTYLE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
         WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
     };
 
-    use crate::own::{own_windows, Applied};
+    use crate::own::{own_windows, window_text, Applied};
 
     /// Windows already excluded; setting it again on every pass made them redraw.
     static EXCLUDED: Applied = Applied::new();
@@ -103,6 +103,14 @@ mod imp {
         })
     }
 
+    pub fn clicked_title(x: i32, y: i32) -> Option<String> {
+        // SAFETY: plain hit test; clicks pass through the same windows as this does.
+        let hit = unsafe { WindowFromPoint(POINT { x, y }) };
+        own_windows()
+            .contains(&hit)
+            .then(|| String::from_utf16_lossy(&window_text(hit)))
+    }
+
     pub struct Hidden(Vec<isize>);
 
     pub fn hide() -> Hidden {
@@ -149,6 +157,10 @@ mod imp {
         false
     }
 
+    pub fn clicked_title(_x: i32, _y: i32) -> Option<String> {
+        None
+    }
+
     pub struct Hidden;
 
     pub fn hide() -> Hidden {
@@ -192,6 +204,11 @@ pub fn exclude_own_windows_from_capture() -> usize {
 /// Whether a visible Dendri window covers this screen point (physical pixels).
 pub fn own_window_at(x: i32, y: i32) -> bool {
     imp::window_at(x, y)
+}
+
+/// The title of the Dendri window a click at this screen point (physical pixels) would reach.
+pub fn own_window_clicked_at(x: i32, y: i32) -> Option<String> {
+    imp::clicked_title(x, y)
 }
 
 /// Hides Dendri's visible windows until dropped.

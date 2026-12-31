@@ -84,10 +84,16 @@ fn as_hwnd(raw: isize) -> HWND {
 /// This process's top-level window with exactly this title, if it has one.
 pub fn own_window_titled(title: &str) -> Option<HWND> {
     let wanted: Vec<u16> = title.encode_utf16().collect();
-    own_windows().into_iter().find(|hwnd| {
-        let mut buffer = [0u16; 256];
-        // SAFETY: `buffer` is a valid out buffer whose length is passed by the slice.
-        let length = unsafe { GetWindowTextW(*hwnd, &mut buffer) };
-        usize::try_from(length).is_ok_and(|length| buffer[..length.min(buffer.len())] == wanted[..])
-    })
+    own_windows()
+        .into_iter()
+        .find(|hwnd| window_text(*hwnd) == wanted)
+}
+
+/// A window's title in UTF-16, up to 256 units.
+pub fn window_text(hwnd: HWND) -> Vec<u16> {
+    let mut buffer = [0u16; 256];
+    // SAFETY: `buffer` is a valid out buffer whose length is passed by the slice.
+    let length = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+    let length = usize::try_from(length).unwrap_or_default();
+    buffer[..length.min(buffer.len())].to_vec()
 }

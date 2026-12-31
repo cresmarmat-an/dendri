@@ -53,7 +53,8 @@ pub use process::ProcessTree;
 pub use reach::{Reach, Route, Ways, WindowAt};
 pub use shield::{
     capture_exclusion_supported, exclude_own_windows_from_capture, own_window_at,
-    own_windows_shown_in_captures, show_own_windows_in_captures, HiddenOwnWindows,
+    own_window_clicked_at, own_windows_shown_in_captures, show_own_windows_in_captures,
+    HiddenOwnWindows,
 };
 pub use single_instance::{claim_single_instance, Guard as InstanceGuard, Instance};
 

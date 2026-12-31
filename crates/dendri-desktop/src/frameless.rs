@@ -24,26 +24,26 @@ mod imp {
     use std::ffi::c_void;
     use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMSBT_NONE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
-        FillRect, GetStockObject, RedrawWindow, BLACK_BRUSH, HBRUSH, HDC, RDW_ERASE, RDW_ERASENOW,
-        RDW_INVALIDATE,
+        FillRect, GetStockObject, RedrawWindow, ScreenToClient, BLACK_BRUSH, HBRUSH, HDC,
+        RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, GetWindowRect,
-        IsWindowVisible, IsZoomed, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-        GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
-        STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-        SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE,
-        WM_NCDESTROY, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION,
-        WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-        WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        CallWindowProcW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW,
+        GetWindowRect, IsWindowVisible, IsZoomed, PostMessageW, SetLayeredWindowAttributes,
+        SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND,
+        WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
+        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
+        WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
+        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -284,11 +284,52 @@ mod imp {
         true
     }
 
-    /// Sets click-through on a guarded window. Returns false when it has no guard.
+    /** Sets click-through on a guarded window. Returns false when it has no guard.
+    A window that starts to catch clicks is told where the cursor is. */
     pub(super) fn set_through(hwnd: HWND, through: bool) -> bool {
-        set_ex(hwnd, |entry| {
+        let set = set_ex(hwnd, |entry| {
             entry.click_through = Some(through);
-        })
+        });
+        if set && !through {
+            tell_cursor(hwnd);
+        }
+        set
+    }
+
+    /** Sends the window a mouse move to where the cursor already is. It heard of no
+    move while clicks passed through it, and a click before the next one would be lost. */
+    fn tell_cursor(hwnd: HWND) {
+        let mut at = POINT::default();
+        // SAFETY: `at` is a valid out pointer.
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return;
+        }
+        let mut client = RECT::default();
+        // SAFETY: both are valid out pointers and `hwnd` belongs to this process.
+        let measured = unsafe { ScreenToClient(hwnd, &mut at) }.as_bool()
+            && unsafe { GetClientRect(hwnd, &mut client) }.is_ok();
+        let inside = (0..client.right).contains(&at.x) && (0..client.bottom).contains(&at.y);
+        if !measured || !inside {
+            return;
+        }
+        // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
+        let posted = unsafe {
+            PostMessageW(
+                Some(hwnd),
+                WM_MOUSEMOVE,
+                WPARAM(0),
+                LPARAM(point_param(at.x, at.y)),
+            )
+        };
+        if let Err(error) = posted {
+            tracing::debug!("a window was not told where the cursor is: {error}");
+        }
+    }
+
+    /// A point the way mouse messages carry it: x in the low 16 bits, y in the next 16.
+    pub(super) fn point_param(x: i32, y: i32) -> isize {
+        let (low, high) = (x as u16, y as u16);
+        ((u32::from(high) << 16) | u32::from(low)) as isize
     }
 
     /** Changes a guarded window's extended style through `change`, writing it
@@ -707,6 +748,13 @@ mod tests {
         assert_eq!((origin.x, origin.y), (outer.left, outer.top));
         assert_eq!(client.right, outer.right - outer.left);
         assert_eq!(client.bottom, outer.bottom - outer.top);
+    }
+
+    #[test]
+    fn a_point_is_packed_the_way_mouse_messages_carry_it() {
+        assert_eq!(imp::point_param(0, 0), 0);
+        assert_eq!(imp::point_param(3, 2), 0x0002_0003);
+        assert_eq!(imp::point_param(-1, 5), 0x0005_FFFF);
     }
 
     fn frame_bits(hwnd: HWND) -> u32 {

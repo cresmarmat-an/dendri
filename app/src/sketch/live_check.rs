@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use dendri_agent::drawing::{Board, Spot};
 use dendri_agent::{AgentSettings, ControlMode};
-use dendri_desktop::{own_window_at, Button, Desktop};
+use dendri_desktop::{own_window_at, own_window_clicked_at, Button, Desktop};
 use egui::{Pos2, Rect, Vec2};
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
@@ -191,6 +191,11 @@ fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): 
     let (x, y) = eraser_button(space, screen, scale);
     mouse.move_to(x, y, true).expect("the mouse moves");
     settle();
+    assert_eq!(
+        own_window_clicked_at(x, y).as_deref(),
+        Some(prompt_bar::TITLE),
+        "the tools are not in front at {x}, {y}"
+    );
     mouse.click(Button::Left, 1).expect("the mouse clicks");
     settle();
     assert_eq!(sketch.tool().act, Act::Erase, "the eraser at {x}, {y}");
