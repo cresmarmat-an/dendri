@@ -7,6 +7,7 @@
 */
 
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dendri_agent::drawing::Board;
@@ -177,6 +178,48 @@ fn when<Found: std::fmt::Debug>(holds: bool, wrong: &str, found: Found) -> Resul
     Err(format!("{wrong}: {found:?}"))
 }
 
+/** Keeps what the windows hear of the mouse, moves aside, and prints it when a
+step fails: a click that never arrives leaves no other trace. */
+#[derive(Clone, Default)]
+struct Diary(Arc<Mutex<Vec<String>>>);
+
+impl Diary {
+    fn keep(&self, ctx: &egui::Context, started: Instant) {
+        let pages = Arc::clone(&self.0);
+        let note = move |ui: &mut egui::Ui| {
+            let heard = ui.input(|input| {
+                let window = input.viewport().title.clone().unwrap_or_default();
+                let heard = input.events.iter().filter(|event| {
+                    use egui::Event::{PointerButton, PointerGone, WindowFocused};
+                    matches!(event, PointerButton { .. } | PointerGone | WindowFocused(_))
+                });
+                let last_move = input.events.iter().rev().find_map(|event| match event {
+                    egui::Event::PointerMoved(at) => Some(*at),
+                    _ => None,
+                });
+                let heard: Vec<_> = heard.map(|event| format!("{event:?}")).collect();
+                let held = input.pointer.any_down();
+                let quiet = heard.is_empty() && last_move.is_none();
+                (!quiet).then(|| format!("{window}: to {last_move:?}, {heard:?}, held {held}"))
+            });
+            if let Some(heard) = heard {
+                let page = format!("{:?} {heard}", started.elapsed());
+                pages.lock().expect("the diary").push(page);
+            }
+        };
+        ctx.on_begin_pass("mouse diary", Arc::new(note));
+    }
+}
+
+impl Drop for Diary {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let pages = self.0.lock().expect("the diary");
+            eprintln!("What the windows heard:\n{}", pages.join("\n"));
+        }
+    }
+}
+
 /// Uses the mouse as a person would, and checks each step.
 fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): (Vec2, f32)) {
     let mut mouse = Desktop::new().expect("a mouse");
@@ -257,10 +300,12 @@ fn the_mouse_draws_picks_and_comes_back() {
     };
     let sketch = Sketch::new(SketchSettings::default());
     let board = Board::new(true);
+    let diary = Diary::default();
     let (finish, done) = channel();
     let (screen, measured) = channel();
     let hand = std::thread::spawn({
         let (sketch, board) = (sketch.clone(), board.clone());
+        let diary = diary.clone();
         let space = Space {
             room: prompt_bar::shadow_room(&look),
             gap: look.theme.spacing.normal,
@@ -277,6 +322,7 @@ fn the_mouse_draws_picks_and_comes_back() {
                 }
             }
             let _finish = Finish(finish);
+            let _diary = diary;
             use_the_mouse(&sketch, &board, space, size);
         }
     });
@@ -298,7 +344,11 @@ fn the_mouse_draws_picks_and_comes_back() {
         started: Instant::now(),
         screen,
     };
-    eframe::run_native("Dendri", options, Box::new(|_| Ok(Box::new(check))))
-        .expect("the layers open");
+    let started = check.started;
+    let open = move |creation: &eframe::CreationContext<'_>| {
+        diary.keep(&creation.egui_ctx, started);
+        Ok(Box::new(check) as Box<dyn eframe::App>)
+    };
+    eframe::run_native("Dendri", options, Box::new(open)).expect("the layers open");
     hand.join().expect("every step went as it should");
 }
