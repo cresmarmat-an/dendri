@@ -32,7 +32,10 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{
         FillRect, GetStockObject, RedrawWindow, ScreenToClient, BLACK_BRUSH, HBRUSH, HDC,
-        RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE,
+        RDW_ERASE, RDW_ERASENOW, RDW_INTERNALPAINT, RDW_INVALIDATE, RDW_UPDATENOW,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
@@ -40,11 +43,11 @@ mod imp {
         SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV,
         HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, STYLESTRUCT,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE,
-        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WNDPROC, WS_BORDER,
-        WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+        WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
+        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
+        WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
+        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -171,6 +174,10 @@ mod imp {
         if message == WM_SIZE {
             erase_now(hwnd);
         }
+        let catches = entry.no_activate && entry.click_through == Some(false);
+        if catches && matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            paint_now(hwnd);
+        }
         result
     }
 
@@ -200,6 +207,14 @@ mod imp {
                 RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW,
             )
         };
+    }
+
+    /** Has the window drawn before anything else. Windows lets those in front draw
+    first, and on a slow computer they can keep a layer behind them waiting, and
+    with it what it heard, such as the end of a stroke. */
+    fn paint_now(hwnd: HWND) {
+        // SAFETY: redraw request for a window this process owns, on its own thread.
+        let _ = unsafe { RedrawWindow(Some(hwnd), None, None, RDW_INTERNALPAINT | RDW_UPDATENOW) };
     }
 
     fn read(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> isize {
@@ -300,10 +315,12 @@ mod imp {
         set
     }
 
-    /** Sends the window a mouse move to where the cursor already is. It heard of no
-    move while clicks passed through it, and a click before the next one would be
-    lost. winit skips a move to the place it last heard of, even if the cursor was
-    elsewhere since, so one to the pixel beside it goes first. */
+    /** Lets the window hear where the cursor is, without moving it. It heard of no
+    move while clicks passed through it, and winit's users drop a click that comes
+    before the next one. Windows too goes on counting the cursor as over the window
+    below until the mouse reports again, so it is made to report a move of nothing.
+    winit skips a move to the place it last heard of, even if the cursor was
+    elsewhere since, so it first hears of the pixel beside it. */
     fn tell_cursor(hwnd: HWND) {
         let mut at = POINT::default();
         // SAFETY: `at` is a valid out pointer.
@@ -319,13 +336,24 @@ mod imp {
             return;
         }
         let beside = if at.x > 0 { at.x - 1 } else { at.x + 1 };
-        for x in [beside, at.x] {
-            let place = LPARAM(point_param(x, at.y));
-            // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
-            let posted = unsafe { PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), place) };
-            if let Err(error) = posted {
-                tracing::debug!("a window was not told where the cursor is: {error}");
-            }
+        let place = LPARAM(point_param(beside, at.y));
+        // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
+        if let Err(error) = unsafe { PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), place) } {
+            tracing::debug!("a window was not told where the cursor is: {error}");
+        }
+        let nothing = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    ..Default::default()
+                },
+            },
+        };
+        // SAFETY: one fully initialized input whose size is passed alongside it.
+        let sent = unsafe { SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32) };
+        if sent == 0 {
+            tracing::debug!("the mouse did not report where it is");
         }
     }
 
