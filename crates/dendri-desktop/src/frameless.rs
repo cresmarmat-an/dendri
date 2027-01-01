@@ -24,28 +24,26 @@ mod imp {
     use std::ffi::c_void;
     use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMSBT_NONE, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
     };
     use windows::Win32::Graphics::Gdi::{
-        FillRect, GetStockObject, RedrawWindow, ScreenToClient, BLACK_BRUSH, HBRUSH, HDC,
-        RDW_ERASE, RDW_ERASENOW, RDW_INTERNALPAINT, RDW_INVALIDATE, RDW_UPDATENOW,
+        FillRect, GetStockObject, RedrawWindow, BLACK_BRUSH, HBRUSH, HDC, RDW_ERASE, RDW_ERASENOW,
+        RDW_INTERNALPAINT, RDW_INVALIDATE, RDW_UPDATENOW,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
-    };
+    use windows::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
-        GetWindowRect, IsWindowVisible, IsZoomed, PostMessageW, SetLayeredWindowAttributes,
-        SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV,
-        HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, STYLESTRUCT,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-        WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
-        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
+        CallWindowProcW, DefWindowProcW, GetClientRect, GetWindow, GetWindowLongPtrW,
+        GetWindowRect, IsWindowVisible, IsZoomed, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, STYLESTRUCT, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
+        WM_SIZE, WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
         WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
         WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
@@ -81,6 +79,8 @@ mod imp {
         click_through: Option<bool>,
         /// A layer that never takes focus, even when Windows would give it.
         no_activate: bool,
+        /// Whether the window heard where the cursor is since it was last told that it left.
+        knows_cursor: bool,
     }
 
     static GUARDED: LazyLock<Mutex<HashMap<isize, Guarded>>> =
@@ -167,6 +167,18 @@ mod imp {
             WM_NCDESTROY => {
                 guarded().remove(&key(hwnd));
             }
+            WM_MOUSELEAVE => hears_of_cursor(hwnd, false),
+            /* egui drops a click when it has not heard where the cursor is. That is so
+            when the window only just began to catch clicks and the mouse stood still
+            since. winit skips a move to the place it last heard of, even if the cursor
+            was elsewhere since, so it first hears of the pixel beside it. */
+            WM_MOUSEMOVE..=WM_MBUTTONUP if !entry.knows_cursor => {
+                hears_of_cursor(hwnd, true);
+                for place in [beside(lparam), lparam] {
+                    // SAFETY: as below; a mouse move carries no pointers.
+                    unsafe { CallWindowProcW(original, hwnd, WM_MOUSEMOVE, wparam, place) };
+                }
+            }
             _ => {}
         }
         // SAFETY: forwarding to the procedure this window had before the guard.
@@ -215,6 +227,17 @@ mod imp {
     fn paint_now(hwnd: HWND) {
         // SAFETY: redraw request for a window this process owns, on its own thread.
         let _ = unsafe { RedrawWindow(Some(hwnd), None, None, RDW_INTERNALPAINT | RDW_UPDATENOW) };
+    }
+
+    fn hears_of_cursor(hwnd: HWND, knows: bool) {
+        if let Some(entry) = guarded().get_mut(&key(hwnd)) {
+            entry.knows_cursor = knows;
+        }
+    }
+
+    /// The place of a mouse message moved one pixel sideways. Its low 16 bits hold x.
+    fn beside(place: LPARAM) -> LPARAM {
+        LPARAM(place.0 ^ 1)
     }
 
     fn read(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> isize {
@@ -285,6 +308,7 @@ mod imp {
                     original,
                     click_through: None,
                     no_activate: false,
+                    knows_cursor: false,
                 },
             );
         }
@@ -303,64 +327,11 @@ mod imp {
         true
     }
 
-    /** Sets click-through on a guarded window. Returns false when it has no guard.
-    A window that starts to catch clicks is told where the cursor is. */
+    /// Sets click-through on a guarded window. Returns false when it has no guard.
     pub(super) fn set_through(hwnd: HWND, through: bool) -> bool {
-        let set = set_ex(hwnd, |entry| {
+        set_ex(hwnd, |entry| {
             entry.click_through = Some(through);
-        });
-        if set && !through {
-            tell_cursor(hwnd);
-        }
-        set
-    }
-
-    /** Lets the window hear where the cursor is, without moving it. It heard of no
-    move while clicks passed through it, and winit's users drop a click that comes
-    before the next one. Windows too goes on counting the cursor as over the window
-    below until the mouse reports again, so it is made to report a move of nothing.
-    winit skips a move to the place it last heard of, even if the cursor was
-    elsewhere since, so it first hears of the pixel beside it. */
-    fn tell_cursor(hwnd: HWND) {
-        let mut at = POINT::default();
-        // SAFETY: `at` is a valid out pointer.
-        if unsafe { GetCursorPos(&mut at) }.is_err() {
-            return;
-        }
-        let mut client = RECT::default();
-        // SAFETY: both are valid out pointers and `hwnd` belongs to this process.
-        let measured = unsafe { ScreenToClient(hwnd, &mut at) }.as_bool()
-            && unsafe { GetClientRect(hwnd, &mut client) }.is_ok();
-        let inside = (0..client.right).contains(&at.x) && (0..client.bottom).contains(&at.y);
-        if !measured || !inside {
-            return;
-        }
-        let beside = if at.x > 0 { at.x - 1 } else { at.x + 1 };
-        let place = LPARAM(point_param(beside, at.y));
-        // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
-        if let Err(error) = unsafe { PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), place) } {
-            tracing::debug!("a window was not told where the cursor is: {error}");
-        }
-        let nothing = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dwFlags: MOUSEEVENTF_MOVE,
-                    ..Default::default()
-                },
-            },
-        };
-        // SAFETY: one fully initialized input whose size is passed alongside it.
-        let sent = unsafe { SendInput(&[nothing], std::mem::size_of::<INPUT>() as i32) };
-        if sent == 0 {
-            tracing::debug!("the mouse did not report where it is");
-        }
-    }
-
-    /// A point the way mouse messages carry it: x in the low 16 bits, y in the next 16.
-    pub(super) fn point_param(x: i32, y: i32) -> isize {
-        let (low, high) = (x as u16, y as u16);
-        ((u32::from(high) << 16) | u32::from(low)) as isize
+        })
     }
 
     /** Changes a guarded window's extended style through `change`, writing it
@@ -614,17 +585,20 @@ pub fn cover_with_layer(
 
 #[cfg(all(test, windows))]
 mod tests {
+    use std::cell::RefCell;
     use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
         SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
         MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE,
-        WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-        WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT,
+        WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+        WS_SYSMENU, WS_VISIBLE,
     };
 
     use super::imp;
@@ -637,6 +611,11 @@ mod tests {
     /// Rounds of churn that winit and the system put a window through.
     const CHURN_ROUNDS: usize = 200;
 
+    thread_local! {
+        /// The mouse messages that reached the window's own procedure, in order.
+        static HEARD: RefCell<Vec<(u32, isize)>> = const { RefCell::new(Vec::new()) };
+    }
+
     unsafe extern "system" fn counting_proc(
         hwnd: HWND,
         message: u32,
@@ -648,6 +627,9 @@ mod tests {
                 FRAME_PAINTS.fetch_add(1, Ordering::SeqCst);
             }
             WM_NCACTIVATE => ACTIVATE_LPARAM.store(lparam.0, Ordering::SeqCst),
+            WM_MOUSEMOVE | WM_LBUTTONDOWN => {
+                HEARD.with_borrow_mut(|heard| heard.push((message, lparam.0)));
+            }
             _ => {}
         }
         // SAFETY: default handling for the test window.
@@ -799,10 +781,32 @@ mod tests {
     }
 
     #[test]
-    fn a_point_is_packed_the_way_mouse_messages_carry_it() {
-        assert_eq!(imp::point_param(0, 0), 0);
-        assert_eq!(imp::point_param(3, 2), 0x0002_0003);
-        assert_eq!(imp::point_param(-1, 5), 0x0005_FFFF);
+    fn a_window_hears_where_a_click_is_before_the_click() {
+        const PLACE: isize = 0x0005_0008;
+        const BESIDE: isize = 0x0005_0009;
+        let hwnd = winit_like_window(w!("Dendri click test"));
+        assert!(imp::guard(hwnd));
+        let send = |message| {
+            // SAFETY: a mouse message, which carries no pointers, to a window of this thread.
+            unsafe { SendMessageW(hwnd, message, None, Some(LPARAM(PLACE))) };
+        };
+        let first = [
+            (WM_MOUSEMOVE, BESIDE),
+            (WM_MOUSEMOVE, PLACE),
+            (WM_LBUTTONDOWN, PLACE),
+        ];
+        send(WM_LBUTTONDOWN);
+        assert_eq!(HEARD.take(), first, "no move was heard yet");
+        send(WM_LBUTTONDOWN);
+        assert_eq!(HEARD.take(), first[2..], "it knows by now");
+        send(WM_MOUSELEAVE);
+        send(WM_LBUTTONDOWN);
+        assert_eq!(HEARD.take(), first, "the cursor was elsewhere");
+        send(WM_MOUSELEAVE);
+        send(WM_MOUSEMOVE);
+        assert_eq!(HEARD.take()[..2], first[..2], "and came back to its place");
+        // SAFETY: destroying the test window on its own thread.
+        unsafe { DestroyWindow(hwnd) }.expect("the test window closes");
     }
 
     fn frame_bits(hwnd: HWND) -> u32 {

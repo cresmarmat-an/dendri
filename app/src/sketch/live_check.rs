@@ -33,7 +33,7 @@ const BAR: f32 = 420.0;
 /// Longest a step may take to show, and how often to look.
 const PATIENCE: Duration = Duration::from_secs(10);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
-/// Time for a window to hear of a mouse that stands still.
+/// How long the mouse stands still before a click.
 const SETTLING: Duration = Duration::from_millis(700);
 /// Longest the whole check may take before the window closes by itself.
 const LONGEST: Duration = Duration::from_secs(120);
@@ -281,7 +281,7 @@ fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): 
     // The layer was just clicked on, and the tools are still in front of it.
     mouse.move_to(x, y, true).expect("the mouse moves");
     reaches((x, y), prompt_bar::TITLE, "no tools after drawing");
-    // Nothing tells from outside that the window has heard where the mouse is.
+    // The mouse stands still, as it does when a person looks before they click.
     std::thread::sleep(SETTLING);
     mouse.click(Button::Left, 1).expect("the mouse clicks");
     wait_until(|| {
