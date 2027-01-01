@@ -35,15 +35,16 @@ mod imp {
         RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowLongPtrW,
+        CallWindowProcW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
         GetWindowRect, IsWindowVisible, IsZoomed, PostMessageW, SetLayeredWindowAttributes,
-        SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
-        LAYERED_WINDOW_ATTRIBUTES_FLAGS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND,
-        WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE,
-        WM_STYLECHANGING, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE,
-        WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
-        WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV,
+        HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, STYLESTRUCT,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WNDPROC, WS_BORDER,
+        WS_CAPTION, WS_DLGFRAME, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     use crate::own::{own_window_titled, own_windows};
@@ -134,6 +135,9 @@ mod imp {
             WM_NCPAINT => return LRESULT(0),
             // winit tracks focus here; the default handling must not repaint the frame.
             WM_NCACTIVATE => lparam = LPARAM(NO_FRAME_REPAINT),
+            /* The style alone keeps the focus where it is. Without this answer a click
+            may still bring the layer in front of the tools it belongs behind. */
+            WM_MOUSEACTIVATE if entry.no_activate => return LRESULT(MA_NOACTIVATE as isize),
             WM_STYLECHANGING => {
                 // SAFETY: for WM_STYLECHANGING, lParam points to a STYLESTRUCT the system owns for this call.
                 let change = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
@@ -418,7 +422,8 @@ mod imp {
     that clicks pass through, unless it `catches` them, then keeps it over `area`
     (physical pixels). The style is written only when it changes; other calls
     only move the window back if something else moved or resized it. Each time it
-    is moved, the windows titled in `in_front` go back in front of it. */
+    is moved, and for as long as it `catches` clicks, the windows titled in
+    `in_front` go back in front of it. */
     pub fn layer(title: &str, area: crate::ScreenRect, in_front: &[&str], catches: bool) -> bool {
         let Some(hwnd) = guarded_titled(title) else {
             return false;
@@ -427,7 +432,23 @@ mod imp {
             entry.click_through = Some(!catches);
             entry.no_activate = true;
         });
-        styled && cover(hwnd, area, in_front)
+        let covering = styled && cover(hwnd, area, in_front);
+        if covering && catches {
+            // A window behind it could no longer be clicked.
+            in_front
+                .iter()
+                .filter_map(|title| own_window_titled(title))
+                .filter(|front| !is_above(*front, hwnd))
+                .for_each(raise);
+        }
+        covering
+    }
+
+    /// Whether `front` comes before `behind` in the stacking order.
+    pub(super) fn is_above(front: HWND, behind: HWND) -> bool {
+        // SAFETY: walks the stacking order; a window that closes meanwhile only ends the walk.
+        let above = |hwnd: &HWND| unsafe { GetWindow(*hwnd, GW_HWNDPREV) }.ok();
+        std::iter::successors(above(&behind), above).any(|hwnd| hwnd == front)
     }
 
     /// Keeps a window over `area`, on top of all but `in_front`, without activating it.
@@ -473,7 +494,7 @@ mod imp {
     }
 
     /// Puts a window in front of the others that stay on top, where it is and without activating it.
-    fn raise(hwnd: HWND) {
+    pub(super) fn raise(hwnd: HWND) {
         // SAFETY: restacks a window this process owns; it is not moved, resized or activated.
         let result = unsafe {
             SetWindowPos(
@@ -571,12 +592,12 @@ mod tests {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, GetWindowRect, RegisterClassW,
-        SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV,
-        HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE,
-        WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
+        SendMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
+        MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_EX_STYLE,
+        WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT, WNDCLASSW, WS_CAPTION,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
     };
 
     use super::imp;
@@ -866,6 +887,9 @@ mod tests {
         let style = imp::style_of(hwnd).1 .0;
         assert_eq!(style & WS_EX_TRANSPARENT.0, 0);
         assert_ne!(style & WS_EX_NOACTIVATE.0, 0);
+        // SAFETY: asks a test window of this thread what a click on it would do.
+        let answer = unsafe { SendMessageW(hwnd, WM_MOUSEACTIVATE, None, None) };
+        assert_eq!(answer.0, MA_NOACTIVATE as isize);
         assert!(imp::click_through(TITLE, true));
         assert_eq!(imp::style_of(hwnd).1 .0 & wanted, wanted);
 
@@ -887,21 +911,20 @@ mod tests {
             height: 360,
         };
         assert!(imp::layer(LAYER, area, &[FRONT], false));
-        assert!(is_above(front, layer));
+        assert!(imp::is_above(front, layer));
         assert_eq!(rect_of(layer).x, area.x);
+
+        // While the user draws on it, whatever brings the layer forward is undone.
+        imp::raise(layer);
+        assert!(!imp::is_above(front, layer));
+        assert!(imp::layer(LAYER, area, &[FRONT], true));
+        assert!(imp::is_above(front, layer));
 
         // SAFETY: destroying the test windows on their own thread.
         unsafe {
             DestroyWindow(front).expect("the front window closes");
             DestroyWindow(layer).expect("the layer closes");
         }
-    }
-
-    /// Whether `upper` is somewhere in front of `lower`.
-    fn is_above(upper: HWND, lower: HWND) -> bool {
-        // SAFETY: walks the window order from a live test window.
-        let above = |hwnd: HWND| unsafe { GetWindow(hwnd, GW_HWNDPREV) }.ok();
-        std::iter::successors(above(lower), |hwnd| above(*hwnd)).any(|hwnd| hwnd == upper)
     }
 
     fn rect_of(hwnd: HWND) -> ScreenRect {

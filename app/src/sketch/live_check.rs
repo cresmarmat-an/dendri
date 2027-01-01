@@ -169,6 +169,15 @@ fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): 
     sketch.choose(super::tools::tool("circle"));
     std::thread::sleep(OPENING);
     assert!(own_window_at(300, 200), "the layer catches the mouse");
+    let (x, y) = eraser_button(space, screen, scale);
+    mouse.move_to(x, y, true).expect("the mouse moves");
+    settle();
+    let in_front = || own_window_clicked_at(x, y);
+    assert_eq!(
+        in_front().as_deref(),
+        Some(prompt_bar::TITLE),
+        "before drawing"
+    );
 
     pull(&mut mouse, (100, 120), (260, 240));
     pull(&mut mouse, (300, 120), (460, 240));
@@ -188,13 +197,12 @@ fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): 
     capture("user-drawing.png");
 
     // The layer was just clicked on, and the tools are still in front of it.
-    let (x, y) = eraser_button(space, screen, scale);
     mouse.move_to(x, y, true).expect("the mouse moves");
     settle();
     assert_eq!(
-        own_window_clicked_at(x, y).as_deref(),
+        in_front().as_deref(),
         Some(prompt_bar::TITLE),
-        "the tools are not in front at {x}, {y}"
+        "after drawing"
     );
     mouse.click(Button::Left, 1).expect("the mouse clicks");
     settle();
