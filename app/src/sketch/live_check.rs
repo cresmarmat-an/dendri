@@ -6,6 +6,7 @@
     Windows and keeps the pictures.
 */
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -181,31 +182,42 @@ fn when<Found: std::fmt::Debug>(holds: bool, wrong: &str, found: Found) -> Resul
 /** Keeps what the windows hear of the mouse, moves aside, and prints it when a
 step fails: a click that never arrives leaves no other trace. */
 #[derive(Clone, Default)]
-struct Diary(Arc<Mutex<Vec<String>>>);
+struct Diary(Arc<Mutex<Pages>>);
+
+#[derive(Default)]
+struct Pages {
+    heard: Vec<String>,
+    /// How often each window was drawn, and when last.
+    drawn: BTreeMap<String, (usize, Duration)>,
+}
 
 impl Diary {
     fn keep(&self, ctx: &egui::Context, started: Instant) {
         let pages = Arc::clone(&self.0);
         let note = move |ui: &mut egui::Ui| {
-            let heard = ui.input(|input| {
+            let now = started.elapsed();
+            let (window, heard) = ui.input(|input| {
                 let window = input.viewport().title.clone().unwrap_or_default();
                 let heard = input.events.iter().filter(|event| {
                     use egui::Event::{PointerButton, PointerGone, WindowFocused};
                     matches!(event, PointerButton { .. } | PointerGone | WindowFocused(_))
                 });
+                let heard: Vec<_> = heard.map(|event| format!("{event:?}")).collect();
                 let last_move = input.events.iter().rev().find_map(|event| match event {
                     egui::Event::PointerMoved(at) => Some(*at),
                     _ => None,
                 });
-                let heard: Vec<_> = heard.map(|event| format!("{event:?}")).collect();
                 let held = input.pointer.any_down();
                 let quiet = heard.is_empty() && last_move.is_none();
-                (!quiet).then(|| format!("{window}: to {last_move:?}, {heard:?}, held {held}"))
+                let heard = (!quiet)
+                    .then(|| format!("{now:?} {window}: to {last_move:?}, {heard:?}, held {held}"));
+                (window, heard)
             });
-            if let Some(heard) = heard {
-                let page = format!("{:?} {heard}", started.elapsed());
-                pages.lock().expect("the diary").push(page);
-            }
+            let mut pages = pages.lock().expect("the diary");
+            pages.heard.extend(heard);
+            let (times, last) = pages.drawn.entry(window).or_default();
+            *times += 1;
+            *last = now;
         };
         ctx.on_begin_pass("mouse diary", Arc::new(note));
     }
@@ -215,7 +227,11 @@ impl Drop for Diary {
     fn drop(&mut self) {
         if std::thread::panicking() {
             let pages = self.0.lock().expect("the diary");
-            eprintln!("What the windows heard:\n{}", pages.join("\n"));
+            let cursor = dendri_desktop::global_cursor();
+            let under = cursor.map(|(x, y)| own_window_clicked_at(x, y));
+            eprintln!("The mouse is at {cursor:?} over {under:?}.");
+            eprintln!("Drawn how often, and when last: {:?}", pages.drawn);
+            eprintln!("What the windows heard:\n{}", pages.heard.join("\n"));
         }
     }
 }
