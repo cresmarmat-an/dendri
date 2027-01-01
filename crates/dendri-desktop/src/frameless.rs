@@ -301,7 +301,9 @@ mod imp {
     }
 
     /** Sends the window a mouse move to where the cursor already is. It heard of no
-    move while clicks passed through it, and a click before the next one would be lost. */
+    move while clicks passed through it, and a click before the next one would be
+    lost. winit skips a move to the place it last heard of, even if the cursor was
+    elsewhere since, so one to the pixel beside it goes first. */
     fn tell_cursor(hwnd: HWND) {
         let mut at = POINT::default();
         // SAFETY: `at` is a valid out pointer.
@@ -316,17 +318,14 @@ mod imp {
         if !measured || !inside {
             return;
         }
-        // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
-        let posted = unsafe {
-            PostMessageW(
-                Some(hwnd),
-                WM_MOUSEMOVE,
-                WPARAM(0),
-                LPARAM(point_param(at.x, at.y)),
-            )
-        };
-        if let Err(error) = posted {
-            tracing::debug!("a window was not told where the cursor is: {error}");
+        let beside = if at.x > 0 { at.x - 1 } else { at.x + 1 };
+        for x in [beside, at.x] {
+            let place = LPARAM(point_param(x, at.y));
+            // SAFETY: posts a plain message, which carries no pointers, to a window this process owns.
+            let posted = unsafe { PostMessageW(Some(hwnd), WM_MOUSEMOVE, WPARAM(0), place) };
+            if let Err(error) = posted {
+                tracing::debug!("a window was not told where the cursor is: {error}");
+            }
         }
     }
 
