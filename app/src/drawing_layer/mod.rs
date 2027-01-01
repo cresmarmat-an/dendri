@@ -43,6 +43,8 @@ const DISPLAYS_CHECKED: Duration = Duration::from_secs(5);
 const PULSES_FOR: Duration = Duration::from_secs(6);
 const PULSE_EVERY: Duration = Duration::from_millis(1_200);
 
+/// How the title of every display's layer starts; where the display is follows.
+pub const TITLE: &str = "Dendri drawing layer";
 /// Windows that no drawing covers or darkens, so what clears the drawings stays in plain sight.
 const IN_FRONT: [&str; 2] = [crate::WINDOW_TITLE, prompt_bar::TITLE];
 
@@ -209,7 +211,7 @@ impl DrawingLayer {
             if self.sheets.iter().all(|sheet| sheet.area != area) {
                 self.sheets.push(Sheet {
                     area,
-                    title: format!("Dendri drawing layer {} {}", area.x, area.y),
+                    title: format!("{TITLE} {} {}", area.x, area.y),
                     content: Arc::default(),
                 });
             }

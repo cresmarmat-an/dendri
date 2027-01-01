@@ -9,7 +9,7 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use dendri_agent::drawing::{Board, Spot};
+use dendri_agent::drawing::Board;
 use dendri_agent::{AgentSettings, ControlMode};
 use dendri_desktop::{own_window_at, own_window_clicked_at, Button, Desktop};
 use egui::{Pos2, Rect, Vec2};
@@ -18,7 +18,7 @@ use winit::platform::windows::EventLoopBuilderExtWindows;
 use super::tools::{Act, TOOLS};
 use super::{Sketch, SketchSettings};
 use crate::click_through;
-use crate::drawing_layer::{DrawingLayer, DrawingView};
+use crate::drawing_layer::{self, DrawingLayer, DrawingView};
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
 use crate::prompt_bar::{self, Place, PromptBar, PromptView, ROW_HEIGHT};
@@ -28,11 +28,13 @@ use crate::ui_settings::{DockSide, UiSettings};
 /// Dendri's window, for the bar to sit beside, and the bar's width, in points.
 const DENDRI: (Pos2, f32) = (Pos2::new(960.0, 420.0), 109.0);
 const BAR: f32 = 420.0;
-/// Time for windows to open and for what was done to show.
-const OPENING: Duration = Duration::from_secs(4);
+/// Longest a step may take to show, and how often to look.
+const PATIENCE: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// Time for a window to hear of a mouse that stands still.
 const SETTLING: Duration = Duration::from_millis(700);
 /// Longest the whole check may take before the window closes by itself.
-const LONGEST: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(120);
 /// Pixels a drawing may be off by.
 const SLACK: f32 = 4.0;
 
@@ -157,68 +159,92 @@ fn capture(name: &str) {
         .expect("the picture is saved");
 }
 
+/** Waits for what was done to show, for a computer that draws slowly takes its
+time. `is_done` says what is still wrong, which ends the check when it lasts. */
+fn wait_until(is_done: impl Fn() -> Result<(), String>) {
+    let started = Instant::now();
+    while let Err(wrong) = is_done() {
+        assert!(started.elapsed() < PATIENCE, "{wrong}");
+        std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+/// Fine when `holds`, or else `wrong` with what there is instead.
+fn when<Found: std::fmt::Debug>(holds: bool, wrong: &str, found: Found) -> Result<(), String> {
+    if holds {
+        return Ok(());
+    }
+    Err(format!("{wrong}: {found:?}"))
+}
+
 /// Uses the mouse as a person would, and checks each step.
 fn use_the_mouse(sketch: &Sketch, board: &Board, space: Space, (screen, scale): (Vec2, f32)) {
     let mut mouse = Desktop::new().expect("a mouse");
-    let settle = || std::thread::sleep(SETTLING);
-    let pull = |mouse: &mut Desktop, from: (i32, i32), to: (i32, i32)| {
-        mouse.drag(from, to).expect("the mouse drags");
-        settle();
+    let reaches = |at: (i32, i32), wanted: &str, wrong: &str| {
+        wait_until(|| {
+            let window = own_window_clicked_at(at.0, at.1);
+            let holds = window
+                .as_deref()
+                .is_some_and(|title| title.starts_with(wanted));
+            when(holds, wrong, window)
+        });
     };
     sketch.start();
     sketch.choose(super::tools::tool("circle"));
-    std::thread::sleep(OPENING);
-    assert!(own_window_at(300, 200), "the layer catches the mouse");
+    reaches(
+        (300, 200),
+        drawing_layer::TITLE,
+        "the layer does not catch the mouse",
+    );
     let (x, y) = eraser_button(space, screen, scale);
     mouse.move_to(x, y, true).expect("the mouse moves");
-    settle();
-    let in_front = || own_window_clicked_at(x, y);
-    assert_eq!(
-        in_front().as_deref(),
-        Some(prompt_bar::TITLE),
-        "before drawing"
-    );
+    reaches((x, y), prompt_bar::TITLE, "no tools before drawing");
 
-    pull(&mut mouse, (100, 120), (260, 240));
-    pull(&mut mouse, (300, 120), (460, 240));
-    pull(&mut mouse, (100, 300), (260, 420));
-    let marks = board.users_marks();
-    assert_eq!(marks.len(), 3, "three pulls draw three circles");
-    let wanted: Spot = [100.0, 120.0];
-    let [left, top, right, bottom] = marks[0].bounds();
-    for (is, wanted) in [
-        (left, wanted[0]),
-        (top, wanted[1]),
-        (right, 260.0),
-        (bottom, 240.0),
-    ] {
+    let circles = [
+        ((100, 120), (260, 240)),
+        ((300, 120), (460, 240)),
+        ((100, 300), (260, 420)),
+    ];
+    for (count, (from, to)) in circles.into_iter().enumerate() {
+        mouse.drag(from, to).expect("the mouse drags");
+        wait_until(|| {
+            let marks = board.users_marks();
+            let drawn: Vec<_> = marks.iter().map(|mark| mark.bounds()).collect();
+            when(drawn.len() == count + 1, "a pull drew no circle", drawn)
+        });
+    }
+    let bounds = board.users_marks()[0].bounds();
+    for (is, wanted) in bounds.into_iter().zip([100.0, 120.0, 260.0, 240.0]) {
         assert!((is - wanted).abs() <= SLACK, "{is} is not {wanted}");
     }
     capture("user-drawing.png");
 
     // The layer was just clicked on, and the tools are still in front of it.
     mouse.move_to(x, y, true).expect("the mouse moves");
-    settle();
-    assert_eq!(
-        in_front().as_deref(),
-        Some(prompt_bar::TITLE),
-        "after drawing"
-    );
+    reaches((x, y), prompt_bar::TITLE, "no tools after drawing");
+    // Nothing tells from outside that the window has heard where the mouse is.
+    std::thread::sleep(SETTLING);
     mouse.click(Button::Left, 1).expect("the mouse clicks");
-    settle();
-    assert_eq!(sketch.tool().act, Act::Erase, "the eraser at {x}, {y}");
-    pull(&mut mouse, (60, 90), (500, 260));
-    assert_eq!(sketch.picked().len(), 2, "the box is over two circles");
+    wait_until(|| {
+        let tool = sketch.tool().act;
+        when(tool == Act::Erase, "the click missed the eraser", tool)
+    });
+    mouse.drag((60, 90), (500, 260)).expect("the mouse drags");
+    wait_until(|| {
+        let picked = sketch.picked();
+        when(picked.len() == 2, "the box is over two circles", picked)
+    });
     capture("user-picking.png");
     sketch.delete(board, Instant::now());
-    settle();
     assert_eq!(board.shown_ids().len(), 1);
 
     sketch.end();
-    settle();
+    wait_until(|| {
+        let window = own_window_clicked_at(300, 200);
+        when(window.is_none(), "the layer keeps the mouse", window)
+    });
     assert!(board.any_shown(), "what was drawn stays");
     assert!(!own_window_at(180, 300), "the mouse goes through a drawing");
-    assert!(!own_window_at(300, 200), "the mouse goes through the layer");
 }
 
 #[test]

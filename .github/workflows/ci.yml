@@ -81,6 +81,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Check that the user can draw with the mouse
+        run: cargo test --locked -p dendri --bin dendri -- --ignored --exact sketch::live_check::the_mouse_draws_picks_and_comes_back
+
       - name: Build release
         run: cargo build --release --locked --target x86_64-pc-windows-msvc -p dendri -p dendri-agent
 
@@ -98,9 +101,6 @@ jobs:
 
       - name: Check that drawings land where they should
         run: cargo test --locked -p dendri --bin dendri -- --ignored --exact drawing_layer::live_check::drawings_land_on_their_pixels_and_leave_with_their_window
-
-      - name: Check that the user can draw with the mouse
-        run: cargo test --locked -p dendri --bin dendri -- --ignored --exact sketch::live_check::the_mouse_draws_picks_and_comes_back
 
       - uses: actions/upload-artifact@v7
         if: always()
