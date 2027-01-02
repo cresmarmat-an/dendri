@@ -34,6 +34,7 @@ use crate::hearing_download::HearingDownload;
 use crate::hotkeys::{HotkeyAction, Hotkeys};
 use crate::look::Look;
 use crate::narrator::{self, Narrator, SpeechSettings};
+use crate::pace;
 use crate::page::{Command, PageContext};
 use crate::picker::Choice;
 use crate::pointer_layer::{LayerView, PointerLayer};
@@ -149,6 +150,8 @@ pub struct DendriApp {
     /// A message at the bottom of the settings window.
     settings_notice: Option<String>,
     commands: Vec<Command>,
+    /// Logs how smoothly each animation played.
+    pace: pace::Watch,
     changed_at: Option<Instant>,
     last_shield: Option<Instant>,
     /// The model last readied ahead of a request, and when.
@@ -297,6 +300,7 @@ impl DendriApp {
             welcome: WelcomeWindow::default(),
             settings_notice: None,
             commands: Vec::new(),
+            pace: pace::Watch::new(dendri_desktop::pacing::refresh_period()),
             changed_at: None,
             last_shield: None,
             warmed: None,
@@ -1663,6 +1667,12 @@ impl eframe::App for DendriApp {
                 self.reload_sections();
             }
         }
+
+        let motion = self
+            .settings_window
+            .motion()
+            .or_else(|| self.prompt.motion());
+        self.pace.frame(&ctx, motion);
 
         let now_open = (
             self.prompt.open,

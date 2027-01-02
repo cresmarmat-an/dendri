@@ -13,6 +13,7 @@ use egui::{
 };
 
 use crate::look::{color, Look};
+use crate::pace;
 use crate::page::{Command, PageContext};
 use crate::panel;
 use crate::settings_window::window_icon;
@@ -96,7 +97,7 @@ impl WelcomeWindow {
             .with_inner_size(size)
             .with_position(position.round());
         let focus = std::mem::take(&mut self.focus_pending);
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
+        pace::show_window(ctx, Self::id(), "welcome", builder, |ui| {
             if focus {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
             }

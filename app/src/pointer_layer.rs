@@ -22,6 +22,7 @@ use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, Ve
 use crate::drawing_layer::Pen;
 use crate::look::{self, Look};
 use crate::overlay;
+use crate::pace;
 use crate::paint;
 use crate::state::{Conversation, ShownMark, StepState};
 use crate::ui_settings::POINTER_SPEED_RANGE;
@@ -505,7 +506,7 @@ impl PointerLayer {
             heading: self.walker.heading,
             motion: walk.unwrap_or_default(),
         };
-        ctx.show_viewport_immediate(Self::id(), overlay::window(TITLE), |ui, _class| {
+        pace::show_window(ctx, Self::id(), "pointer", overlay::window(TITLE), |ui| {
             let ctx = ui.ctx().clone();
             // Keeps animating; the window closes as soon as nothing is left to show.
             ctx.request_repaint();

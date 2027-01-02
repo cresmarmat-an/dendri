@@ -22,6 +22,7 @@ pub mod notify;
 // Only Windows plays sound so far.
 #[cfg(windows)]
 mod own;
+pub mod pacing;
 pub mod pdf;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod playback;

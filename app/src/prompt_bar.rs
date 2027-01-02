@@ -35,6 +35,7 @@ use crate::feed::{FeedMemory, FeedView};
 use crate::goo::Skin;
 use crate::look::Look;
 use crate::narrator::SpeechSettings;
+use crate::pace;
 use crate::paint;
 use crate::panel;
 use crate::sketch::{self, Sketch, StripView};
@@ -191,6 +192,15 @@ impl PromptBar {
         self.settings_button.filter(|_| self.open)
     }
 
+    /// What the bar is doing, for the log, while it moves.
+    pub fn motion(&self) -> Option<&'static str> {
+        self.emergence.is_moving().then_some(if self.open {
+            "prompt bar opening"
+        } else {
+            "prompt bar closing"
+        })
+    }
+
     /// Closes the bar at once. Its buttons go back into Dendri on their own time and take no clicks.
     pub fn close(&mut self) {
         self.open = false;
@@ -230,7 +240,7 @@ impl PromptBar {
             .with_inner_size(placement.size)
             .with_position(placement.position);
         let focus = std::mem::take(&mut self.focus_pending);
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
+        pace::show_window(ctx, Self::id(), "bar", builder, |ui| {
             if focus {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
             }

@@ -99,6 +99,10 @@ jobs:
         shell: pwsh
         run: ./packaging/clear-check.ps1 -Target x86_64-pc-windows-msvc
 
+      - name: Check how smoothly the windows move
+        shell: pwsh
+        run: ./packaging/pace-check.ps1 -Target x86_64-pc-windows-msvc
+
       - name: Check that drawings land where they should
         run: cargo test --locked -p dendri --bin dendri -- --ignored --exact drawing_layer::live_check::drawings_land_on_their_pixels_and_leave_with_their_window
 

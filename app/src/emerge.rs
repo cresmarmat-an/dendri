@@ -67,6 +67,11 @@ impl Emergence {
         self.at
     }
 
+    /// The bar is on its way, out of Dendri or back into it.
+    pub fn is_moving(&self) -> bool {
+        self.at > 0.0 && self.at < 1.0
+    }
+
     /// Nothing of the bar is out of Dendri.
     pub fn is_inside(&self) -> bool {
         self.at <= 0.0

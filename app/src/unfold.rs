@@ -137,6 +137,11 @@ impl Unfolding {
         self.frame
     }
 
+    /// The window is on its way, out of its button or back into it.
+    pub fn is_moving(&self) -> bool {
+        self.frame.is_some() && self.at > 0.0 && self.at < 1.0
+    }
+
     /// Whether any of the window is on the screen.
     pub fn is_shown(&self) -> bool {
         self.frame.is_some()

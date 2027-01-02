@@ -27,6 +27,7 @@ mod icon;
 mod look;
 mod narrator;
 mod overlay;
+mod pace;
 mod page;
 #[cfg(test)]
 mod page_stage;

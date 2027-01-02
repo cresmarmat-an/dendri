@@ -16,6 +16,7 @@ use egui::{
 use crate::click_through::ClickThrough;
 use crate::icon::{self, IconFrame};
 use crate::look::{color, Look};
+use crate::pace;
 use crate::page::{self, Command, PageContext};
 use crate::paint::{self, Raised};
 use crate::panel;
@@ -83,6 +84,15 @@ impl SettingsWindow {
                 .is_some_and(|page| page.id == id)
     }
 
+    /// What the window is doing, for the log, while it moves.
+    pub fn motion(&self) -> Option<&'static str> {
+        self.unfolding.is_moving().then_some(if self.open {
+            "Settings opening"
+        } else {
+            "Settings closing"
+        })
+    }
+
     /// Whether any of the window is on the screen, a closing one included.
     pub fn is_shown(&self) -> bool {
         self.open || self.unfolding.is_shown()
@@ -120,7 +130,7 @@ impl SettingsWindow {
             .with_inner_size(shown.window.size())
             .with_position(shown.window.min);
         let focus = std::mem::take(&mut self.focus_pending);
-        ctx.show_viewport_immediate(Self::id(), builder, |ui, _class| {
+        pace::show_window(ctx, Self::id(), "settings", builder, |ui| {
             if focus {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
             }
