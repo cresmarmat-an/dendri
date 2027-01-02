@@ -1,6 +1,6 @@
 # Dendri privacy policy
 
-Effective December 27, 2026
+Effective January 2, 2027
 
 Dendri is a desktop app for Windows made by Cresmar Mat-an. This policy says what Dendri does with your information. The short version: Dendri has no account, no servers of its own and no analytics. What it keeps stays on your PC. What it sends goes only to the AI model service you choose, when you ask Dendri to do something.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
 - Draw on the screen yourself to show Dendri something: circle a number, point an arrow at a button and ask "what is this?". The pen beside Send opens the tools: pen, marker, line, arrow, box, circle, triangle, check mark and cross, in six colors and three thicknesses. Dendri sees your drawings in its picture of the screen and takes what they mark as what you mean.
 - An eraser for the drawings on the screen, yours and Dendri's: click one or drag a box over several, then delete them together. A double click erases one at once, and undo brings them back.
